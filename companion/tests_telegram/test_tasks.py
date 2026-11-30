@@ -271,6 +271,30 @@ def test_a_photo_sent_with_a_task_is_downloaded_for_the_agent(api, agent):
         assert f.read() == b'\x89PNG-bytes'
 
 
+def test_a_voice_note_reaches_the_agent_as_text_when_speech_to_text_is_on(api, agent, monkeypatch):
+    heard = []
+    monkeypatch.setattr(tg, 'STT', 'http://stt.test')
+    monkeypatch.setattr(tg, 'transcribe', lambda data, name: heard.append((data, name)) or 'الطلبات ما توصل للمطبخ')
+    api.files['V1'] = b'OggS-voice'
+    voice = {'file_id': 'V1', 'file_unique_id': 'v1', 'duration': 4, 'mime_type': 'audio/ogg', 'file_size': 10}
+    feed(message(None, voice=voice))
+    [(_, _, prompt)] = agent.started
+    assert 'الطلبات ما توصل للمطبخ' in prompt and 'voice note' in prompt
+    assert heard == [(b'OggS-voice', 'voice_v1.ogg')]
+
+
+def test_a_voice_note_that_cannot_be_transcribed_still_reaches_the_agent_as_a_file(api, agent, monkeypatch):
+    def broken(data, name):
+        raise OSError('stt down')
+
+    monkeypatch.setattr(tg, 'STT', 'http://stt.test')
+    monkeypatch.setattr(tg, 'transcribe', broken)
+    api.files['V2'] = b'OggS-voice'
+    feed(message(None, voice={'file_id': 'V2', 'file_unique_id': 'v2', 'duration': 4, 'file_size': 10}))
+    [(_, _, prompt)] = agent.started
+    assert 'voice_v2.ogg' in prompt and 'could not transcribe' in prompt
+
+
 def test_a_file_in_a_follow_up_is_passed_on(api, agent):
     say('look at this')
     tid = int(topic_of(api))

@@ -57,6 +57,7 @@ ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_membe
 MEMBER = ('member', 'administrator', 'creator', 'restricted')
 # Everyone who writes in a group the owner added the bot to gets access (the "access" setting), e.g. a team group.
 GROUP_ACCESS = os.environ.get('COMPANION_GROUP_ACCESS') == '1'
+STT = os.environ.get('COMPANION_STT', '')  # a speech-to-text service: voice notes reach the agent as text
 
 # Slack reaction names -> the emoji Telegram lets a bot react with (anything else is silently skipped).
 REACTIONS = {
@@ -780,6 +781,34 @@ def _files_of(m: Json) -> list[Json]:
     return out
 
 
+def transcribe(data: bytes, name: str) -> str:
+    """The words spoken in an audio file, from the STT service. Raises when it fails."""
+    req = urllib.request.Request(
+        f'{STT.rstrip("/")}/transcribe',
+        data=data,
+        headers={'Content-Type': 'application/octet-stream', 'X-Filename': name},
+    )
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return str(json.load(r).get('text') or '').strip()
+
+
+def _spoken(m: Json) -> str:
+    """A line with what was said in the message's voice note, audio or video note; '' when it has none."""
+    kind = next((k for k in ('voice', 'video_note', 'audio') if m.get(k)), None)
+    if not kind:
+        return ''
+    [f] = _files_of({kind: m[kind]})
+    label = 'voice note' if kind == 'voice' else kind.replace('_', ' ')
+    try:
+        if f['size'] > MAX_DOWNLOAD:
+            raise ValueError('over the 20 MB a bot can download')
+        text = transcribe(_fetch(call('getFile', file_id=f['file_id'])['file_path']), f['name'])
+    except Exception as e:
+        log('telegram: could not transcribe', f['name'], _scrub(e)[:80])
+        return f'🎤 ({label}: could not transcribe it; the audio is attached)'
+    return f'🎤 ({label}, transcribed) {text}' if text else f'🎤 ({label}: no words heard)'
+
+
 def _thread_of(m: Json, chat: Json) -> str | None:
     """The topic id, or the root of the reply chain; None for a top-level message."""
     cid = str(chat['id'])
@@ -855,6 +884,8 @@ def _normalise(m: Json, force: bool = False) -> Message | None:
         _grant(uid)
     raw = m.get('text') or m.get('caption') or ''
     files = _files_of(m)
+    if STT and (spoken := _spoken(m)):
+        raw = f'{raw}\n{spoken}' if raw else spoken
     if not raw and not files:
         return None
     thread = _thread_of(m, chat)
