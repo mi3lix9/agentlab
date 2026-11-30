@@ -22,11 +22,12 @@ def _rows(s: State) -> Json:
 
 
 SHAPE: TypeAdapter[State] = TypeAdapter(State)
+TRANSPORT_PREFIX = 'tg:'  # rows the Telegram transport keeps itself (bot/telegram.py), not part of State
 
 
 def _load() -> State:
     """The stored records, checked against shapes.State: one that doesn't fit stops the companion here."""
-    rows = COMP.store_all()
+    rows = {k: v for k, v in COMP.store_all().items() if not k.startswith(TRANSPORT_PREFIX)}
     raw: Json = {'refused': [], 'drafts': {}, 'polls': {}}
     raw.update((k, v) for k, v in rows.items() if not k.startswith('task:'))
     raw['tasks'] = {k[5:]: v for k, v in rows.items() if k.startswith('task:')}
