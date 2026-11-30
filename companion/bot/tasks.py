@@ -408,6 +408,8 @@ def working_line(task: Task, s: t3.Snapshot, now: float) -> str:
 def _close_line(task: Task, end: str) -> None:
     """Close the thinking line where the turn showed its progress."""
     shown = task.get('line')
+    if shown and chat.end_line(shown['ch'], shown['ts']):
+        shown = None
     if shown:
         elapsed = time.time() - shown['since']
         n = task.get('workers_said', 0)
@@ -797,7 +799,10 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         if not quiet(task):
             reply(task, final or '_(no reply)_', foot)
     errands.after_turn(task, completed=status == 'completed')
-    chat.react(task['channel'], task['trigger_ts'], 'eyes', remove=True)
+    if outcome == 'failed':
+        chat.react(task['channel'], task['trigger_ts'], 'eyes', remove=True)
+    else:
+        chat.react_done(task['channel'], task['trigger_ts'])
     COMP.event(
         'failed' if outcome == 'failed' else 'finished',
         f'{task.get("title", "")[:80]}: {outcome.replace("_", " ")}',

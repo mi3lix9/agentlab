@@ -124,6 +124,7 @@ def api(monkeypatch, tmp_path):
         '_values',
         '_groups',
         '_saved',
+        '_live',
     ):
         monkeypatch.setattr(tg, name, {})
     monkeypatch.setattr(tg, '_state', {'offset': 0})

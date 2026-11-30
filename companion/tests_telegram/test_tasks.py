@@ -44,10 +44,11 @@ def test_a_message_in_the_private_chat_opens_a_topic_and_starts_the_task(api, ag
     tid = topic_of(api)
     k, task = only_task()
     assert k == f'{OWNER}:{tid}' and task['thread_ts'] == tid and task['channel'] == OWNER
-    # the "thinking" line is a rich message posted inside the topic, and the trigger got an eyes reaction
-    thinking = [p for m, p in sent(api) if m == 'sendRichMessage']
-    assert thinking and all(p['message_thread_id'] == int(tid) for p in thinking)
-    assert 'thinking' in body(thinking[0])
+    # "thinking" is Telegram's own draft placeholder inside the topic (no message), and the trigger got an eyes reaction
+    assert not [p for m, p in sent(api) if m == 'sendRichMessage']
+    [draft] = api.of('sendMessageDraft')
+    assert draft['message_thread_id'] == int(tid) and draft['text'] == '' and draft['draft_id']
+    assert tg.is_live(task['line']['ts'])
     assert api.of('setMessageReaction')[0]['reaction'] == [{'type': 'emoji', 'emoji': '👀'}]
 
 
@@ -69,9 +70,10 @@ def test_progress_and_the_answer_are_posted_into_the_topic(api, agent, monkeypat
     )
     monkeypatch.setattr(tasks, 'STATUS_EVERY', 0)
     tasks.tick(task)
-    edits = api.of('editMessageText')
-    assert edits and edits[-1]['message_id'] == int(task['line']['ts'])
-    assert 'worker' in body(edits[-1]) or 'Reading' in body(edits[-1])
+    assert not api.of('editMessageText')
+    drafts = api.of('sendMessageDraft')
+    assert drafts and drafts[-1]['message_thread_id'] == tid
+    assert 'Reading the queue state' in drafts[-1]['text'] and 'worker' in drafts[-1]['text']
     # finished: the answer is a new rich message in the topic, the thinking line settles
     api.calls.clear()
     task['quiet_since'] = 1
@@ -82,6 +84,8 @@ def test_progress_and_the_answer_are_posted_into_the_topic(api, agent, monkeypat
     assert answers and answers[-1]['message_thread_id'] == tid
     assert 'The queue is empty. **Nothing** to do.' in body(answers[-1])
     assert machine.outcome(task) == 'answered' and not machine.running(task)
+    assert not tg._live and not task['line']  # the status stopped; the trigger's 👀 became 👍
+    assert api.of('setMessageReaction')[-1]['reaction'] == [{'type': 'emoji', 'emoji': '👍'}]
 
 
 def test_a_follow_up_inside_the_topic_continues_the_same_task(api, agent):
@@ -124,11 +128,11 @@ def test_without_topic_mode_the_task_is_a_reply_chain(api, agent):
     assert not api.of('createForumTopic')
     k, task = only_task()
     assert task['thread_ts'] == str(mid) and k == f'{OWNER}:{mid}'
-    posts = [p for m, p in sent(api)]
-    assert posts and all('message_thread_id' not in p for p in posts)
-    assert all(p['reply_parameters']['message_id'] == mid for p in posts)
-    # a follow-up replies to anything in the chain (here: to the bot's thinking line, which maps back to the root)
-    status = int(task['line']['ts'])
+    assert not sent(api)  # the thinking status is a draft in the chat, not a message
+    [draft] = api.of('sendMessageDraft')
+    assert 'message_thread_id' not in draft
+    # a follow-up replies to anything in the chain (here: to the bot's reply, which maps back to the root)
+    status = int(tg.post(OWNER, str(mid), 'on it'))
     api.calls.clear()
     feed(
         message(
@@ -158,8 +162,9 @@ def test_a_mention_in_a_group_starts_a_task_in_a_reply_chain(api, agent):
     assert k == f'{GROUP["id"]}:{mid}' and task['thread_ts'] == str(mid)
     assert agent.started[0][2].startswith('what is the build status?')  # the ask itself has no @mention
     assert 'Telegram channel' in agent.started[0][2]  # a group, named for what it is
-    out = [p for m, p in sent(api)]
-    assert out and all(p['chat_id'] == GROUP['id'] and p['reply_parameters']['message_id'] == mid for p in out)
+    assert not sent(api) and not api.of('sendMessageDraft')  # drafts are for private chats only
+    [typing] = api.of('sendChatAction')
+    assert typing == {'chat_id': GROUP['id'], 'action': 'typing'}
     # a reply in the chain that does not address the bot is ignored; one that does continues the task
     api.calls.clear()
     feed(message('thanks, and the deploy?', chat=GROUP, reply_to_message={'message_id': mid, 'from': user()}))
@@ -197,8 +202,8 @@ def test_a_message_in_a_dm_topic_without_a_task_starts_one_in_that_topic(api, ag
     assert not api.of('createForumTopic')
     k, task = only_task()
     assert k == f'{OWNER}:9500' and task['thread_ts'] == '9500'
-    out = [p for m, p in sent(api)]
-    assert out and all(p['message_thread_id'] == 9500 for p in out)
+    [draft] = api.of('sendMessageDraft')
+    assert draft['message_thread_id'] == 9500
     # a second message in it continues that task
     say('and the tests?', message_thread_id=9500)
     assert len(state.state['tasks']) == 1 and 'and the tests?' in agent.sent[-1][1]
@@ -317,16 +322,14 @@ def test_a_usage_limit_pauses_and_resumes_with_plain_lines(api, agent, monkeypat
     api.calls.clear()
     tasks.tick(task)
     assert machine.paused(task) and task['phase'] == 'paused'
-    edits = api.of('editMessageText')
-    assert edits and 'Paused for the usage limit' in body(edits[-1])
-    assert '⏸' in body(edits[-1]) or 'Paused' in body(edits[-1])
+    [paused] = [p for m, p in sent(api)]  # said once as a message; the status stops
+    assert 'Paused for the usage limit' in body(paused) and not tg._live
     # T3 resumes: a run is going again, the pause is lifted
     monkeypatch.setattr(t3, 'snapshot', snapshot('', running=True))
     monkeypatch.setattr(tasks, 'STATUS_EVERY', 0)
     tasks.tick(task)
     assert not machine.paused(task)
-    resumed = body(api.of('editMessageText')[-1])
-    assert '🌱' in resumed and 'Paused' not in resumed
+    assert tg._live and api.of('sendMessageDraft')  # thinking again: the status is back
 
 
 def test_a_busy_model_notice_is_plain_text_with_the_countdown(api, agent, monkeypatch):

@@ -312,6 +312,21 @@ def note_only(channel: str, thread: str | None, line: str) -> str | None:
     return _t.note_only(channel, thread, line)
 
 
+def end_line(channel: str, ts: str) -> bool:
+    """Stop a thinking line the app shows as its own status (Telegram); False for a posted line (edit it instead)."""
+    fn = getattr(_t, 'end_line', None)
+    return bool(fn and fn(channel, ts))
+
+
+def react_done(channel: str, ts: str) -> None:
+    """The turn a message started is over: Slack takes the 👀 off; an app with react_done marks it done."""
+    fn = getattr(_t, 'react_done', None)
+    if fn:
+        fn(channel, ts)
+    else:
+        _t.react(channel, ts, 'eyes', remove=True)
+
+
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
     """Add or remove a reaction (Slack shortcode name, e.g. 'eyes'); never raises."""
     _t.react(channel, ts, emoji, remove=remove)

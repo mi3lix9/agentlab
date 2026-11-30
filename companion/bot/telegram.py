@@ -12,6 +12,7 @@ way. replies() and thread_messages() read that log. Persisted rows live in the c
 import base64
 import contextlib
 import hashlib
+import itertools
 import json
 import mimetypes
 import os
@@ -28,7 +29,8 @@ from typing import Any
 from . import config
 from . import telegram_format as fmt
 from .config import AGENT_FILES, COMP, DM_LINES, FILES, NAME, OWNER, RECENT, RECENT_DM, log, secret
-from .shapes import Action, Button, Channel, Json, Message, ThreadMessage
+from .shapes import Action, Button, Channel, Json, Message, Task, ThreadMessage
+from .state import state
 from .when import say
 
 APP = 'Telegram'
@@ -487,6 +489,7 @@ def serve() -> None:
     """Long-poll getUpdates until stopped. Blocks."""
     _load()
     _ensure_me()
+    threading.Thread(target=_live_loop, name='telegram-live', daemon=True).start()
     wait = 1
     while not _stop.is_set():
         try:
@@ -1373,6 +1376,8 @@ def update(
     buttons: list[Button] | None = None,
 ) -> bool:
     _failed.why = ''
+    if is_live(ts):
+        return _live_update(channel, ts, note or text)
     try:
         if not (md or note) and re.search(r'\]\(tg://user\?id=', text):
             md = text
@@ -1385,8 +1390,112 @@ def update(
     return True
 
 
+LIVE_PREFIX = 'live:'  # the ts of a thinking line shown as Telegram's own status, not as a message
+THINKING_LINE = ':seedling:'
+TYPING_EVERY, DRAFT_EVERY = 4.0, 20.0  # seconds: a chat action lasts 5, a draft 30
+_live: dict[str, Json] = {}  # live ts -> {route, thread, dm, draft_id, text, sent}
+_live_lock = threading.Lock()
+_live_ids = itertools.count(int(time.time()) % 1_000_000 * 1000 + 1)
+
+
+def _plain(line: str) -> str:
+    return re.sub(r':[a-z0-9_+-]+:\s*', '', line)
+
+
+def _live_text(line: str) -> str:
+    """The step to show: '' for a bare 'thinking…' (Telegram shows its own Thinking… placeholder)."""
+    text = _plain(line).strip()
+    return '' if text.rstrip('.…').lower() == 'thinking' else text
+
+
+def _live_send(entry: Json) -> None:
+    route = entry['route']
+    where = {'message_thread_id': route['message_thread_id']} if 'message_thread_id' in route else {}
+    try:
+        if entry['dm']:
+            call('sendMessageDraft', chat_id=route['chat_id'], draft_id=entry['draft_id'], text=entry['text'], **where)
+        else:
+            call('sendChatAction', chat_id=route['chat_id'], action='typing', **where)
+    except TelegramError as e:
+        log('telegram: status not shown:', _scrub(e))
+    entry['sent'] = time.time()
+
+
+def _live_start(channel: str, thread: str | None, line: str, ts: str | None = None) -> str:
+    """Show the thinking line as the app's own status: a draft in a private chat, "typing…" in a group."""
+    ts = ts or f'{LIVE_PREFIX}{next(_live_ids)}'
+    n = ts.removeprefix(LIVE_PREFIX)
+    entry: Json = {
+        'route': _route(channel, thread),
+        'thread': thread,
+        'dm': is_dm(channel),
+        'draft_id': int(n) if n.isdigit() else next(_live_ids),
+        'text': _live_text(line),
+        'sent': 0.0,
+    }
+    with _live_lock:
+        _live[ts] = entry
+    _live_send(entry)
+    return ts
+
+
+def _task_showing(ts: str) -> Task | None:
+    return next((t for t in list(state['tasks'].values()) if (line := t.get('line')) and line['ts'] == ts), None)
+
+
+def is_live(ts: str | None) -> bool:
+    return str(ts or '').startswith(LIVE_PREFIX)
+
+
+def end_line(channel: str, ts: str) -> bool:
+    """Stop a live status; True if ts was one (a sent message ends a draft or typing status on its own)."""
+    if not is_live(ts):
+        return False
+    with _live_lock:
+        _live.pop(ts, None)
+    return True
+
+
+def _live_update(channel: str, ts: str, line: str) -> bool:
+    with _live_lock:
+        entry = _live.get(ts)
+    if entry is None:  # after a restart, or once a note stopped it: show it again in its task's thread
+        task = _task_showing(ts)
+        _live_start(channel, task['thread_ts'] if task else None, line, ts)
+    elif line.startswith(THINKING_LINE):
+        entry['text'] = _live_text(line)
+        _live_send(entry)
+    else:  # not a thinking step (paused, retrying): said once as a message, and the status stops
+        end_line(channel, ts)
+        post(channel, entry['thread'], _plain(line), note=line)
+    return True
+
+
+def _live_loop() -> None:
+    """Keep each status showing while a task still shows it (a line dropped without end_line must not type forever)."""
+    while not _stop.is_set():
+        time.sleep(1.0)
+        with _live_lock:
+            entries = list(_live.items())
+        for ts, entry in entries:
+            if time.time() - entry['sent'] < (DRAFT_EVERY if entry['dm'] else TYPING_EVERY):
+                continue
+            if _task_showing(ts):
+                _live_send(entry)
+            else:
+                with _live_lock:
+                    _live.pop(ts, None)
+
+
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
-    return post(channel, thread, re.sub(r':[a-z0-9_+-]+:\s*', '', line), note=line)
+    if line.startswith(THINKING_LINE):
+        return _live_start(channel, thread, line)
+    return post(channel, thread, _plain(line), note=line)
+
+
+def react_done(channel: str, ts: str) -> None:
+    """The turn this message started is over: 👀 becomes 👍 (a bot has one reaction per message)."""
+    react(channel, ts, 'white_check_mark')
 
 
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
