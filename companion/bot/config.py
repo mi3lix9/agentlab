@@ -33,6 +33,8 @@ AGENT_FILES = f'/workspace/.companion/{ID}'
 DATA = os.environ.get('COMPANION_DATA', '/data')
 # The chat app ('slack', the default, or 'telegram'), read once; bot/chat.py checks it and picks the transport.
 # COMPANION_KIND is the old name of COMPANION_APP (a container rendered by an older agentctl).
+# Each task's T3 chat is told to settle itself when a turn ends (the agent's own t3_thread_organize).
+AUTO_SETTLE = os.environ.get('COMPANION_AUTO_SETTLE') == '1'
 APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
 
 # Seconds.

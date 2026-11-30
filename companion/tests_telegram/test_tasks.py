@@ -3,7 +3,7 @@
 import json
 import os
 
-from bot import chat, config, machine, outbox, publish, requests, state, t3, tasks
+from bot import chat, config, machine, outbox, prompts, publish, requests, state, t3, tasks
 from bot import telegram as tg
 from conftest import (
     COMPANION_DIR,
@@ -418,3 +418,15 @@ def test_with_group_access_everyone_in_a_group_the_owner_added_can_give_work(api
     )
     say(f'{BOT} hi', chat=other, frm=user(3003, 'Eve'))
     assert config.COMP.setting('access') == [str(STRANGER['id'])]
+
+
+def test_with_auto_settle_the_agent_is_told_to_settle_its_chat_at_the_end_of_each_turn(api, agent, monkeypatch):
+    monkeypatch.setattr(prompts, 'AUTO_SETTLE', True)
+    say('check the queue')
+    [(_project, _title, prompt)] = agent.started
+    assert 't3_thread_organize' in prompt and '"settle"' in prompt
+
+
+def test_without_auto_settle_the_prompt_says_nothing_about_settling(api, agent):
+    say('check the queue')
+    assert 't3_thread_organize' not in agent.started[0][2]
