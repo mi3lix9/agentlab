@@ -169,6 +169,8 @@ def sending(box: str, owner: str, recipients: Iterable[str], more: str = '') -> 
         + ''.join(f'\n  - {r}' for r in recipients)
         + f'\nFiles: any message can carry them, whoever it is to. Save each file in {box}/ first, then list just'
         ' its file name in "files" (["report.xlsx"], not a path); a message may be files alone, with no "text".'
+        ' When someone asks for a report, chart, table, export or screenshot, make it a file (PDF, PNG, XLSX or CSV)'
+        ' and send it with a short summary, rather than pasting it all as text.'
         f' Allowed: {", ".join(sorted(t.lstrip(".") for t in gate.TYPES))}, up to 50 MB each; anything else is held'
         ' back (zip other file types). receipts.json gives each file of a message its state: sent, held (and why),'
         ' failed (the upload) or withheld (the message never went).'

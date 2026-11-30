@@ -109,6 +109,7 @@ def test_a_message_cannot_be_recorded_sent_while_its_files_wait():
 def test_the_agent_is_told_how_to_send_files_to_anyone():
     rules = prompts.sending('/box', 'Sam', [])
     assert 'any message can carry them, whoever it is to' in rules and 'xlsx' in rules and '50 MB' in rules
+    assert 'a report, chart, table, export or screenshot' in rules  # made into a file, not pasted as text
 
 
 def test_a_message_to_its_own_channel_is_a_new_message_there_at_once(fresh_bot):
