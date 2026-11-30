@@ -396,3 +396,25 @@ def test_the_hub_heartbeat_names_the_telegram_app(api, agent):
         hb = json.load(f)
     assert hb['app'] == 'telegram' and hb['mode'] == 'tag'
     assert hb['workspace'] == '' or hb['workspace'].startswith('https://t.me/')
+
+
+def test_with_group_access_everyone_in_a_group_the_owner_added_can_give_work(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'GROUP_ACCESS', True)
+    set_settings({})
+    join_group(api, GROUP)
+    say(f'{BOT} what is the build status?', chat=GROUP, frm=STRANGER)
+    assert agent.started and config.COMP.setting('access') == [str(STRANGER['id'])]
+    # a group someone else added is not trusted: the bot leaves it, and gives no one access there
+    other = group(-100888, 'Elsewhere')
+    feed(
+        {
+            'update_id': 2,
+            'my_chat_member': {
+                'chat': other,
+                'from': {'id': 3003, 'is_bot': False, 'first_name': 'Eve'},
+                'new_chat_member': {'status': 'member'},
+            },
+        }
+    )
+    say(f'{BOT} hi', chat=other, frm=user(3003, 'Eve'))
+    assert config.COMP.setting('access') == [str(STRANGER['id'])]

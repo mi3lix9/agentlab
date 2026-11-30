@@ -55,6 +55,8 @@ GROUPS_PER_PERSON = 20
 GROUP_WAIT = 1.0  # seconds to collect the photos of an album into one message
 ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member']
 MEMBER = ('member', 'administrator', 'creator', 'restricted')
+# Everyone who writes in a group the owner added the bot to gets access (the "access" setting), e.g. a team group.
+GROUP_ACCESS = os.environ.get('COMPANION_GROUP_ACCESS') == '1'
 
 # Slack reaction names -> the emoji Telegram lets a bot react with (anything else is silently skipped).
 REACTIONS = {
@@ -374,6 +376,13 @@ def _see(user: Json, dm: bool | None = None, group: str | None = None) -> None:
             while len(_people) > PEOPLE_MAX:
                 del _people[next(k for k in _people if k != str(OWNER))]
             _dirty.add('people')
+
+
+def _grant(uid: str) -> None:
+    access = config.COMP.setting('access') or []
+    if uid != str(OWNER) and uid not in access:
+        config.COMP.set_settings({'access': [*access, uid]})
+        log(f'telegram: {_people[uid]["name"]} wrote in a team group, so they can give work now')
 
 
 def _see_chat(chat: Json, member: bool = True, trusted: bool | None = None) -> None:
@@ -842,6 +851,8 @@ def _normalise(m: Json, force: bool = False) -> Message | None:
     if r.get('from'):
         _see(r['from'], group=where)
     _see_chat(chat)
+    if GROUP_ACCESS and where and not frm.get('is_bot') and _chats[where]['trusted']:
+        _grant(uid)
     raw = m.get('text') or m.get('caption') or ''
     files = _files_of(m)
     if not raw and not files:
