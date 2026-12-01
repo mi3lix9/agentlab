@@ -57,6 +57,9 @@ ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_membe
 MEMBER = ('member', 'administrator', 'creator', 'restricted')
 # Everyone who writes in a group the owner added the bot to gets access (the "access" setting), e.g. a team group.
 GROUP_ACCESS = os.environ.get('COMPANION_GROUP_ACCESS') == '1'
+# In groups, each topic is one task (one agent chat), and the General chat (or a group without topics) is one more.
+GROUP_TOPICS = os.environ.get('COMPANION_GROUP_TOPICS') == '1'
+GENERAL = '1'  # the thread id of a group's General chat; posted into without message_thread_id
 STT = os.environ.get('COMPANION_STT', '')  # a speech-to-text service: voice notes reach the agent as text
 
 # Slack reaction names -> the emoji Telegram lets a bot react with (anything else is silently skipped).
@@ -97,7 +100,8 @@ _kept: set[tuple[str, str]] = set()  # logs of mirrored threads (chat, thread): 
 _mine: set[tuple[str, str]] = set()  # logs the bot has written in: the last ones to be evicted
 _cbs: list[str] = []  # ids of the button presses already handled (Telegram redelivers an unconfirmed update)
 _tagged: list[str] = []  # messages whose edit added the bot's tag, already handed on
-_kinds: dict[str, str] = {}  # 'chat:thread' -> 'topic' | 'reply'
+_kinds: dict[str, str] = {}  # 'chat:thread' -> 'topic' | 'reply' | 'general'
+_asks: dict[str, str] = {}  # 'chat:thread' -> the newest message addressed to the bot in a General chat
 _origin: dict[str, str] = {}  # 'chat:thread' -> the message that started it, when that lives outside the thread
 _heads: dict[str, str] = {}  # 'chat:topic' -> the message start_thread posted first (a topic's id is not a message's)
 _people: dict[str, Json] = {}  # uid -> {id, name, username, bot, dm, groups: [chat ids they were seen in]}
@@ -813,6 +817,11 @@ def _thread_of(m: Json, chat: Json) -> str | None:
     """The topic id, or the root of the reply chain; None for a top-level message."""
     cid = str(chat['id'])
     tid = m.get('message_thread_id')
+    if GROUP_TOPICS and chat.get('type') != 'private':
+        topic = tid if m.get('is_topic_message') else None
+        thread = str(topic or GENERAL)
+        _set_kind(cid, thread, 'topic' if topic else 'general')
+        return thread
     if tid:
         thread = str(tid)
         if chat.get('type') == 'private' or m.get('is_topic_message'):
@@ -890,6 +899,8 @@ def _normalise(m: Json, force: bool = False) -> Message | None:
         return None
     thread = _thread_of(m, chat)
     mentioned = _tags_me(raw) or str((r.get('from') or {}).get('id')) == _me['id']
+    if mentioned and thread and _kinds.get(f'{cid}:{thread}') == 'general':
+        _asks[f'{cid}:{thread}'] = mid
     _log_add(
         cid,
         thread,
@@ -1228,8 +1239,12 @@ def _is_topic(cid: str, thread: str) -> bool:
 def _route(channel: str, thread: str | None) -> Json:
     p: Json = {'chat_id': _chat_id(channel)}
     if thread:
+        k = f'{channel}:{thread}'
         if _is_topic(str(channel), str(thread)):
             p['message_thread_id'] = int(thread)
+        elif _kinds.get(k) == 'general':  # the General chat: answer the newest ask there
+            if k in _asks:
+                p['reply_parameters'] = {'message_id': int(_asks[k]), 'allow_sending_without_reply': True}
         else:
             p['reply_parameters'] = {'message_id': int(thread), 'allow_sending_without_reply': True}
     return p
