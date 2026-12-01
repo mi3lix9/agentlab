@@ -800,12 +800,12 @@ def _guest_show(channel: str, md: str, files: list[Json] | None = None) -> None:
         if st.get('inline'):
             inline = st['inline']
         elif st.get('qid'):
-            st['inline'] = _guest_answer(st.pop('qid'), md or '·', NAME, files)
+            st['inline'] = _guest_answer(st.pop('qid'), md or '·', None, files)
             _guest_save(channel, st)
             return
         else:
             return
-    _guest_edit(inline, md or '·', NAME, files)
+    _guest_edit(inline, md or '·', None, files)
 
 
 def _guest_hold_over(channel: str, qid: str) -> None:

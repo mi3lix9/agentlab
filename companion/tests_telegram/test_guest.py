@@ -268,3 +268,10 @@ def test_files_from_an_earlier_turn_are_not_repeated(api, agent, monkeypatch, tm
     api.calls.clear()
     finish(task, monkeypatch, 'completed', 'It went up.')
     assert 'media' not in edits_of(api, second)[-1]['rich_message']
+
+
+def test_the_reply_has_no_footer(api, agent, monkeypatch):
+    m = guest('@companion_bot hi')
+    finish(only_task(), monkeypatch, 'completed', 'Hello.')
+    md = edits_of(api, m)[-1]['rich_message']['markdown']
+    assert md.strip() == 'Hello.'
