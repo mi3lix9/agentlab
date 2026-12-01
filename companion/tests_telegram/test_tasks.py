@@ -3,7 +3,7 @@
 import json
 import os
 
-from bot import chat, config, machine, outbox, prompts, publish, reports, requests, state, t3, tasks
+from bot import chat, config, machine, mirror, outbox, prompts, publish, reports, requests, state, t3, tasks
 from bot import telegram as tg
 from conftest import (
     COMPANION_DIR,
@@ -662,3 +662,27 @@ def test_with_group_direct_an_admins_ask_has_no_sales_guard(api, agent, monkeypa
     say(f'{BOT} how many orders today?', chat=GROUP, frm=STRANGER)
     _, task = only_task()
     assert not task.get('case') and 'not an admin' not in agent.started[0][2]
+
+
+def test_with_group_direct_a_case_from_before_stops_copying_the_group_into_the_owners_dm(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'GROUP_ACCESS', True)
+    set_settings({})
+    join_group(api, GROUP)
+    say(f'{BOT} look at the chart of accounts', chat=GROUP, frm=STRANGER)
+    _, task = only_task()
+    assert task.get('case') and mirror.follows(task)  # before GROUP_DIRECT: the owner's DM gets a live copy
+    monkeypatch.setattr(tasks, 'GROUP_DIRECT', True)
+    assert not mirror.follows(task)
+    api.calls.clear()
+    say('and the tax lines too', chat=GROUP, frm=STRANGER)
+    mirror.sync(task)
+    assert not [p for m, p, _ in api.calls if p.get('chat_id') == OWNER and 'tax lines' in json.dumps(p)]
+
+
+def test_everyone_in_a_team_group_counts_as_an_admin(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, '_admins', {})
+    api.admins = ()
+    assert not tg.is_admin(str(GROUP['id']), str(STRANGER['id']))
+    monkeypatch.setattr(tg, 'TEAM_GROUPS', {str(GROUP['id'])})
+    assert tg.is_admin(str(GROUP['id']), str(STRANGER['id']))
+    assert not tg.is_admin('-100999', str(STRANGER['id']))

@@ -32,8 +32,13 @@ _guard = threading.Lock()
 
 
 def follows(task: Task) -> bool:
-    """Is the task's thread mirrored: a case with a copy thread elsewhere (an errand's thread is the owner's)."""
+    """Is the task's thread mirrored: a case with a copy thread elsewhere (an errand's thread is the owner's). Never a
+    group whose asks stay in it (config.GROUP_DIRECT), even for a case opened before that was on."""
+    from .tasks import group_direct  # noqa: PLC0415 (tasks imports cases, which imports this module)
+
     c = task.get('case')
+    if group_direct(task['channel']):
+        return False
     return bool(c and c['copy'] and (c['copy']['ch'], c['copy']['ts']) != (task['channel'], task['thread_ts']))
 
 

@@ -63,6 +63,8 @@ GUEST_KEEP = 14 * 86400
 MEMBER = ('member', 'administrator', 'creator', 'restricted')
 # Everyone who writes in a group the owner added the bot to gets access (the "access" setting), e.g. a team group.
 GROUP_ACCESS = os.environ.get('COMPANION_GROUP_ACCESS') == '1'
+# Team groups (comma-separated chat ids): everyone in them counts as an admin, so no sales-only guard there.
+TEAM_GROUPS = {g.strip() for g in os.environ.get('COMPANION_TEAM_GROUPS', '').split(',') if g.strip()}
 # In groups, behave like a member: answer the question asked (a reply to it), with no footers or helper lines.
 NATIVE = os.environ.get('COMPANION_NATIVE') == '1'
 # In groups, each topic is one task (one agent chat), and the General chat (or a group without topics) is one more.
@@ -1508,7 +1510,7 @@ _admins: dict[str, tuple[float, set[str]]] = {}  # group -> (fetched at, its adm
 def is_admin(channel: str, user: str) -> bool:
     """Is `user` an admin (or the creator) of the group `channel`. The owner always is; a private chat has no admins
     but its person. When Telegram can't say, False: the safer guard (prompts.group_guard)."""
-    if user == OWNER or is_dm(channel):
+    if user == OWNER or is_dm(channel) or str(channel) in TEAM_GROUPS:
         return True
     got = _admins.get(channel)
     if not got or time.time() - got[0] > ADMINS_TTL:
