@@ -115,16 +115,18 @@ def with_tools(label, work):
 
 def answer(thread, message):
     def work(t3):
-        pending = t3.call('t3_pending_request_list', {'threadId': thread}).get('requestIds', [])
+        # T3 merged t3_pending_request_list/_read/_respond into one tool with an `action`.
+        pending = t3.call('t3_pending_request', {'action': 'list', 'threadId': thread}).get('requestIds', [])
         if not pending:
             return False, 'no pending question'
         for request in pending:
-            questions = t3.call('t3_pending_request_read', {'threadId': thread, 'requestId': request}).get(
-                'questions', []
-            )
+            questions = t3.call(
+                't3_pending_request', {'action': 'read', 'threadId': thread, 'requestId': request}
+            ).get('questions', [])
             t3.call(
-                't3_pending_request_respond',
+                't3_pending_request',
                 {
+                    'action': 'respond',
                     'threadId': thread,
                     'requestId': request,
                     'answers': {q['id']: message for q in questions} or {'0': message},
