@@ -196,6 +196,12 @@ def open_dm(uid: str) -> str:
     return _t.open_dm(uid)
 
 
+def is_admin(channel: str, user: str) -> bool:
+    """Is `user` an admin of the group `channel` (True where the app can't tell)."""
+    f = getattr(_t, 'is_admin', None)
+    return f(channel, user) if f else True
+
+
 def is_dm(channel: str) -> bool:
     """A private chat with one person (never a group)."""
     return _t.is_dm(channel)

@@ -101,6 +101,13 @@ class FakeTelegram:
             return {'id': chat_id, 'type': 'private', 'first_name': 'Sam' if chat_id == OWNER_ID else f'User{chat_id}'}
         return True
 
+    admins = ()  # user ids getChatAdministrators returns for any group
+
+    def _getChatAdministrators(self, chat_id):  # noqa: N802
+        return [
+            {'status': 'administrator', 'user': {'id': i, 'is_bot': False, 'first_name': f'U{i}'}} for i in self.admins
+        ]
+
     def _createForumTopic(self, chat_id, name, **p):  # noqa: N802
         return {'message_thread_id': next(self.topic_ids), 'name': name}
 

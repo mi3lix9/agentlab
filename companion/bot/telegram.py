@@ -1501,6 +1501,27 @@ def open_dm(uid: str) -> str:
     return uid
 
 
+ADMINS_TTL = 300  # seconds a group's admin list is trusted before it is fetched again
+_admins: dict[str, tuple[float, set[str]]] = {}  # group -> (fetched at, its admins' ids)
+
+
+def is_admin(channel: str, user: str) -> bool:
+    """Is `user` an admin (or the creator) of the group `channel`. The owner always is; a private chat has no admins
+    but its person. When Telegram can't say, False: the safer guard (prompts.group_guard)."""
+    if user == OWNER or is_dm(channel):
+        return True
+    got = _admins.get(channel)
+    if not got or time.time() - got[0] > ADMINS_TTL:
+        try:
+            ids = {str(m['user']['id']) for m in call('getChatAdministrators', chat_id=int(channel)) or []}
+        except (TelegramError, ValueError) as e:
+            log('telegram: no admin list for', channel, e)
+            return False
+        got = (time.time(), ids)
+        _admins[channel] = got
+    return user in got[1]
+
+
 def is_dm(channel: str) -> bool:
     return bool(channel) and not str(channel).startswith('-') and not is_guest(channel)
 

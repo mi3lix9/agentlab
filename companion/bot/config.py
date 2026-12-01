@@ -36,6 +36,9 @@ DATA = os.environ.get('COMPANION_DATA', '/data')
 # Each task's T3 chat is told to settle itself when a turn ends (the agent's own t3_thread_organize).
 AUTO_SETTLE = os.environ.get('COMPANION_AUTO_SETTLE') == '1'
 NATIVE = os.environ.get('COMPANION_NATIVE') == '1'  # in groups, behave like a member: no footers, a teammate's tone
+# A colleague's ask in a group stays in the group: no case (copy + private thread) in the owner's DM, the answer goes
+# to the group, and only approvals reach the owner's DM. Non-admins of the group get a sales-only guard (prompts).
+GROUP_DIRECT = os.environ.get('COMPANION_GROUP_DIRECT') == '1'
 APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
 
 # Seconds.

@@ -146,7 +146,7 @@ def _approval_buttons(task_key: str) -> list[Button]:
     return [('errand_approve', 'Approve', task_key, 'primary'), ('errand_reject', 'Reject', task_key, None)]
 
 
-def approver(task: Task) -> tuple[str, str]:
+def approver(task: Task) -> tuple[str, str | None]:
     """Where the owner decides: the case's private thread, else the task's own thread."""
     return cases.owner_place(task)
 

@@ -9,6 +9,7 @@ from .config import (
     AGENT,
     AGENT_DOWN_LIMIT,
     COMP,
+    GROUP_DIRECT,
     HISTORY_DAYS,
     NAME,
     OWNER,
@@ -107,6 +108,7 @@ def start(
     member = [c for c in chat.channels() if c['member']]
     open_polls = polls.for_prompt(channel, thread_ts)
     asker = chat.name(guest or OWNER)
+    direct = bool(guest) and group_direct(channel)
     history = history_with(guest or OWNER) if fresh else []
     prompt = prompts.task(
         ask,
@@ -122,6 +124,8 @@ def start(
         fresh,
         bool(approved),
         history,
+        direct=direct,
+        admin=not direct or chat.is_admin(channel, guest or OWNER),
     )
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
@@ -141,7 +145,7 @@ def start(
         channel, thread_ts, tid, title, folder, trigger_ts, status, where_to, audit=how, party=machine.party_of(guest)
     )
     machine.begin_turn(task, 'colleague' if machine.is_colleague(task) else 'owner', 'thread')
-    if machine.is_colleague(task):
+    if machine.is_colleague(task) and not group_direct(channel):
         threaded = not elsewhere and thread_ts != trigger_ts
         before = [m for m in msgs if float(m['ts']) < float(trigger_ts) and m not in lead] if threaded else []
         trigger = next((m for m in msgs if m['ts'] == trigger_ts), None)
@@ -189,6 +193,11 @@ def is_status_ask(msg: str) -> bool:
 def is_side_question(msg: str) -> bool:
     """Answered on the side from the chat's record, never by the chat: a status ask, or anything starting with btw."""
     return is_status_ask(msg) or bool(BTW.match(msg) and BTW.sub('', msg).strip())
+
+
+def group_direct(channel: str) -> bool:
+    """A group whose colleagues' asks stay in it (config.GROUP_DIRECT): no case in the owner's DM."""
+    return GROUP_DIRECT and bool(channel) and not chat.is_dm(channel)
 
 
 def keeps_private(task: Task, by: str) -> bool:
@@ -266,7 +275,7 @@ def follow_up(
     if other and not task.get('case') and machine.party(task)['kind'] == 'owner':
         how = task.get('audit')
         started_by = how.get('by') if how else None
-        if started_by and started_by != OWNER:  # e.g. a review a colleague asked for: they talk to the companion now
+        if started_by and started_by != OWNER and not group_direct(ch):  # e.g. a review a colleague asked for
             cases.open_late(task, by, text)
     if task.get('case') and place == 'thread' and not decision:  # everyone's words in the thread, the owner's too
         cases.heard(task, by, text, files or (), ts=ts)
@@ -280,6 +289,8 @@ def follow_up(
         return
     if machine.party(task)['kind'] != 'owner' or other:
         msg = f'{chat.name(by)}: {msg}'
+    if other and group_direct(ch) and not chat.is_admin(ch, by):
+        msg += prompts.not_admin_turn(chat.name(by))
     case = task.get('case')
     if colleague and case and case.get('head') == 'card':  # an ask the owner approved: stay within it
         msg += prompts.follow_up_reminder(chat.name(OWNER))

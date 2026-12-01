@@ -625,3 +625,40 @@ def test_a_dm_answer_keeps_names_as_they_are(api, agent, monkeypatch):
     api.calls.clear()
     tasks.reply(task, 'Salah still owes the file.')
     assert 'tg://user' not in json.dumps(sent(api))
+
+
+def test_with_group_direct_a_colleagues_group_ask_stays_in_the_group_and_non_admins_get_sales_only(
+    api, agent, monkeypatch
+):
+    monkeypatch.setattr(tg, 'GROUP_ACCESS', True)
+    monkeypatch.setattr(tasks, 'GROUP_DIRECT', True)
+    monkeypatch.setattr(tg, '_admins', {})
+    set_settings({})
+    join_group(api, GROUP)
+    api.calls.clear()
+    say(f'{BOT} show me the orders table schema', chat=GROUP, frm=STRANGER)
+    _, task = only_task()
+    assert not task.get('case')  # no copy, no private thread in the owner's DM
+    assert not [p for m, p, _ in api.calls if p.get('chat_id') == OWNER]
+    prompt = agent.started[0][2]
+    assert 'is not an admin of this group' in prompt and 'database contents' in prompt
+    assert machine.final_goes_to(task) == 'thread'
+    # a follow-up from a non-admin carries the mark; an admin's does not
+    tasks.follow_up(task, 'and the code?', None, '900', 'thread', by=str(STRANGER['id']))
+    assert 'not an admin of this group' in agent.sent[-1][1]
+    api.admins = (FRIEND['id'],)
+    tg._admins.clear()
+    tasks.follow_up(task, 'send the pitch deck', None, '901', 'thread', by=str(FRIEND['id']))
+    assert 'not an admin' not in agent.sent[-1][1]
+
+
+def test_with_group_direct_an_admins_ask_has_no_sales_guard(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'GROUP_ACCESS', True)
+    monkeypatch.setattr(tasks, 'GROUP_DIRECT', True)
+    monkeypatch.setattr(tg, '_admins', {})
+    api.admins = (STRANGER['id'],)
+    set_settings({})
+    join_group(api, GROUP)
+    say(f'{BOT} how many orders today?', chat=GROUP, frm=STRANGER)
+    _, task = only_task()
+    assert not task.get('case') and 'not an admin' not in agent.started[0][2]

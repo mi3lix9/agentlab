@@ -36,8 +36,11 @@ def of(task: Task) -> tuple[str, str] | None:
     return (c['private']['ch'], c['private']['ts']) if c else None
 
 
-def owner_place(task: Task) -> tuple[str, str]:
-    """Where the owner reads about this task: its case's private thread, else its own thread."""
+def owner_place(task: Task) -> tuple[str, str | None]:
+    """Where the owner reads about this task: its case's private thread; a colleague's group task without a case
+    (config.GROUP_DIRECT): the owner's DM, for approvals only; else its own thread."""
+    if not task.get('case') and machine.is_colleague(task) and not chat.is_dm(task['channel']):
+        return chat.dm_owner(), None
     return of(task) or (task['channel'], task['thread_ts'])
 
 
