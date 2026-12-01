@@ -35,6 +35,7 @@ DATA = os.environ.get('COMPANION_DATA', '/data')
 # COMPANION_KIND is the old name of COMPANION_APP (a container rendered by an older agentctl).
 # Each task's T3 chat is told to settle itself when a turn ends (the agent's own t3_thread_organize).
 AUTO_SETTLE = os.environ.get('COMPANION_AUTO_SETTLE') == '1'
+NATIVE = os.environ.get('COMPANION_NATIVE') == '1'  # in groups, behave like a member: no footers, a teammate's tone
 APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
 
 # Seconds.

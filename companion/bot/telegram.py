@@ -59,6 +59,8 @@ GUEST_KEEP = 14 * 86400
 MEMBER = ('member', 'administrator', 'creator', 'restricted')
 # Everyone who writes in a group the owner added the bot to gets access (the "access" setting), e.g. a team group.
 GROUP_ACCESS = os.environ.get('COMPANION_GROUP_ACCESS') == '1'
+# In groups, behave like a member: answer the question asked (a reply to it), with no footers or helper lines.
+NATIVE = os.environ.get('COMPANION_NATIVE') == '1'
 # In groups, each topic is one task (one agent chat), and the General chat (or a group without topics) is one more.
 GROUP_TOPICS = os.environ.get('COMPANION_GROUP_TOPICS') == '1'
 GENERAL = '1'  # the thread id of a group's General chat; posted into without message_thread_id
@@ -676,10 +678,13 @@ def _guest_answer(qid: str, text: str) -> str | None:
 
 def _on_guest(m: Json) -> Callable[[], None] | None:
     frm, qid = m.get('from') or {}, m.get('guest_query_id')
+    chat = m.get('chat') or {}
+    log(f'telegram: guest mention from {frm.get("id")} in a {chat.get("type")} chat', '' if qid else '(no query id)')
     if not qid or not frm or frm.get('is_bot'):
         return None
     uid = str(frm['id'])
     if not config.has_access(uid):
+        log('telegram: guest mention ignored: no access')
         return None  # a stranger's mention gets no answer at all
 
     def job() -> None:
@@ -1037,7 +1042,7 @@ def _normalise(m: Json, force: bool = False) -> Message | None:
         return None
     thread = _thread_of(m, chat)
     mentioned = _tags_me(raw) or str((r.get('from') or {}).get('id')) == _me['id']
-    if mentioned and thread and _kinds.get(f'{cid}:{thread}') == 'general':
+    if mentioned and thread and not private and (NATIVE or _kinds.get(f'{cid}:{thread}') == 'general'):
         _asks[f'{cid}:{thread}'] = mid
     _log_add(
         cid,
@@ -1391,13 +1396,13 @@ def _route(channel: str, thread: str | None) -> Json:
     p: Json = {'chat_id': _chat_id(channel)}
     if thread:
         k = f'{channel}:{thread}'
+        ask = _asks.get(k)  # the newest question to the bot there (General; any group thread when NATIVE)
         if _is_topic(str(channel), str(thread)):
             p['message_thread_id'] = int(thread)
-        elif _kinds.get(k) == 'general':  # the General chat: answer the newest ask there
-            if k in _asks:
-                p['reply_parameters'] = {'message_id': int(_asks[k]), 'allow_sending_without_reply': True}
-        else:
-            p['reply_parameters'] = {'message_id': int(thread), 'allow_sending_without_reply': True}
+        elif not ask and _kinds.get(k) != 'general':
+            ask = thread  # a reply chain: stay in it by replying to its first message
+        if ask:
+            p['reply_parameters'] = {'message_id': int(ask), 'allow_sending_without_reply': True}
     return p
 
 
@@ -1492,6 +1497,8 @@ def _send(
 ) -> list[str]:
     if not (md or note) and re.search(r'\]\(tg://user\?id=', text):  # a mention in the fallback text is Markdown
         md = text
+    if NATIVE and not is_dm(channel):  # a member's message has no grey footer
+        note = None
     rich = bool(md or note)
     if not (rich or text):
         return []
@@ -1698,6 +1705,8 @@ def _live_loop() -> None:
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
     if line.startswith(THINKING_LINE):
         return _live_start(channel, thread, line)
+    if NATIVE and not is_dm(channel) and line.startswith(':jigsaw:'):  # helpers are the agent's business
+        return None
     return post(channel, thread, _plain(line), note=line)
 
 

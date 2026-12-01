@@ -4,7 +4,7 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 from . import chat, gate, when
-from .config import AGENT_FILES, AUTO_SETTLE, NAME, RECENT, RECENT_DM, org, work_tools
+from .config import AGENT_FILES, AUTO_SETTLE, NAME, NATIVE, RECENT, RECENT_DM, org, work_tools
 from .shapes import Channel
 
 Channels = Sequence[Channel]
@@ -60,6 +60,12 @@ def task(
     if files:
         p += '\n\nAttachments, downloaded for you:\n' + '\n'.join(f'- {f}' for f in files)
     p += '\n\nGather what you need first (issue tracker, GitHub, error monitoring, the code).'
+    if NATIVE and channel:
+        p += (
+            '\n\nYou are a member of this group chat, so write like a teammate there: short and conversational, in the'
+            ' language people are using, with no headings or report layout unless asked. Never narrate what you sent'
+            ' (receipts, "I sent X the file"): when your answer already went out as a message, end with NO_REPLY.'
+        )
     if AUTO_SETTLE:
         p += (
             '\n\nAt the end of every turn, settle this T3 chat: call t3_thread_organize with action "settle" and no'

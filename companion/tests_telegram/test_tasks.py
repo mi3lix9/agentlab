@@ -550,3 +550,52 @@ def test_with_group_topics_a_reply_to_a_report_in_general_still_reaches_its_runs
     feed(message(f'{BOT} why 3?', chat=GROUP, reply_to_message={'message_id': ts}))
     assert [tid for tid, _ in agent.sent] == ['T-sched'] and 'why 3?' in agent.sent[0][1]
     assert len(agent.started) == 1 and f'{GROUP["id"]}:1' in state.state['tasks']
+
+
+# --- native group member --------------------------------------------------------------------------------------------
+
+
+def test_native_in_a_group_answers_reply_to_the_question_with_no_footer_or_worker_lines(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'NATIVE', True)
+    join_group(api, GROUP)
+    root = say(f'{BOT} what is the build status?', chat=GROUP)
+    later = say(f'{BOT} and the deploy?', chat=GROUP, reply_to_message={'message_id': root, 'from': user()})
+    _, task = only_task()
+    api.calls.clear()
+    chat.note_only(str(GROUP['id']), str(root), ':jigsaw: Splitting this up: Scan logs')
+    assert not sent(api)  # a teammate doesn't announce its helpers
+    tasks.reply(task, 'Both are green.', note='local · jaicome-apps · 3 min')
+    [(_, p)] = sent(api)
+    assert p['reply_parameters']['message_id'] == later  # the question it answers, not the chain's first message
+    assert 'local · jaicome-apps' not in json.dumps(p, ensure_ascii=False) and 'Both are green.' in body(p)
+
+
+def test_native_in_a_topic_answers_reply_to_the_question_inside_the_topic(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'NATIVE', True)
+    monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
+    join_group(api, FORUM)
+    ask = say(f'{BOT} check the orders', chat=FORUM, message_thread_id=40, is_topic_message=True)
+    _, task = only_task()
+    api.calls.clear()
+    tasks.reply(task, 'All fine.')
+    [(_, p)] = sent(api)
+    assert p['message_thread_id'] == 40 and p['reply_parameters']['message_id'] == ask
+
+
+def test_native_group_prompts_ask_for_a_teammates_tone(api, agent, monkeypatch):
+    monkeypatch.setattr(prompts, 'NATIVE', True)
+    join_group(api, GROUP)
+    say(f'{BOT} what is the build status?', chat=GROUP)
+    assert 'teammate' in agent.started[0][2]
+    agent.started.clear()
+    say('and in a DM?')
+    assert 'teammate' not in agent.started[0][2]
+
+
+def test_without_native_a_group_answer_keeps_its_footer(api, agent):
+    join_group(api, GROUP)
+    say(f'{BOT} what is the build status?', chat=GROUP)
+    _, task = only_task()
+    api.calls.clear()
+    tasks.reply(task, 'Green.', note='local · jaicome-apps · 3 min')
+    assert 'local · jaicome-apps' in json.dumps(sent(api), ensure_ascii=False)
