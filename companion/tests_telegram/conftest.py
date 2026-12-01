@@ -120,6 +120,7 @@ def api(monkeypatch, tmp_path):
         '_kinds',
         '_origin',
         '_asks',
+        '_topic_fail',
         '_people',
         '_chats',
         '_values',
