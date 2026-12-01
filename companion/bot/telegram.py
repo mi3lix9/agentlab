@@ -53,7 +53,9 @@ PEOPLE_MAX, VALUES_MAX, KINDS_MAX, CALLBACKS_MAX = 3000, 4000, 5000, 500
 HEADS_MAX, ORIGINS_MAX, KEPT_MAX = 2000, 5000, 1000  # oldest first out; a topic's kind is never evicted
 GROUPS_PER_PERSON = 20
 GROUP_WAIT = 1.0  # seconds to collect the photos of an album into one message
-ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member']
+ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message']
+GUEST_PREFIX = 'tg:guest:'  # store rows: the owner's DM message a guest mention became -> the reply in that chat
+GUEST_KEEP = 14 * 86400
 MEMBER = ('member', 'administrator', 'creator', 'restricted')
 # Everyone who writes in a group the owner added the bot to gets access (the "access" setting), e.g. a team group.
 GROUP_ACCESS = os.environ.get('COMPANION_GROUP_ACCESS') == '1'
@@ -586,6 +588,8 @@ def _ingest(u: Json) -> Callable[[], None] | None:
     if 'my_chat_member' in u:
         _on_member(u['my_chat_member'])
         return None
+    if 'guest_message' in u:
+        return _on_guest(u['guest_message'])
     if 'edited_message' in u:
         return _on_edit(u['edited_message'])
     m = u.get('message')
@@ -608,6 +612,136 @@ def _ingest(u: Json) -> Callable[[], None] | None:
 def _deliver(msg: Message) -> None:
     for handler in list(_handlers):
         handler(msg)
+
+
+# --- guest mode ---------------------------------------------------------------------------------------------------
+# Guest mode (Bot API 10.0, on in @BotFather or setMySettings supports_guest_queries): someone mentions the bot, or
+# replies to its message, in a chat it isn't a member of. The bot gets one guest_message and may answer it once
+# (answerGuestQuery), as an inline message it can keep editing. Only people with access are answered; a guest ask
+# becomes an ordinary task in the owner's private chat (the bot copies the ask there), and every turn of that task
+# rewrites the one reply in the original chat with its latest answer.
+
+
+def _guest_where(m: Json) -> str:
+    chat = m.get('chat') or {}
+    title = chat.get('title') or chat.get('username') or ''
+    if not title and chat.get('type') == 'private':
+        title = ' '.join(x for x in (chat.get('first_name'), chat.get('last_name')) if x) or 'a private chat'
+    return title or 'a chat'
+
+
+def _guest_ask(m: Json, where: str) -> str:
+    """The ask as the owner's private chat shows it: where it came from, the words, and the message it replied to."""
+    words = _clean(m.get('text') or m.get('caption') or '')
+    if STT and (spoken := _spoken(m)):
+        words = f'{words}\n{spoken}' if words else spoken
+    lines = [f'Asked in {where} (guest mention, the answer is posted back there):', '', words or '(no words)']
+    r = m.get('reply_to_message') or {}
+    quoted = r.get('text') or r.get('caption') or ''
+    if STT and r and (spoken := _spoken(r)):
+        quoted = f'{quoted}\n{spoken}' if quoted else spoken
+    if quoted or r:
+        frm = r.get('from') or {}
+        who = ' '.join(x for x in (frm.get('first_name'), frm.get('last_name')) if x) or frm.get('username') or ''
+        lines += [
+            '',
+            f'Replying to {who or "a message"}:',
+            '> ' + (readable(quoted) or '(no text)').replace('\n', '\n> '),
+        ]
+    return '\n'.join(lines)
+
+
+def _guest_answer(qid: str, text: str) -> str | None:
+    """The one reply a guest query allows -> its inline_message_id (None when refused)."""
+    try:
+        r = call(
+            'answerGuestQuery',
+            guest_query_id=qid,
+            result={
+                'type': 'article',
+                'id': uuid.uuid4().hex[:32],
+                'title': NAME,
+                'input_message_content': {'message_text': text, 'link_preview_options': {'is_disabled': True}},
+            },
+        )
+    except TelegramError as e:
+        log('telegram: guest reply refused:', e)
+        return None
+    return (r or {}).get('inline_message_id') if isinstance(r, dict) else None
+
+
+def _on_guest(m: Json) -> Callable[[], None] | None:
+    frm, qid = m.get('from') or {}, m.get('guest_query_id')
+    if not qid or not frm or frm.get('is_bot'):
+        return None
+    uid = str(frm['id'])
+    if not config.has_access(uid):
+        return None  # a stranger's mention gets no answer at all
+
+    def job() -> None:
+        where = _guest_where(m)
+        inline = _guest_answer(qid, f'{NAME} is on it…')
+        files = _files_of(m) + _files_of(m.get('reply_to_message') or {})
+        dm = dm_owner()
+        text = _guest_ask(m, where)
+        ts = post(dm, None, text.split('\n', 1)[0], md=fmt.escape_md(text))
+        if not ts:
+            if inline:
+                _guest_edit(inline, f"Couldn't start: {last_error() or 'the private chat refused the message'}.")
+            return
+        if inline:
+            COMP.store_put({f'{GUEST_PREFIX}{dm}:{ts}': {'inline': inline, 'where': where, 'at': time.time()}})
+        _deliver(_message(dm, ts, None, uid, text, files, True, True, False))
+
+    return job
+
+
+def _guest_edit(inline: str, md: str, note: str | None = None) -> None:
+    body = fmt.emoji(md)
+    try:
+        try:
+            call('editMessageText', inline_message_id=inline, rich_message=_rich(_rich_fit(body, note), note))
+        except TelegramError as e:
+            if e.code != 400 or 'not modified' in e.description:
+                raise
+            html_body = fmt.to_html(fmt.truncate(body, HTML_LIMIT))
+            if note:
+                html_body += f'\n\n<i>{fmt.inline_html(fmt.emoji(note))}</i>'
+            call('editMessageText', inline_message_id=inline, text=html_body, parse_mode='HTML',
+                 link_preview_options={'is_disabled': True})  # fmt: skip
+    except TelegramError as e:
+        if 'not modified' not in e.description:
+            log('telegram: guest reply not updated:', e)
+
+
+GUEST_ENDS = {
+    'failed': ':x: That failed.',
+    'stopped': 'Stopped.',
+    'asked': 'I need a word with my owner first; the answer comes here.',
+}
+
+
+def turn_ended(channel: str, ts: str, md: str, outcome: str) -> None:
+    """A task's turn is over: when a guest mention started it, its reply in that chat now shows the answer."""
+    try:
+        rows = COMP.store_all()
+    except Exception as e:
+        log('telegram: guest replies unavailable:', str(e)[:80])
+        return
+    row = rows.get(f'{GUEST_PREFIX}{channel}:{ts}')
+    old = [
+        k for k, v in rows.items() if k.startswith(GUEST_PREFIX) and time.time() - (v or {}).get('at', 0) > GUEST_KEEP
+    ]
+    if old:
+        with contextlib.suppress(Exception):
+            COMP.store_delete(old)
+    if not row:
+        return
+    if outcome in ('answered', 'nothing_to_do', 'silent') and md.strip():
+        text = md
+    else:
+        text = GUEST_ENDS.get(outcome, 'Done.') + (f'\n\n{md}' if outcome == 'failed' and md.strip() else '')
+    _guest_edit(row['inline'], text, NAME)
 
 
 def _greet(channel: str) -> None:

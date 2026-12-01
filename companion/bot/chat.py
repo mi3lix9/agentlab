@@ -52,7 +52,8 @@ Capabilities (bools) let shared code skip what a transport can't do:
   HISTORY        can fetch a thread's earlier messages from the app (Telegram keeps its own log instead)
   KNOWS_DELETIONS  reports deleted messages (Slack); where False, a message missing from replies() is only old
                  (the transport's log is capped), never deleted: the mirror then leaves its copies be
-Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel).
+Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel), turn_ended(channel, ts,
+md, outcome).
 """
 
 import re
@@ -325,6 +326,14 @@ def react_done(channel: str, ts: str) -> None:
         fn(channel, ts)
     else:
         _t.react(channel, ts, 'eyes', remove=True)
+
+
+def turn_ended(channel: str, ts: str, md: str, outcome: str) -> None:
+    """The turn the message (channel, ts) started is over with this final Markdown and outcome (tasks.Outcome). Only an
+    app with turn_ended does anything (Telegram: rewrites the reply to the guest mention that started it)."""
+    fn = getattr(_t, 'turn_ended', None)
+    if fn:
+        fn(channel, ts, md, outcome)
 
 
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:

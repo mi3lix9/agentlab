@@ -87,6 +87,9 @@ class FakeTelegram:
     def _createForumTopic(self, chat_id, name, **p):  # noqa: N802
         return {'message_thread_id': next(self.topic_ids), 'name': name}
 
+    def _answerGuestQuery(self, guest_query_id, result):  # noqa: N802
+        return {'inline_message_id': f'IM-{guest_query_id}'}
+
     def _getUpdates(self, **p):  # noqa: N802
         ups, self.updates = self.updates, []
         return ups

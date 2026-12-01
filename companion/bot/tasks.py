@@ -803,6 +803,7 @@ def _finish_turn(task: Task, s: t3.Snapshot) -> None:
         chat.react(task['channel'], task['trigger_ts'], 'eyes', remove=True)
     else:
         chat.react_done(task['channel'], task['trigger_ts'])
+    chat.turn_ended(task['channel'], task['trigger_ts'], final, outcome)
     COMP.event(
         'failed' if outcome == 'failed' else 'finished',
         f'{task.get("title", "")[:80]}: {outcome.replace("_", " ")}',
