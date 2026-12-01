@@ -74,10 +74,27 @@ class FakeTelegram:
         n = self.ids[chat_id] = self.ids.get(chat_id, 100) + 1
         return {'message_id': n, 'chat': {'id': chat_id}, 'date': 1_700_000_000}
 
-    _sendMessage = _sendRichMessage = _sendPhoto = _sendDocument = _sendVideo = _message  # noqa: N815
+    _sendMessage = _sendRichMessage = _message  # noqa: N815
+
+    def _sendPhoto(self, chat_id, **p):  # noqa: N802
+        m = self._message(chat_id)
+        return {**m, 'photo': [{'file_id': f'small-{m["message_id"]}'}, {'file_id': f'photo-{m["message_id"]}'}]}
+
+    def _sendVideo(self, chat_id, **p):  # noqa: N802
+        m = self._message(chat_id)
+        return {**m, 'video': {'file_id': f'video-{m["message_id"]}'}}
+
+    def _sendDocument(self, chat_id, **p):  # noqa: N802
+        m = self._message(chat_id)
+        return {**m, 'document': {'file_id': f'doc-{m["message_id"]}'}}
 
     def _sendMediaGroup(self, chat_id, media, **p):  # noqa: N802
-        return [self._message(chat_id) for _ in media]
+        out = []
+        for item in media:
+            m = self._message(chat_id)
+            out.append({**m, item['type']: [{'file_id': f'photo-{m["message_id"]}'}] if item['type'] == 'photo'
+                        else {'file_id': f'{item["type"]}-{m["message_id"]}'}})  # fmt: skip
+        return out
 
     def _getChat(self, chat_id):  # noqa: N802
         if isinstance(chat_id, int) and chat_id > 0:  # a person who has started the bot

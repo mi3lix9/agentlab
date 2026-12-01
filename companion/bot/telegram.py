@@ -671,12 +671,27 @@ def _guest_answer(qid: str, text: str) -> str | None:
                 'type': 'article',
                 'id': uuid.uuid4().hex[:32],
                 'title': NAME,
-                'input_message_content': {'message_text': text, 'link_preview_options': {'is_disabled': True}},
+                'input_message_content': {'rich_message': _rich(text, None)},
             },
         )
     except TelegramError as e:
-        log('telegram: guest reply refused:', e)
-        return None
+        if e.code != 400:
+            log('telegram: guest reply refused:', e)
+            return None
+        try:  # a client or chat without rich messages: plain text
+            r = call(
+                'answerGuestQuery',
+                guest_query_id=qid,
+                result={
+                    'type': 'article',
+                    'id': uuid.uuid4().hex[:32],
+                    'title': NAME,
+                    'input_message_content': {'message_text': text, 'link_preview_options': {'is_disabled': True}},
+                },
+            )
+        except TelegramError as e2:
+            log('telegram: guest reply refused:', e2)
+            return None
     return (r or {}).get('inline_message_id') if isinstance(r, dict) else None
 
 
@@ -761,11 +776,18 @@ def _on_guest(m: Json) -> Callable[[], None] | None:
     return job
 
 
-def _guest_edit(inline: str, md: str, note: str | None = None) -> None:
+def _guest_edit(inline: str, md: str, note: str | None = None, files: list[Json] | None = None) -> None:
     body = fmt.emoji(md)
     try:
         try:
-            call('editMessageText', inline_message_id=inline, rich_message=_rich(_rich_fit(body, note), note))
+            rich = _rich(_rich_fit(body, note), note, files)
+            try:
+                call('editMessageText', inline_message_id=inline, rich_message=rich)
+            except TelegramError as e:
+                if not files or e.code != 400 or 'not modified' in e.description:
+                    raise
+                log('telegram: guest reply refused its media, sending the text alone:', e)
+                call('editMessageText', inline_message_id=inline, rich_message=_rich(_rich_fit(body, note), note))
         except TelegramError as e:
             if e.code != 400 or 'not modified' in e.description:
                 raise
@@ -777,6 +799,18 @@ def _guest_edit(inline: str, md: str, note: str | None = None) -> None:
     except TelegramError as e:
         if 'not modified' not in e.description:
             log('telegram: guest reply not updated:', e)
+
+
+def _turn_files(channel: str, trigger: str, since: float) -> list[Json]:
+    """The files the bot sent in this task's thread since `since` (this turn), as {kind, id}."""
+    task = next(
+        (t for t in state['tasks'].values() if t.get('channel') == channel and str(t.get('trigger_ts')) == trigger),
+        None,
+    )
+    thread = str(task['thread_ts']) if task else ''
+    with _lock:
+        entries = list(_logs.get((channel, thread), []))
+    return [e['file'] for e in entries if e.get('file') and e.get('at', 0) >= since]
 
 
 GUEST_ENDS = {
@@ -806,7 +840,7 @@ def turn_ended(channel: str, ts: str, md: str, outcome: str) -> None:
         text = md
     else:
         text = GUEST_ENDS.get(outcome, 'Done.') + (f'\n\n{md}' if outcome == 'failed' and md.strip() else '')
-    _guest_edit(row['inline'], text, NAME)
+    _guest_edit(row['inline'], text, NAME, _turn_files(str(channel), str(ts), float(row.get('at') or 0)))
     with contextlib.suppress(Exception):
         COMP.store_put({f'{GUEST_PREFIX}{channel}:{ts}': {**row, 'answered': True}})
 
@@ -1471,11 +1505,29 @@ _NO_FALLBACK = re.compile(
 )
 
 
-def _rich(body: str, note: str | None) -> Json:
-    """The rich_message for untrusted Markdown: `<` and `&` become entities (the footer is built from escaped HTML)."""
+def _rich(body: str, note: str | None, files: list[Json] | None = None) -> Json:
+    """The rich_message for untrusted Markdown: `<` and `&` become entities (the footer is built from escaped HTML).
+    `files` ({kind, id}: files already on Telegram) follow the text: photos and videos (a collage when several), then
+    the rest."""
     safe = fmt.safe_md(body)
-    md = safe + ('\n\n' if safe and note else '') + (fmt.footer(note) if note else '')
-    return {'markdown': md}
+    media, blocks = _media_blocks(files or [])
+    md = '\n\n'.join(x for x in (safe, blocks, fmt.footer(note) if note else '') if x)
+    return {'markdown': md, **({'media': media} if media else {})}
+
+
+RICH_MEDIA_MAX = 50  # per rich message
+RICH_LINK = {'photo': 'photo', 'video': 'video', 'animation': 'video', 'audio': 'audio', 'document': 'document'}
+
+
+def _media_blocks(files: list[Json]) -> tuple[list[Json], str]:
+    """Rich Markdown for files already on Telegram -> (InputRichMessageMedia list, the blocks that show them)."""
+    files = [f for f in files if f.get('id') and f.get('kind') in RICH_LINK][:RICH_MEDIA_MAX]
+    media = [{'id': f'm{i}', 'media': {'type': f['kind'], 'media': f['id']}} for i, f in enumerate(files)]
+    shown = [f'![](tg://{RICH_LINK[f["kind"]]}?id=m{i})' for i, f in enumerate(files)]
+    visual = [x for x, f in zip(shown, files, strict=True) if f['kind'] in ('photo', 'video', 'animation')]
+    rest = [x for x, f in zip(shown, files, strict=True) if f['kind'] not in ('photo', 'video', 'animation')]
+    parts = ['<tg-collage>\n' + '\n'.join(visual) + '\n</tg-collage>' if len(visual) > 1 else '\n'.join(visual)]
+    return media, '\n\n'.join(p for p in [*parts, *rest] if p)
 
 
 def _rich_split(text: str, note: str | None = None) -> list[str]:
@@ -1498,7 +1550,17 @@ def _rich_fit(text: str, note: str | None = None) -> str:
         limit = limit * 3 // 4
 
 
-def _sent(route: Json, mid: object, text: str, upload: bool = False) -> None:
+def _file_ref(m: Json) -> Json | None:
+    """A sent message's file as rich media can reuse it: {kind, id} (the largest photo size), or None."""
+    if m.get('photo'):
+        return {'kind': 'photo', 'id': m['photo'][-1]['file_id']}
+    for kind in ('video', 'animation', 'audio', 'document'):
+        if (m.get(kind) or {}).get('file_id'):
+            return {'kind': kind, 'id': m[kind]['file_id']}
+    return None
+
+
+def _sent(route: Json, mid: object, text: str, upload: bool = False, file: Json | None = None) -> None:
     cid = str(route['chat_id'])
     thread = str(route.get('message_thread_id') or (route.get('reply_parameters') or {}).get('message_id') or '')
     _ensure_me()
@@ -1506,7 +1568,7 @@ def _sent(route: Json, mid: object, text: str, upload: bool = False) -> None:
         cid,
         thread,
         {'id': str(mid), 'user': _me['id'], 'name': _me.get('name') or NAME, 'bot': True, 'me': True, 'text': text,
-         'at': time.time(), 'files': [], **({'upload': True} if upload else {})},
+         'at': time.time(), 'files': [], **({'upload': True} if upload else {}), **({'file': file} if file else {})},
     )  # fmt: skip
     _flush()
 
@@ -1823,7 +1885,7 @@ def _send_files(route: Json, batch: list[tuple[str, bytes]], caption: Json | Non
                 **route,
             )
             for m, (p, _) in zip(res, batch, strict=False):
-                _sent(route, m['message_id'], f'[file: {os.path.basename(p)}]', upload=True)
+                _sent(route, m['message_id'], f'[file: {os.path.basename(p)}]', upload=True, file=_file_ref(m))
             return [str(m['message_id']) for m in res]
         except TelegramError as e:
             log('telegram: album failed, sending the files one by one:', e)
@@ -1844,7 +1906,7 @@ def _send_files(route: Json, batch: list[tuple[str, bytes]], caption: Json | Non
                 log('telegram: file not sent:', os.path.basename(path), e2)
                 continue
         ids.append(str(r['message_id']))
-        _sent(route, r['message_id'], f'[file: {os.path.basename(path)}]', upload=True)
+        _sent(route, r['message_id'], f'[file: {os.path.basename(path)}]', upload=True, file=_file_ref(r))
     return ids
 
 

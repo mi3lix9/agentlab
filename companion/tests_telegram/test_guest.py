@@ -4,6 +4,7 @@ reply Telegram allows there is rewritten with each turn's answer."""
 import itertools
 
 from bot import machine, state, t3, tasks
+from bot import telegram as tg
 from conftest import OWNER, feed, say, snapshot, topic_of
 from fake_telegram import api_error, group, user
 
@@ -43,7 +44,8 @@ def test_a_guest_mention_answers_once_and_starts_a_task_in_the_owners_private_ch
     )
     [reply] = api.of('answerGuestQuery')
     assert reply['guest_query_id'] == m['guest_query_id']
-    assert reply['result']['type'] == 'article' and 'on it' in reply['result']['input_message_content']['message_text']
+    content = reply['result']['input_message_content']
+    assert reply['result']['type'] == 'article' and 'on it' in content['rich_message']['markdown']
     copy = next(p for p in api.of('sendRichMessage') if p['chat_id'] == int(OWNER))
     assert (
         'Asked in Family' in copy['rich_message']['markdown']
@@ -150,3 +152,63 @@ def test_a_third_mention_still_continues_after_follow_ups_moved_the_trigger(api,
     second = guest('@companion_bot two', reply_to={'message_id': first['message_id'], 'text': 'x'})
     guest('@companion_bot three', reply_to={'message_id': second['message_id'], 'text': 'x'})
     assert len(agent.started) == 1 and len(agent.sent) == 2 and len(state.state['tasks']) == 1
+
+
+def test_the_first_guest_reply_is_rich_text(api, agent):
+    guest('@companion_bot hi')
+    [reply] = api.of('answerGuestQuery')
+    assert 'on it' in reply['result']['input_message_content']['rich_message']['markdown']
+
+
+def test_a_plain_reply_when_rich_is_refused(api, agent):
+    api.fail['answerGuestQuery'] = [api_error(400, 'Bad Request: rich messages are not supported')]
+    guest('@companion_bot hi')
+    rich, plain = api.of('answerGuestQuery')
+    assert 'rich_message' in rich['result']['input_message_content']
+    assert 'on it' in plain['result']['input_message_content']['message_text']
+
+
+def test_files_sent_during_the_turn_ride_in_the_guest_reply(api, agent, monkeypatch, tmp_path):
+    guest('@companion_bot chart it')
+    [(_, task)] = state.state['tasks'].items()
+    paths = []
+    for name in ('a.png', 'b.png', 'report.pdf'):
+        (tmp_path / name).write_bytes(b'x')
+        paths.append(str(tmp_path / name))
+    tg.upload(task['channel'], task['thread_ts'], paths)
+    api.calls.clear()
+    finish(task, monkeypatch, 'completed', 'Here is the chart.')
+    [edit] = api.of('editMessageText')
+    rich = edit['rich_message']
+    assert 'Here is the chart.' in rich['markdown'] and '<tg-collage>' in rich['markdown']
+    kinds = sorted(m['media']['type'] for m in rich['media'])
+    assert kinds == ['document', 'photo', 'photo']
+    for m in rich['media']:
+        assert f'?id={m["id"]})' in rich['markdown'] and not m['media']['media'].startswith('small-')
+
+
+def test_refused_media_still_sends_the_answer(api, agent, monkeypatch, tmp_path):
+    guest('@companion_bot chart it')
+    [(_, task)] = state.state['tasks'].items()
+    (tmp_path / 'a.png').write_bytes(b'x')
+    tg.upload(task['channel'], task['thread_ts'], [str(tmp_path / 'a.png')])
+    api.calls.clear()
+    api.fail['editMessageText'] = [api_error(400, 'Bad Request: MEDIA_INVALID')]
+    finish(task, monkeypatch, 'completed', 'Here is the chart.')
+    with_media, text_only = api.of('editMessageText')
+    assert with_media['rich_message'].get('media') and not text_only['rich_message'].get('media')
+    assert 'Here is the chart.' in text_only['rich_message']['markdown']
+
+
+def test_files_from_an_earlier_turn_are_not_repeated(api, agent, monkeypatch, tmp_path):
+    first = guest('@companion_bot chart it')
+    [(_, task)] = state.state['tasks'].items()
+    (tmp_path / 'a.png').write_bytes(b'x')
+    tg.upload(task['channel'], task['thread_ts'], [str(tmp_path / 'a.png')])
+    finish(task, monkeypatch, 'completed', 'Chart.')
+    guest('@companion_bot and in words?', reply_to={'message_id': first['message_id'], 'text': 'x'})
+    api.calls.clear()
+    task['quiet_since'] = 1
+    finish(task, monkeypatch, 'completed', 'It went up.')
+    [edit] = api.of('editMessageText')
+    assert 'media' not in edit['rich_message']
