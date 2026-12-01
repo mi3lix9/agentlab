@@ -11,7 +11,7 @@ STRANGER = user(2002, 'Mallory')
 _ids = itertools.count(1)
 
 
-def guest(text, frm=None, reply_to=None, chat=None):
+def guest(text, frm=None, reply_to=None, chat=None, topic=None):
     n = next(_ids)
     m = {
         'message_id': 700 + n,
@@ -23,6 +23,8 @@ def guest(text, frm=None, reply_to=None, chat=None):
     }
     if reply_to:
         m['reply_to_message'] = reply_to
+    if topic:
+        m.update(is_topic_message=True, message_thread_id=topic)
     feed({'update_id': 50_000 + n, 'guest_message': m})
     return m
 
@@ -95,3 +97,56 @@ def test_an_ordinary_task_never_touches_a_guest_reply(api, agent, monkeypatch):
     api.calls.clear()
     finish(task, monkeypatch, 'completed', 'Empty.')
     assert not [p for p in api.of('editMessageText') if 'inline_message_id' in p]
+
+
+def test_a_reply_to_an_earlier_mention_continues_the_same_task(api, agent, monkeypatch):
+    first = guest('@companion_bot check the deploy')
+    [(_, task)] = state.state['tasks'].items()
+    topic = task['thread_ts']
+    finish(task, monkeypatch, 'completed', 'Deploy is green.')
+    api.calls.clear()
+    second = guest('@companion_bot and the staging one?', reply_to={'message_id': first['message_id'], 'text': 'x'})
+    assert len(agent.started) == 1 and len(state.state['tasks']) == 1
+    [(t3id, msg)] = agent.sent
+    assert t3id == 'T_1' and 'and the staging one?' in msg
+    copy = next(p for p in api.of('sendRichMessage') if p['chat_id'] == int(OWNER))
+    assert copy['message_thread_id'] == int(topic)
+    task['quiet_since'] = 1
+    finish(task, monkeypatch, 'completed', 'Staging is green too.')
+    edits = [p for p in api.of('editMessageText') if p.get('inline_message_id') == f'IM-{second["guest_query_id"]}']
+    assert edits and 'Staging is green too.' in edits[-1]['rich_message']['markdown']
+
+
+def test_a_reply_to_the_bots_reply_continues_the_latest_conversation(api, agent):
+    guest('@companion_bot check the deploy')
+    guest('@companion_bot more', reply_to={'message_id': 999, 'from': {'id': 777, 'is_bot': True}, 'text': 'on it'})
+    assert len(agent.started) == 1 and len(agent.sent) == 1
+
+
+def test_the_same_forum_topic_continues_and_another_topic_starts_anew(api, agent):
+    forum = group(-100888, 'Forum', forum=True)
+    guest('@companion_bot one', chat=forum, topic=5)
+    guest('@companion_bot two', chat=forum, topic=5)
+    assert len(agent.started) == 1 and len(agent.sent) == 1
+    guest('@companion_bot three', chat=forum, topic=6)
+    assert len(agent.started) == 2
+
+
+def test_a_new_mention_without_a_reply_starts_a_new_task(api, agent):
+    guest('@companion_bot one')
+    guest('@companion_bot two')
+    assert len(agent.started) == 2
+
+
+def test_a_follow_up_mid_turn_hands_the_answer_to_the_newest_reply(api, agent):
+    first = guest('@companion_bot long job')
+    guest('@companion_bot also this', reply_to={'message_id': first['message_id'], 'text': 'x'})
+    old = [p for p in api.of('editMessageText') if p.get('inline_message_id') == f'IM-{first["guest_query_id"]}']
+    assert old and 'Continued below' in old[-1]['rich_message']['markdown']
+
+
+def test_a_third_mention_still_continues_after_follow_ups_moved_the_trigger(api, agent):
+    first = guest('@companion_bot one')
+    second = guest('@companion_bot two', reply_to={'message_id': first['message_id'], 'text': 'x'})
+    guest('@companion_bot three', reply_to={'message_id': second['message_id'], 'text': 'x'})
+    assert len(agent.started) == 1 and len(agent.sent) == 2 and len(state.state['tasks']) == 1

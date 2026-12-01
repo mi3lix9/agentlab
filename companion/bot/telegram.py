@@ -55,6 +55,9 @@ GROUPS_PER_PERSON = 20
 GROUP_WAIT = 1.0  # seconds to collect the photos of an album into one message
 ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message']
 GUEST_PREFIX = 'tg:guest:'  # store rows: the owner's DM message a guest mention became -> the reply in that chat
+GUEST_CONV = 'tg:guest:conv:'  # a conversation in a chat the bot is a guest in -> the DM message that started its task
+GUEST_MSG = 'tg:guest:msg:'  # a mention (chat:message) -> its conversation
+GUEST_LAST = 'tg:guest:last:'  # a chat -> its latest conversation (a reply to the bot's own reply continues it)
 GUEST_KEEP = 14 * 86400
 MEMBER = ('member', 'administrator', 'creator', 'restricted')
 # Everyone who writes in a group the owner added the bot to gets access (the "access" setting), e.g. a team group.
@@ -625,7 +628,8 @@ def _deliver(msg: Message) -> None:
 # replies to its message, in a chat it isn't a member of. The bot gets one guest_message and may answer it once
 # (answerGuestQuery), as an inline message it can keep editing. Only people with access are answered; a guest ask
 # becomes an ordinary task in the owner's private chat (the bot copies the ask there), and every turn of that task
-# rewrites the one reply in the original chat with its latest answer.
+# rewrites the reply to the latest mention with its answer. A mention that replies to an earlier one or to the bot's
+# reply, or is in the same forum topic, continues that task: one T3 chat and one private-chat topic per conversation.
 
 
 def _guest_where(m: Json) -> str:
@@ -676,10 +680,45 @@ def _guest_answer(qid: str, text: str) -> str | None:
     return (r or {}).get('inline_message_id') if isinstance(r, dict) else None
 
 
+def _guest_conv(m: Json, rows: Json) -> str:
+    """The conversation a guest mention belongs to in its chat: an earlier one when it replies to an earlier mention or
+    to the bot's reply, or is in the same forum topic; else a new one, named after this message."""
+    cid = str((m.get('chat') or {}).get('id'))
+    r = m.get('reply_to_message') or {}
+    if r.get('message_id'):
+        hit = rows.get(f'{GUEST_MSG}{cid}:{r["message_id"]}')
+        if hit:
+            return str(hit['conv'])
+        _ensure_me()
+        by = {str((r.get('from') or {}).get('id')), str((r.get('via_bot') or {}).get('id'))}
+        last = rows.get(f'{GUEST_LAST}{cid}')
+        if _me.get('id') in by and last:
+            return str(last['conv'])
+    if m.get('is_topic_message') and m.get('message_thread_id'):
+        return f'{cid}:t{m["message_thread_id"]}'
+    return f'{cid}:m{m.get("message_id")}'
+
+
+def _guest_task(dm: str, first: str) -> Task | None:
+    """The task the owner's private-chat copy `first` started, while the bot still follows it (its topic began with that
+    copy; without topics the copy is the reply chain's root)."""
+    for t in state['tasks'].values():
+        th = str(t.get('thread_ts') or '')
+        if t.get('channel') == dm and (th == first or _origin.get(f'{dm}:{th}') == first):
+            return t
+    return None
+
+
 def _on_guest(m: Json) -> Callable[[], None] | None:
     frm, qid = m.get('from') or {}, m.get('guest_query_id')
     chat = m.get('chat') or {}
-    log(f'telegram: guest mention from {frm.get("id")} in a {chat.get("type")} chat', '' if qid else '(no query id)')
+    r = m.get('reply_to_message') or {}
+    log(
+        f'telegram: guest mention from {frm.get("id")} in a {chat.get("type")} chat',
+        f'topic {m.get("message_thread_id")}' if m.get('is_topic_message') else '',
+        f'replying to {r.get("message_id")}' if r else '',
+        '' if qid else '(no query id)',
+    )
     if not qid or not frm or frm.get('is_bot'):
         return None
     uid = str(frm['id'])
@@ -690,17 +729,34 @@ def _on_guest(m: Json) -> Callable[[], None] | None:
     def job() -> None:
         where = _guest_where(m)
         inline = _guest_answer(qid, f'{NAME} is on it…')
-        files = _files_of(m) + _files_of(m.get('reply_to_message') or {})
+        files = _files_of(m) + _files_of(r)
         dm = dm_owner()
+        cid = str(chat.get('id'))
+        rows = COMP.store_all()
+        conv = _guest_conv(m, rows)
+        known = rows.get(f'{GUEST_CONV}{conv}') or {}
+        task = _guest_task(dm, str(known['first'])) if known.get('first') else None
         text = _guest_ask(m, where)
-        ts = post(dm, None, text.split('\n', 1)[0], md=fmt.escape_md(text))
+        thread = task['thread_ts'] if task else None
+        ts = post(dm, thread, text.split('\n', 1)[0], md=fmt.escape_md(text))
         if not ts:
             if inline:
                 _guest_edit(inline, f"Couldn't start: {last_error() or 'the private chat refused the message'}.")
             return
-        if inline:
-            COMP.store_put({f'{GUEST_PREFIX}{dm}:{ts}': {'inline': inline, 'where': where, 'at': time.time()}})
-        _deliver(_message(dm, ts, None, uid, text, files, True, True, False))
+        now = time.time()
+        put: Json = {
+            f'{GUEST_CONV}{conv}': {'first': known['first'] if task else ts, 'copy': ts, 'at': now},
+            f'{GUEST_MSG}{cid}:{m.get("message_id")}': {'conv': conv, 'at': now},
+            f'{GUEST_LAST}{cid}': {'conv': conv, 'at': now},
+        }
+        before = rows.get(f'{GUEST_PREFIX}{dm}:{known.get("copy")}') or {} if task else {}
+        if before.get('inline') and not before.get('answered'):
+            _guest_edit(before['inline'], 'Continued below.')  # the turn it waited on now answers the newest mention
+        if inline:  # keyed by the copy: the task's trigger from now on (tasks.follow_up), so turn_ended finds it
+            put[f'{GUEST_PREFIX}{dm}:{ts}'] = {'inline': inline, 'where': where, 'at': now}
+        COMP.store_put(put)
+        log('telegram: guest mention', 'continues the task' if task else 'starts a task', conv)
+        _deliver(_message(dm, ts, thread, uid, text, files, True, True, False))
 
     return job
 
@@ -751,6 +807,8 @@ def turn_ended(channel: str, ts: str, md: str, outcome: str) -> None:
     else:
         text = GUEST_ENDS.get(outcome, 'Done.') + (f'\n\n{md}' if outcome == 'failed' and md.strip() else '')
     _guest_edit(row['inline'], text, NAME)
+    with contextlib.suppress(Exception):
+        COMP.store_put({f'{GUEST_PREFIX}{channel}:{ts}': {**row, 'answered': True}})
 
 
 def _greet(channel: str) -> None:
