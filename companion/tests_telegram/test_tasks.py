@@ -52,6 +52,19 @@ def test_a_message_in_the_private_chat_opens_a_topic_and_starts_the_task(api, ag
     assert api.of('setMessageReaction')[0]['reaction'] == [{'type': 'emoji', 'emoji': '👀'}]
 
 
+def test_each_new_private_message_is_its_own_ask_not_merged_with_earlier_ones(api, agent):
+    """In the private chat every message starts its own topic, so earlier messages (each already a task) must not be
+    glued onto the next ask as if it were written in parts."""
+    say('make the daily video')
+    say('are you running on pi?')
+    say('clean up my email')
+    assert len(agent.started) == 3
+    third = agent.started[2][2]
+    ask = third.split('\n\n---\n', 1)[0]
+    assert ask == 'clean up my email'
+    assert len(api.of('createForumTopic')) == 3 and 'clean up my email' in api.of('createForumTopic')[2]['name']
+
+
 def test_progress_and_the_answer_are_posted_into_the_topic(api, agent, monkeypatch):
     say('check the queue')
     tid = int(topic_of(api))

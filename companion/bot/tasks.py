@@ -89,7 +89,9 @@ def start(
     folder = f'{channel}-{thread_ts.replace(".", "")}'
     msgs = elsewhere[1] if elsewhere else chat.thread_messages(channel, thread_ts, trigger_ts)
     lines, files = chat.transcript(msgs, folder)
-    lead = [] if elsewhere else chat.lead_up(msgs, guest or OWNER, trigger_ts)
+    # An ask written in parts before the tag only exists where a tag is needed. In a DM every message is its own ask
+    # (and already started its own task), so merging the earlier ones would redo them all.
+    lead = [] if elsewhere or chat.is_dm(channel) else chat.lead_up(msgs, guest or OWNER, trigger_ts)
     parts = (chat.ask(t).strip() for t in [*(m['raw_text'] for m in lead), text])
     ask = '\n'.join(p for p in parts if p) or 'Look at this thread and handle it.'
     dm = chat.is_dm(channel)
