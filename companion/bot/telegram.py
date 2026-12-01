@@ -847,8 +847,10 @@ def _guest_upload(channel: str, thread: str | None, paths: list[str], comment: s
             log('telegram: file not staged for a guest reply:', os.path.basename(p), e)
             continue
         ref = _file_ref(r)
-        with contextlib.suppress(Exception):
+        try:
             call('deleteMessage', chat_id=int(OWNER), message_id=int(r['message_id']))
+        except (TelegramError, KeyError, ValueError) as e:
+            log('telegram: a file staged for a guest reply stayed in the private chat:', e)
         if ref:
             refs.append(ref)
     if not refs and not comment:
