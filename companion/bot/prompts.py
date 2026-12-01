@@ -68,6 +68,10 @@ def task(
             ' language people are using, with no headings or report layout unless asked. Never narrate what you sent'
             ' (receipts, "I sent X the file"): when your answer already went out as a message, end with NO_REPLY.'
         )
+    p += (
+        f'\n\nWhen you need an answer, ask it in plain text in your reply and end the turn. Never use a question box'
+        f' (ask_user_question, AskUserQuestion or a similar tool): {chat.APP} can\'t answer it, so the chat would stall.'
+    )
     if AUTO_SETTLE:
         p += (
             '\n\nAt the end of every turn, settle this T3 chat: call t3_thread_organize with action "settle" and no'

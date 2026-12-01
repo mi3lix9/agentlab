@@ -113,6 +113,31 @@ def test_a_follow_up_inside_the_topic_continues_the_same_task(api, agent):
     assert len(state.state['tasks']) == 1
 
 
+def test_the_agent_is_told_to_ask_in_plain_text_not_in_a_question_box(api, agent):
+    """The chat app can't answer T3's question boxes, so the brief rules them out."""
+    say('check the queue')
+    [(_project, _title, prompt)] = agent.started
+    assert 'question box' in prompt and 'plain text' in prompt
+
+
+def test_a_reply_blocked_by_an_open_question_box_says_where_to_answer(api, agent, monkeypatch):
+    """When T3 refuses the companion's answer to a question box, the reply still goes out (it is read after the box),
+    and the owner is told the box must be answered in T3, with a link to the chat."""
+    say('check the queue')
+    tid = int(topic_of(api))
+    monkeypatch.setattr(t3, 'waiting_question', lambda t: True)
+    monkeypatch.setattr(t3, 'answer', lambda t, m: {'ok': False, 'error': 'runtime_mode_escalation_denied'})
+    monkeypatch.setattr(
+        t3, 'send', lambda t, m: agent.sent.append((t, m)) or {'ok': True, 'result': {'delivery': 'queued'}}
+    )
+    api.calls.clear()
+    feed(message('use 500 for every year', chat=private(), message_thread_id=tid))
+    [(t3id, msg)] = agent.sent
+    assert t3id == 'T_1' and 'use 500 for every year' in msg
+    notes = [body(p) for m, p in sent(api)]
+    assert any('question box' in n and 'T3' in n for n in notes), notes
+
+
 def test_the_start_command_greets_only_the_owner(api, agent):
     say('/start')
     say('/start', chat=private(2002), frm=STRANGER)

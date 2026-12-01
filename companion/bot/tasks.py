@@ -316,10 +316,12 @@ def follow_up(
         msg += '\n\n---' + prompts.poll_changes(chat.name(OWNER), open_polls)
     chat.react(ch, ts, 'eyes')
     res: t3.Reply = {}
+    boxed = False  # an open question box T3 won't let the companion answer: the message waits behind it
     if t3.waiting_question(task['thread']):
         res = t3.answer(task['thread'], msg)
         if not res.get('ok'):
             log('respond failed, sending instead:', res.get('result') or res.get('error'))
+            boxed = True
     if not res.get('ok'):
         res = t3.send(task['thread'], msg)
     if not res.get('ok'):
@@ -327,7 +329,14 @@ def follow_up(
         chat.post(ch, task['thread_ts'], f":warning: I couldn't pass that on: {t3.error_text(res)}")
         return
     queued = (res.get('result') or {}).get('delivery') == 'queued'  # T3 can't steer for us: say so
-    if queued and decision:
+    if boxed:
+        chat.note_only(
+            *at(task, place),
+            ':raised_hand: The agent is waiting on a question box in T3, and T3 won\'t let me answer it from here.'
+            f' Answer it in the T3 app (chat "{task.get("title", "")[:60]}"); the agent reads your message right'
+            ' after.',
+        )
+    elif queued and decision:
         chat.note_only(*errands.approver(task), ':inbox_tray: The agent gets your decision when its current step ends')
     elif queued and private:  # a plain receipt: what the agent is doing stays with the owner
         chat.note_only(*at(task, place), ":inbox_tray: Got it. I'll read this as soon as I finish the step I'm on.")
