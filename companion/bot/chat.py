@@ -53,7 +53,7 @@ Capabilities (bools) let shared code skip what a transport can't do:
   KNOWS_DELETIONS  reports deleted messages (Slack); where False, a message missing from replies() is only old
                  (the transport's log is capped), never deleted: the mirror then leaves its copies be
 Optional functions (getattr below): keep(channel, thread), sent_at(msg), channel_ref(channel), turn_ended(channel, ts,
-md, outcome).
+md, outcome), rename_thread(channel, thread, title).
 """
 
 import re
@@ -326,6 +326,14 @@ def react_done(channel: str, ts: str) -> None:
         fn(channel, ts)
     else:
         _t.react(channel, ts, 'eyes', remove=True)
+
+
+def rename_thread(channel: str, thread: str, title: str) -> None:
+    """The task's T3 chat got a new title. Only an app with rename_thread does anything (Telegram: renames the
+    private-chat topic; reply chains and Slack threads have no name). Never raises."""
+    fn = getattr(_t, 'rename_thread', None)
+    if fn:
+        fn(channel, thread, title)
 
 
 def turn_ended(channel: str, ts: str, md: str, outcome: str) -> None:

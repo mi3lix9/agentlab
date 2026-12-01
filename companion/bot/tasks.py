@@ -633,6 +633,7 @@ def tick(task: Task) -> None:
         return
     s = t3.snapshot(task['thread'], task['seen'])
     now = time.time()
+    sync_title(task, s)
     machine.set_asking(task, bool(s['requests'] or s.get('asked')))
     if s['messages']:
         task['seen'] = s['messages'][-1][1] or task['seen']
@@ -663,6 +664,16 @@ def tick(task: Task) -> None:
     if hold_for_limit(task, s, now) or retry_transient(task, s, now):
         return
     _finish_turn(task, s)
+
+
+def sync_title(task: Task, s: t3.Snapshot) -> None:
+    """The T3 chat was renamed (by the agent or T3): its own thread in the chat app takes the new title. A review's
+    thread is shared by its batch and a case's is the colleague's, so those keep theirs."""
+    title = (s.get('title') or '').strip()
+    if not title or title == task.get('title') or review_of(task) or task.get('case'):
+        return
+    task['title'] = title
+    chat.rename_thread(task['channel'], task['thread_ts'], title)
 
 
 def how_to_answer(task: Task, opts: dict[str, str]) -> str:

@@ -1314,6 +1314,19 @@ def _create_topic(channel: str, title: str) -> str | None:
     return thread
 
 
+def rename_thread(channel: str, thread: str, title: str) -> None:
+    """A topic of the private chat takes the task's new title; anything else (a reply chain, a group) has no name."""
+    cid, thread = str(channel), str(thread)
+    if not is_dm(cid) or _kinds.get(f'{cid}:{thread}') != 'topic':
+        return
+    name = (fmt.emoji(title).strip() or 'Chat')[:128]
+    try:
+        call('editForumTopic', chat_id=int(cid), message_thread_id=int(thread), name=name)
+    except (TelegramError, ValueError) as e:
+        if 'not modified' not in str(e).lower():
+            log('telegram: could not rename a topic:', e)
+
+
 def thread_for(channel: str, ts: str, title: str) -> str:
     cid, ts = str(channel), str(ts)
     existing = _index.get((cid, ts))

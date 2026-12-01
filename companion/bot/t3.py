@@ -42,6 +42,7 @@ class Snapshot(TypedDict):
     workers: list[tuple[str, str | None, bool]]  # (thread id, title, running)
     prs: list[Json]
     interrupted_at: str | None
+    title: str | None  # the chat's current title (the agent or T3 may rename it)
 
 
 def bridge(path: str, body: Json) -> Reply:
@@ -143,6 +144,7 @@ def snapshot(tid: str, since_iso: str) -> Snapshot:
     """A chat's current state: runs, new answers, pending questions, workers, PRs."""
     with t3db.session() as s:
         open_run = s.scalar(select(Run.run_id).where(Run.thread_id == tid, Run.completed_at.is_(None)).limit(1))
+        title = s.scalar(select(Thread.title).where(Thread.thread_id == tid))
         msgs = [
             (m, at, text)
             for m, at, text in s.execute(
@@ -212,6 +214,7 @@ def snapshot(tid: str, since_iso: str) -> Snapshot:
         'prs': prs,
         # the newest run (of the chat or a child) a restart cut off and T3 has not resumed yet
         'interrupted_at': max(interrupted) if interrupted else None,
+        'title': title,
     }
 
 
