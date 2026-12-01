@@ -60,7 +60,6 @@ GROUP_ACCESS = os.environ.get('COMPANION_GROUP_ACCESS') == '1'
 # In groups, each topic is one task (one agent chat), and the General chat (or a group without topics) is one more.
 GROUP_TOPICS = os.environ.get('COMPANION_GROUP_TOPICS') == '1'
 GENERAL = '1'  # the thread id of a group's General chat; posted into without message_thread_id
-DONE = re.compile(r'(?i)^\W*(done|close|خلاص|اقفل|سكر|انتهينا)\W*$')  # "@bot done" in a group topic closes it
 STT = os.environ.get('COMPANION_STT', '')  # a speech-to-text service: voice notes reach the agent as text
 
 # Slack reaction names -> the emoji Telegram lets a bot react with (anything else is silently skipped).
@@ -102,7 +101,6 @@ _mine: set[tuple[str, str]] = set()  # logs the bot has written in: the last one
 _cbs: list[str] = []  # ids of the button presses already handled (Telegram redelivers an unconfirmed update)
 _tagged: list[str] = []  # messages whose edit added the bot's tag, already handed on
 _kinds: dict[str, str] = {}  # 'chat:thread' -> 'topic' | 'reply' | 'general'
-_topic_fail: dict[str, float] = {}  # group -> when making a topic there last failed
 _asks: dict[str, str] = {}  # 'chat:thread' -> the newest message addressed to the bot in a General chat
 _origin: dict[str, str] = {}  # 'chat:thread' -> the message that started it, when that lives outside the thread
 _heads: dict[str, str] = {}  # 'chat:topic' -> the message start_thread posted first (a topic's id is not a message's)
@@ -820,16 +818,10 @@ def _thread_of(m: Json, chat: Json) -> str | None:
     cid = str(chat['id'])
     tid = m.get('message_thread_id')
     if GROUP_TOPICS and chat.get('type') != 'private':
-        if tid and m.get('is_topic_message'):
-            _set_kind(cid, str(tid), 'topic')
-            return str(tid)
-        r = m.get('reply_to_message')
-        if r and (known := _index.get((cid, str(r['message_id'])))):  # e.g. a reply to the pointer to a topic
-            return known
-        if chat.get('is_forum') and time.time() - _topic_fail.get(cid, 0) > 3600:
-            return None  # a new ask in General: thread_for gives it its own topic
-        _set_kind(cid, GENERAL, 'general')
-        return GENERAL
+        topic = tid if m.get('is_topic_message') else None
+        thread = str(topic or GENERAL)
+        _set_kind(cid, thread, 'topic' if topic else 'general')
+        return thread
     if tid:
         thread = str(tid)
         if chat.get('type') == 'private' or m.get('is_topic_message'):
@@ -909,9 +901,6 @@ def _normalise(m: Json, force: bool = False) -> Message | None:
     mentioned = _tags_me(raw) or str((r.get('from') or {}).get('id')) == _me['id']
     if mentioned and thread and _kinds.get(f'{cid}:{thread}') == 'general':
         _asks[f'{cid}:{thread}'] = mid
-    if GROUP_TOPICS and mentioned and not private and thread and _is_topic(cid, thread) and DONE.match(_clean(raw)):
-        _close_topic(cid, thread, mid)
-        return None
     _log_add(
         cid,
         thread,
@@ -1176,7 +1165,7 @@ def readable(text: str | None) -> str:
 
 
 def _create_topic(channel: str, title: str) -> str | None:
-    """A new topic in the private chat or group, or None."""
+    """A new topic in the private chat, or None."""
     topic = (fmt.emoji(title or '').strip() or 'Chat')[:128]
     try:
         thread = str(call('createForumTopic', chat_id=int(channel), name=topic)['message_thread_id'])
@@ -1194,8 +1183,7 @@ def thread_for(channel: str, ts: str, title: str) -> str:
         return existing
     if _kinds.get(f'{cid}:{ts}') == 'topic':
         return ts
-    group = GROUP_TOPICS and not is_dm(cid)
-    if group or (is_dm(cid) and _topics_on()):
+    if is_dm(cid) and _topics_on():
         thread = _create_topic(cid, title)
         if thread:
             with _lock:
@@ -1203,34 +1191,9 @@ def thread_for(channel: str, ts: str, title: str) -> str:
                 _cap(_origin, ORIGINS_MAX)
                 _dirty.add('meta')
             _flush()
-            if group:
-                _point(cid, ts, thread, title)
             return thread
-    if group:  # no right to make topics: the General chat is one task
-        _topic_fail[cid] = time.time()
-        _set_kind(cid, GENERAL, 'general')
-        _asks[f'{cid}:{GENERAL}'] = ts
-        return GENERAL
     _set_kind(cid, ts, 'reply')
     return ts
-
-
-def _point(cid: str, ts: str, thread: str, title: str) -> None:
-    """Answer the ask in General with a link to its new topic; a reply to that link continues the topic."""
-    url = f'https://t.me/c/{cid.removeprefix("-100")}/{thread}'
-    pid = post(cid, ts, f'🧵 {title}: {url}', md=f'🧵 [{fmt.safe_md(title)}]({url})')
-    if pid:
-        with _lock:
-            _index_add(cid, pid, thread)
-
-
-def _close_topic(cid: str, thread: str, mid: str) -> None:
-    try:
-        call('closeForumTopic', _wait=False, chat_id=_chat_id(cid), message_thread_id=int(thread))
-    except TelegramError as e:
-        log('telegram: could not close the topic:', _scrub(e))
-        return
-    react(cid, mid, '+1')
 
 
 def start_thread(

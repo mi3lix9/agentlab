@@ -20,7 +20,7 @@ from conftest import (
     snapshot,
     topic_of,
 )
-from fake_telegram import BOT_ID, api_error, group, message, private, user
+from fake_telegram import api_error, group, message, private, user
 
 STRANGER = user(2002, 'Mallory')
 FRIEND = user(3003, 'Salah')
@@ -176,63 +176,20 @@ def test_a_mention_in_a_group_starts_a_task_in_a_reply_chain(api, agent):
 FORUM = group(-100999, 'Jaicome', forum=True)
 
 
-def test_with_group_topics_a_group_without_topics_is_one_t3_chat(api, agent, monkeypatch):
+def test_with_group_topics_the_general_chat_is_one_t3_chat(api, agent, monkeypatch):
     monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
-    join_group(api, GROUP)
-    say(f'{BOT} what is the build status?', chat=GROUP)
-    say('the deploy failed too', chat=GROUP)  # not addressed to the bot: context for the next ask
-    second = say(f'{BOT} and the deploy?', chat=GROUP)
+    join_group(api, FORUM)
+    say(f'{BOT} what is the build status?', chat=FORUM)
+    say('the deploy failed too', chat=FORUM)  # not addressed to the bot: context for the next ask
+    second = say(f'{BOT} and the deploy?', chat=FORUM)
     k, task = only_task()
-    assert k == f'{GROUP["id"]}:1' and len(agent.started) == 1 and not api.of('createForumTopic')
+    assert k == f'{FORUM["id"]}:1' and len(agent.started) == 1
     assert 'and the deploy?' in agent.sent[0][1] and 'the deploy failed too' in agent.sent[0][1]
-    assert {'chat_id': GROUP['id'], 'action': 'typing'} in api.of('sendChatAction')  # no topic id
+    assert {'chat_id': FORUM['id'], 'action': 'typing'} in api.of('sendChatAction')  # General: no topic id
     api.calls.clear()
     tasks.reply(task, 'Both are fixed.')
     [(_, p)] = sent(api)
     assert 'message_thread_id' not in p and p['reply_parameters']['message_id'] == second  # answers the latest ask
-
-
-def test_with_group_topics_an_ask_in_general_gets_its_own_topic(api, agent, monkeypatch):
-    monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
-    join_group(api, FORUM)
-    say('the kitchen screen is blank since 9', chat=FORUM)  # context said just before the ask
-    ask = say(f'{BOT} why are orders not reaching the kitchen?', chat=FORUM)
-    [made] = api.of('createForumTopic')
-    topic = topic_of(api)
-    assert made['chat_id'] == FORUM['id'] and 'why are orders not reaching' in made['name']
-    k, _task = only_task()
-    assert k == f'{FORUM["id"]}:{topic}' and 'the kitchen screen is blank since 9' in agent.started[0][2]
-    # General gets a pointer to the topic, as a reply to the ask; a reply to that pointer continues the topic's task
-    [(_, pointer)] = [(m, p) for m, p in sent(api) if 'message_thread_id' not in p]
-    assert pointer['reply_parameters']['message_id'] == ask and f'/{topic}' in body(pointer)
-    pid = api.ids[FORUM['id']]
-    feed(
-        message(
-            f'{BOT} also check the refunds',
-            chat=FORUM,
-            reply_to_message={'message_id': pid, 'from': user(BOT_ID, 'Companion', is_bot=True)},
-        )
-    )
-    assert len(agent.started) == 1 and 'also check the refunds' in agent.sent[0][1]
-
-
-def test_with_group_topics_general_is_one_t3_chat_when_no_topic_can_be_made(api, agent, monkeypatch):
-    monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
-    join_group(api, FORUM)
-    api.fail['createForumTopic'] = [api_error(400, 'Bad Request: not enough rights to create a topic')] * 2
-    say(f'{BOT} first ask', chat=FORUM)
-    say(f'{BOT} second ask', chat=FORUM)
-    assert list(state.state['tasks']) == [f'{FORUM["id"]}:1'] and len(agent.started) == 1
-
-
-def test_with_group_topics_done_closes_the_topic_without_a_turn(api, agent, monkeypatch):
-    monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
-    join_group(api, FORUM)
-    say(f'{BOT} check the orders', chat=FORUM, message_thread_id=40, is_topic_message=True)
-    mid = say(f'{BOT} خلاص', chat=FORUM, message_thread_id=40, is_topic_message=True)
-    assert api.of('closeForumTopic') == [{'chat_id': FORUM['id'], 'message_thread_id': 40}]
-    assert len(agent.started) == 1 and not agent.sent  # no turn for it
-    assert any(r['message_id'] == mid for r in api.of('setMessageReaction'))
 
 
 def test_with_group_topics_each_topic_is_its_own_t3_chat(api, agent, monkeypatch):
