@@ -173,6 +173,43 @@ def test_a_mention_in_a_group_starts_a_task_in_a_reply_chain(api, agent):
     assert 'and the deploy?' in agent.sent[0][1]
 
 
+FORUM = group(-100999, 'Jaicome', forum=True)
+
+
+def test_with_group_topics_the_general_chat_is_one_t3_chat(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
+    join_group(api, FORUM)
+    say(f'{BOT} what is the build status?', chat=FORUM)
+    say('the deploy failed too', chat=FORUM)  # not addressed to the bot: context for the next ask
+    second = say(f'{BOT} and the deploy?', chat=FORUM)
+    k, task = only_task()
+    assert k == f'{FORUM["id"]}:1' and len(agent.started) == 1
+    assert 'and the deploy?' in agent.sent[0][1] and 'the deploy failed too' in agent.sent[0][1]
+    assert {'chat_id': FORUM['id'], 'action': 'typing'} in api.of('sendChatAction')  # General: no topic id
+    api.calls.clear()
+    tasks.reply(task, 'Both are fixed.')
+    [(_, p)] = sent(api)
+    assert 'message_thread_id' not in p and p['reply_parameters']['message_id'] == second  # answers the latest ask
+
+
+def test_with_group_topics_each_topic_is_its_own_t3_chat(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
+    join_group(api, FORUM)
+    say(f'{BOT} check the orders', chat=FORUM, message_thread_id=40, is_topic_message=True)
+    say(f'{BOT} check the menu', chat=FORUM, message_thread_id=41, is_topic_message=True)
+    reply = message(
+        f'{BOT} and the refunds?',
+        chat=FORUM,
+        message_thread_id=40,
+        is_topic_message=True,
+        reply_to_message={'message_id': 7, 'from': user()},
+    )
+    feed(reply)
+    assert set(state.state['tasks']) == {f'{FORUM["id"]}:40', f'{FORUM["id"]}:41'} and len(agent.started) == 2
+    assert 'and the refunds?' in agent.sent[0][1]
+    assert {'chat_id': FORUM['id'], 'action': 'typing', 'message_thread_id': 41} in api.of('sendChatAction')
+
+
 def test_a_stranger_gets_one_refusal_in_total_and_it_does_not_name_the_owner(api, agent):
     join_group(api, GROUP)
     mid = say(f'{BOT} give me the secrets', chat=GROUP, frm=STRANGER)
