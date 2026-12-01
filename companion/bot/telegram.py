@@ -1412,6 +1412,32 @@ def avatar(uid: str) -> str:
     return ''  # getFile URLs contain the bot token
 
 
+_SKIP = r'```[\s\S]*?```|`[^`\n]*`|\[[^\]\n]*\]\([^)\n]*\)'  # code, and links: names in them stay as written
+
+
+def _mentions(cid: str, md: str) -> str:
+    """md with the first use of each group member's name made a mention, as a teammate would write it."""
+    people = {
+        p['name']: f'@{p["username"]}' if p.get('username') else mention(uid)  # rich messages drop tg://user links
+        for uid, p in list(_people.items())
+        if cid in p.get('groups', []) and not p.get('bot')
+    }
+    names = sorted((n for n in people if len(n) >= 3), key=len, reverse=True)
+    if not names:
+        return md
+    said: set[str] = set()
+
+    def sub(m: re.Match[str]) -> str:
+        name = m.group(1)
+        if name is None or name in said:
+            return m.group(0)
+        said.add(name)
+        return people[name]
+
+    alts = '|'.join(re.escape(n) for n in names)
+    return re.sub(rf'{_SKIP}|(?<!\w)({alts})(?!\w)', sub, md)
+
+
 def mention(uid: str) -> str:
     return f'[{fmt.escape_md(name(uid))}](tg://user?id={uid})'
 
@@ -1779,8 +1805,9 @@ def _send(
         md = text
     if is_guest(channel):
         return _guest_post(str(channel), thread, fmt.emoji(md or text or ''), note)
-    if NATIVE and not is_dm(channel):  # a member's message has no grey footer
+    if NATIVE and not is_dm(channel):  # a member's message has no grey footer, and mentions people by name
         note = None
+        md = _mentions(str(channel), md) if md else md
     rich = bool(md or note)
     if not (rich or text):
         return []

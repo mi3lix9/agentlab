@@ -599,3 +599,29 @@ def test_without_native_a_group_answer_keeps_its_footer(api, agent):
     api.calls.clear()
     tasks.reply(task, 'Green.', note='local · jaicome-apps · 3 min')
     assert 'local · jaicome-apps' in json.dumps(sent(api), ensure_ascii=False)
+
+
+def test_native_in_a_group_a_teammates_name_becomes_a_mention(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'NATIVE', True)
+    join_group(api, GROUP)
+    say('I will send the chart of accounts', chat=GROUP, frm=user(4004, 'M Khoraidah', username='khoraidah'))
+    say('hello', chat=GROUP, frm=FRIEND)  # Salah has no @username
+    say(f'{BOT} what is left?', chat=GROUP)
+    _, task = only_task()
+    api.calls.clear()
+    tasks.reply(task, 'M Khoraidah still owes the file. Ask M Khoraidah, not `M Khoraidah.csv`. Salah agreed.')
+    [(_, p)] = sent(api)
+    md = body(p)
+    assert md.count('@khoraidah') == 1 and md.startswith('@khoraidah still owes')  # once, as a teammate would
+    assert '`M Khoraidah.csv`' in md and '[Salah](tg://user?id=3003) agreed' in md
+
+
+def test_a_dm_answer_keeps_names_as_they_are(api, agent, monkeypatch):
+    monkeypatch.setattr(tg, 'NATIVE', True)
+    join_group(api, GROUP)
+    say('hello team', chat=GROUP, frm=FRIEND)
+    say('what is left?')
+    _, task = only_task()
+    api.calls.clear()
+    tasks.reply(task, 'Salah still owes the file.')
+    assert 'tg://user' not in json.dumps(sent(api))
