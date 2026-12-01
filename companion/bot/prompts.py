@@ -30,13 +30,20 @@ def task(
     history: Sequence[str] = (),
     direct: bool = False,
     admin: bool = True,
+    alone: bool = False,
 ) -> str:
     """A task given in the chat app by the owner, or by a `guest` they gave access (channel: '' for a DM).
     fresh: asked in a new message, not in a thread, so `lines` are only what came just before it.
     approved: the owner approved this one ask (the requests channel), so follow-ups stay within it.
-    history: what the companion did with this person lately (its own records), for a message that refers back."""
+    history: what the companion did with this person lately (its own records), for a message that refers back.
+    alone: a new private message that is a task of its own (its own topic), so `lines` hold only it."""
     who = guest or owner
-    if fresh:
+    if alone:
+        p = (
+            ask + f'\n\n---\n{who} wrote this in a new message in {where}. It is a task of its own: earlier messages'
+            ' there are other tasks with their own T3 chats, so leave them alone unless this one points to them.'
+        )
+    elif fresh:
         span = f'{RECENT_DM // 86400} days' if not channel else f'{RECENT // 60} minutes'
         p = ask + (
             f'\n\n---\n{who} wrote this in a new message in {where}. For context, the messages there in the {span}'
@@ -53,7 +60,8 @@ def task(
                 else 'The thread as far as I have seen it (in a group I only see the messages addressed to me):\n'
             )
         )
-    p += '\n'.join(lines[-60:]) or '(no other messages)'
+    if not alone:
+        p += '\n'.join(lines[-60:]) or '(no other messages)'
     if history:
         p += (
             f'\n\nYour recent work with {who}, newest last. A short message like "done" or "I fixed them" probably'

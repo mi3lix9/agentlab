@@ -65,6 +65,23 @@ def test_each_new_private_message_is_its_own_ask_not_merged_with_earlier_ones(ap
     assert len(api.of('createForumTopic')) == 3 and 'clean up my email' in api.of('createForumTopic')[2]['name']
 
 
+def test_a_new_private_message_gets_none_of_the_earlier_tasks_words_or_files(api, agent, monkeypatch):
+    """Each private message is its own task in its own topic: the earlier messages there (other tasks) and their
+    attachments stay out of the new task's brief, so two tasks never mix. Its recent work points to them instead."""
+    given = []
+    real = tasks.chat.transcript
+    monkeypatch.setattr(
+        tasks.chat, 'transcript', lambda msgs, folder=None: given.append(list(msgs)) or real(given[-1], folder)
+    )
+    say('fix the alrisali app icon')
+    say('make the daily video')
+    assert len(agent.started) == 2
+    second = agent.started[1][2]
+    assert 'alrisali' not in second.split('Your recent work with', 1)[0]
+    assert 'For context' not in second
+    assert [m['raw_text'] for m in given[1]] == ['make the daily video']
+
+
 def test_progress_and_the_answer_are_posted_into_the_topic(api, agent, monkeypatch):
     say('check the queue')
     tid = int(topic_of(api))

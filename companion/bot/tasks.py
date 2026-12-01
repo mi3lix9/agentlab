@@ -88,6 +88,11 @@ def start(
     chat.react(channel, trigger_ts, 'eyes')
     folder = f'{channel}-{thread_ts.replace(".", "")}'
     msgs = elsewhere[1] if elsewhere else chat.thread_messages(channel, thread_ts, trigger_ts)
+    # Telegram: a new private message is its own task in its own topic, so the earlier messages there and their files
+    # belong to other tasks and stay out of this one. (A Slack DM has no topics: the last days are its conversation.)
+    alone = fresh and chat.is_dm(channel) and chat.APP == 'Telegram'
+    if alone:
+        msgs = [m for m in msgs if m['ts'] == trigger_ts]
     lines, files = chat.transcript(msgs, folder)
     # An ask written in parts before the tag only exists where a tag is needed. In a DM every message is its own ask
     # (and already started its own task), so merging the earlier ones would redo them all.
@@ -128,6 +133,7 @@ def start(
         history,
         direct=direct,
         admin=not direct or chat.is_admin(channel, guest or OWNER),
+        alone=alone,
     )
     tid, err = t3.start_thread(where_to['project'], title, prompt)
     if not tid:
