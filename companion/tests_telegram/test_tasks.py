@@ -3,7 +3,7 @@
 import json
 import os
 
-from bot import chat, config, machine, outbox, prompts, publish, requests, state, t3, tasks
+from bot import chat, config, machine, outbox, prompts, publish, reports, requests, state, t3, tasks
 from bot import telegram as tg
 from conftest import (
     COMPANION_DIR,
@@ -454,3 +454,48 @@ def test_with_auto_settle_the_agent_is_told_to_settle_its_chat_at_the_end_of_eac
 def test_without_auto_settle_the_prompt_says_nothing_about_settling(api, agent):
     say('check the queue')
     assert 't3_thread_organize' not in agent.started[0][2]
+
+
+# --- reports from scheduled T3 runs --------------------------------------------------------------------------------
+
+
+def drop_report(monkeypatch, tmp_path, name='r1', **report):
+    monkeypatch.setattr(reports, 'CHAT', str(GROUP['id']))
+    monkeypatch.setattr(reports, 'REPORTS', str(tmp_path / 'reports'))
+    os.makedirs(reports.REPORTS, exist_ok=True)
+    with open(os.path.join(reports.REPORTS, f'{name}.json'), 'w') as f:
+        json.dump(report, f)
+    return reports
+
+
+def test_a_scheduled_runs_report_is_posted_and_a_reply_continues_that_t3_chat(api, agent, monkeypatch, tmp_path):
+    join_group(api, GROUP)
+    chart = tmp_path / 'errors.png'
+    chart.write_bytes(b'png-bytes')
+    reports = drop_report(
+        monkeypatch, tmp_path, thread='T-sched', title='Daily errors', text='**3 fixed**, 1 unsure', files=[str(chart)]
+    )
+    reports.tick()
+    [(_, p), (photo_call, _photo)] = sent(api, GROUP['id'])
+    assert '3 fixed' in body(p) and photo_call == 'sendPhoto'
+    ts = str(api.ids[GROUP['id']] - 1)  # the photo came after the post, as a reply to it
+    [(_m, photo, files)] = [c for c in api.calls if c[0] == 'sendPhoto']
+    assert photo['reply_parameters']['message_id'] == int(ts) and files['photo'][0] == 'errors.png'
+    k, task = only_task()
+    assert k == f'{GROUP["id"]}:{ts}' and task['thread'] == 'T-sched' and task['title'] == 'Daily errors'
+    assert not os.listdir(reports.REPORTS)  # done with it
+    # a teammate tags Jai in a reply to the report: the scheduled run's own chat gets it, no new chat starts
+    set_settings({'access': [str(FRIEND['id'])]})
+    feed(message(f'{BOT} why is one unsure?', chat=GROUP, frm=FRIEND, reply_to_message={'message_id': int(ts)}))
+    assert not agent.started and agent.sent and agent.sent[-1][0] == 'T-sched'
+    assert 'why is one unsure?' in agent.sent[-1][1]
+
+
+def test_a_report_that_cannot_be_posted_is_kept_aside(api, agent, monkeypatch, tmp_path):
+    join_group(api, GROUP)
+    reports = drop_report(monkeypatch, tmp_path, title='No thread id')
+    reports.tick()
+    assert not sent(api, GROUP['id']) and not state.state['tasks']
+    assert os.listdir(reports.REPORTS) == ['r1.json.failed']
+    reports.tick()  # and not tried again
+    assert not sent(api, GROUP['id'])

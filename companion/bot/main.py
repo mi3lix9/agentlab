@@ -14,6 +14,7 @@ from . import (  # noqa: F401  (routing registers the handlers)
     outbox,
     polls,
     publish,
+    reports,
     requests,
     reviews,
     routing,
@@ -40,6 +41,7 @@ def poll() -> None:
                 _guarded(f'tick {task.get("thread")}', outbox.tick, task)  # must run before tasks.tick
                 _guarded(f'tick {task.get("thread")}', tasks.tick, task)
         with lock:
+            _guarded('reports', reports.tick)
             _guarded('reviews', reviews.tick)
         _guarded('evidence', reviews.prune_tick)
         with lock:
