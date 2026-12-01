@@ -536,3 +536,17 @@ def test_a_report_that_cannot_be_posted_is_kept_aside(api, agent, monkeypatch, t
     assert os.listdir(reports.REPORTS) == ['r1.json.failed']
     reports.tick()  # and not tried again
     assert not sent(api, GROUP['id'])
+
+
+def test_with_group_topics_a_reply_to_a_report_in_general_still_reaches_its_runs_chat(
+    api, agent, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(tg, 'GROUP_TOPICS', True)
+    join_group(api, GROUP)
+    reports = drop_report(monkeypatch, tmp_path, thread='T-sched', title='Daily errors', text='3 fixed')
+    reports.tick()
+    ts = api.ids[GROUP['id']]
+    say(f'{BOT} unrelated question', chat=GROUP)  # General's own chat
+    feed(message(f'{BOT} why 3?', chat=GROUP, reply_to_message={'message_id': ts}))
+    assert [tid for tid, _ in agent.sent] == ['T-sched'] and 'why 3?' in agent.sent[0][1]
+    assert len(agent.started) == 1 and f'{GROUP["id"]}:1' in state.state['tasks']

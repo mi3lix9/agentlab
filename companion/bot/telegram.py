@@ -952,6 +952,10 @@ def _thread_of(m: Json, chat: Json) -> str | None:
     cid = str(chat['id'])
     tid = m.get('message_thread_id')
     if GROUP_TOPICS and chat.get('type') != 'private':
+        r = m.get('reply_to_message')
+        root = r and (_index.get((cid, str(r['message_id']))) or str(r['message_id']))
+        if root and _kinds.get(f'{cid}:{root}') == 'reply':  # a reply chain of its own, e.g. a scheduled report's
+            return root
         topic = tid if m.get('is_topic_message') else None
         thread = str(topic or GENERAL)
         _set_kind(cid, thread, 'topic' if topic else 'general')

@@ -37,6 +37,7 @@ def _post(report: dict) -> None:
     ts = chat.post(CHAT, None, first_sentence(text, 200), md=text)
     if not ts:
         raise RuntimeError('the chat refused the post')
+    ts = chat.thread_for(CHAT, ts, title)  # its own reply chain: replies to it are this run's
     if report.get('files'):
         chat.upload(CHAT, ts, [str(p) for p in report['files']])
     route: Route = {'project': default_project(), 'by': 'default', 'why': 'a scheduled T3 run'}
