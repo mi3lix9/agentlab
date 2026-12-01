@@ -54,7 +54,8 @@ HEADS_MAX, ORIGINS_MAX, KEPT_MAX = 2000, 5000, 1000  # oldest first out; a topic
 GROUPS_PER_PERSON = 20
 GROUP_WAIT = 1.0  # seconds to collect the photos of an album into one message
 ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message']
-GUEST_PREFIX = 'tg:guest:'  # store rows: the owner's DM message a guest mention became -> the reply in that chat
+GUEST_PREFIX = 'tg:guest:'  # store rows of guest mode, pruned after GUEST_KEEP
+GUEST_STATE = 'tg:guest:chat:'  # a guest chat (guest_...) -> its reply to the latest mention and the turn's state
 GUEST_CONV = 'tg:guest:conv:'  # a conversation in a chat the bot is a guest in -> the DM message that started its task
 GUEST_MSG = 'tg:guest:msg:'  # a mention (chat:message) -> its conversation
 GUEST_LAST = 'tg:guest:last:'  # a chat -> its latest conversation (a reply to the bot's own reply continues it)
@@ -626,10 +627,44 @@ def _deliver(msg: Message) -> None:
 # --- guest mode ---------------------------------------------------------------------------------------------------
 # Guest mode (Bot API 10.0, on in @BotFather or setMySettings supports_guest_queries): someone mentions the bot, or
 # replies to its message, in a chat it isn't a member of. The bot gets one guest_message and may answer it once
-# (answerGuestQuery), as an inline message it can keep editing. Only people with access are answered; a guest ask
-# becomes an ordinary task in the owner's private chat (the bot copies the ask there), and every turn of that task
-# rewrites the reply to the latest mention with its answer. A mention that replies to an earlier one or to the bot's
-# reply, or is in the same forum topic, continues that task: one T3 chat and one private-chat topic per conversation.
+# (answerGuestQuery), as an inline message it can keep editing. Only people with access are answered.
+# Each conversation there (a mention, and later ones replying to it or to the bot's reply, or in the same forum topic)
+# is a chat of its own here, `guest_<chat>_<conversation>`, with one task and one T3 chat. Nothing goes to the owner's
+# private chat: what the task posts there replaces the reply to the latest mention (the thinking line shows in it until
+# the turn's first message), files ride in it as rich media (uploaded silently to the owner's chat for a file id, then
+# deleted at once), reactions are skipped. Its ts are milliseconds, so they order with the bot's own posts.
+
+GUEST_CH = 'guest_'
+_guests: dict[str, Json] = {}  # guest chat -> {inline, where, at, posted, answered}
+_guest_lines: dict[str, str] = {}  # a thinking line's ts -> its guest chat
+_guest_last_ts = [0]
+
+
+def is_guest(channel: object) -> bool:
+    return str(channel).startswith(GUEST_CH)
+
+
+def _guest_ts() -> str:
+    with _lock:
+        _guest_last_ts[0] = max(_guest_last_ts[0] + 1, int(time.time() * 1000))
+        return str(_guest_last_ts[0])
+
+
+def _guest_state(channel: str) -> Json:
+    st = _guests.get(channel)
+    if st is None:
+        try:
+            st = dict(COMP.store_all().get(f'{GUEST_STATE}{channel}') or {})
+        except Exception:
+            st = {}
+        _guests[channel] = st
+    return st
+
+
+def _guest_save(channel: str, st: Json) -> None:
+    _guests[channel] = st
+    with contextlib.suppress(Exception):
+        COMP.store_put({f'{GUEST_STATE}{channel}': st})
 
 
 def _guest_where(m: Json) -> str:
@@ -645,7 +680,11 @@ def _guest_ask(m: Json, where: str) -> str:
     words = _clean(m.get('text') or m.get('caption') or '')
     if STT and (spoken := _spoken(m)):
         words = f'{words}\n{spoken}' if words else spoken
-    lines = [f'Asked in {where} (guest mention, the answer is posted back there):', '', words or '(no words)']
+    lines = [
+        f'Asked in {where} (a guest mention: every message you send here replaces the one reply there):',
+        '',
+        words or '(no words)',
+    ]
     r = m.get('reply_to_message') or {}
     quoted = r.get('text') or r.get('caption') or ''
     if STT and r and (spoken := _spoken(r)):
@@ -714,68 +753,6 @@ def _guest_conv(m: Json, rows: Json) -> str:
     return f'{cid}:m{m.get("message_id")}'
 
 
-def _guest_task(dm: str, first: str) -> Task | None:
-    """The task the owner's private-chat copy `first` started, while the bot still follows it (its topic began with that
-    copy; without topics the copy is the reply chain's root)."""
-    for t in state['tasks'].values():
-        th = str(t.get('thread_ts') or '')
-        if t.get('channel') == dm and (th == first or _origin.get(f'{dm}:{th}') == first):
-            return t
-    return None
-
-
-def _on_guest(m: Json) -> Callable[[], None] | None:
-    frm, qid = m.get('from') or {}, m.get('guest_query_id')
-    chat = m.get('chat') or {}
-    r = m.get('reply_to_message') or {}
-    log(
-        f'telegram: guest mention from {frm.get("id")} in a {chat.get("type")} chat',
-        f'topic {m.get("message_thread_id")}' if m.get('is_topic_message') else '',
-        f'replying to {r.get("message_id")}' if r else '',
-        '' if qid else '(no query id)',
-    )
-    if not qid or not frm or frm.get('is_bot'):
-        return None
-    uid = str(frm['id'])
-    if not config.has_access(uid):
-        log('telegram: guest mention ignored: no access')
-        return None  # a stranger's mention gets no answer at all
-
-    def job() -> None:
-        where = _guest_where(m)
-        inline = _guest_answer(qid, f'{NAME} is on it…')
-        files = _files_of(m) + _files_of(r)
-        dm = dm_owner()
-        cid = str(chat.get('id'))
-        rows = COMP.store_all()
-        conv = _guest_conv(m, rows)
-        known = rows.get(f'{GUEST_CONV}{conv}') or {}
-        task = _guest_task(dm, str(known['first'])) if known.get('first') else None
-        text = _guest_ask(m, where)
-        thread = task['thread_ts'] if task else None
-        ts = post(dm, thread, text.split('\n', 1)[0], md=fmt.escape_md(text))
-        if not ts:
-            if inline:
-                _guest_edit(inline, f"Couldn't start: {last_error() or 'the private chat refused the message'}.")
-            return
-        now = time.time()
-        put: Json = {
-            f'{GUEST_CONV}{conv}': {'first': known['first'] if task else ts, 'copy': ts, 'at': now},
-            f'{GUEST_MSG}{cid}:{m.get("message_id")}': {'conv': conv, 'at': now},
-            f'{GUEST_LAST}{cid}': {'conv': conv, 'at': now},
-        }
-        before = rows.get(f'{GUEST_PREFIX}{dm}:{known.get("copy")}') or {} if task else {}
-        if before.get('inline') and not before.get('answered'):
-            _guest_edit(before['inline'], 'Continued below.')  # the turn it waited on now answers the newest mention
-        if inline:  # keyed by the copy: the task's trigger from now on (tasks.follow_up), so turn_ended finds it
-            put[f'{GUEST_PREFIX}{dm}:{ts}'] = {'inline': inline, 'where': where, 'at': now}
-        COMP.store_put(put)
-        log('telegram: guest mention', 'continues the task' if task else 'starts a task', conv)
-        _deliver(_message(dm, ts, thread, uid, text, files, True, True, False))
-
-    return job
-
-
 def _guest_edit(inline: str, md: str, note: str | None = None, files: list[Json] | None = None) -> None:
     body = fmt.emoji(md)
     try:
@@ -801,16 +778,152 @@ def _guest_edit(inline: str, md: str, note: str | None = None, files: list[Json]
             log('telegram: guest reply not updated:', e)
 
 
-def _turn_files(channel: str, trigger: str, since: float) -> list[Json]:
-    """The files the bot sent in this task's thread since `since` (this turn), as {kind, id}."""
-    task = next(
-        (t for t in state['tasks'].values() if t.get('channel') == channel and str(t.get('trigger_ts')) == trigger),
-        None,
-    )
-    thread = str(task['thread_ts']) if task else ''
+def _guest_show(channel: str, md: str, files: list[Json] | None = None) -> None:
+    st = _guest_state(channel)
+    if st.get('inline'):
+        _guest_edit(st['inline'], md or '·', NAME, files)
+
+
+def _guest_log(channel: str, thread: str | None, text: str, files: list[Json] | None = None) -> str:
+    ts = _guest_ts()
+    _ensure_me()
+    _log_add(
+        channel,
+        thread,
+        {'id': ts, 'user': _me['id'], 'name': _me.get('name') or NAME, 'bot': True, 'me': True, 'text': text,
+         'at': time.time(), 'files': [], **({'upload': True, 'file': files[0]} if files else {})},
+    )  # fmt: skip
+    for f in (files or [])[1:]:
+        _log_add(
+            channel,
+            thread,
+            {'id': _guest_ts(), 'user': _me['id'], 'name': _me.get('name') or NAME, 'bot': True, 'me': True,
+             'text': '[file]', 'at': time.time(), 'files': [], 'upload': True, 'file': f},
+        )  # fmt: skip
+    _flush()
+    return ts
+
+
+def _guest_post(channel: str, thread: str | None, md: str, note: str | None) -> list[str]:
+    """A message to a guest chat: it replaces the reply to the latest mention."""
+    st = _guest_state(channel)
+    body = md or (fmt.emoji(note) if note else '')
+    ts = _guest_log(channel, thread, body)
+    _guest_show(channel, body, _turn_files(channel))
+    st.update(posted=True, shown=body)
+    _guest_save(channel, st)
+    return [ts]
+
+
+def _guest_status(channel: str, line: str) -> None:
+    """A thinking line shows in the reply until the turn's first message replaces it."""
+    if _guest_state(channel).get('posted'):
+        return
+    text = _plain(line).strip()
+    _guest_show(channel, f'_{fmt.escape_md(text)}_' if text else f'{NAME} is on it…')
+
+
+def _guest_upload(channel: str, thread: str | None, paths: list[str], comment: str | None) -> str | None:
+    """Files for a guest chat: each is sent silently to the owner's chat for a Telegram file id and deleted at once,
+    then the reply shows them (with the comment, or what it showed)."""
+    refs: list[Json] = []
+    method = {'photo': 'sendPhoto', 'video': 'sendVideo', 'document': 'sendDocument'}
+    for p in paths:
+        try:
+            if os.path.getsize(p) > MAX_UPLOAD:
+                log('telegram: file too big to send (50 MB limit):', os.path.basename(p))
+                continue
+            with open(p, 'rb') as f:
+                data = f.read()
+            kind = _kind_of(p)
+            r = call(
+                method[kind],
+                _files={kind: (os.path.basename(p), data)},
+                _timeout=180,
+                chat_id=int(OWNER),
+                disable_notification=True,
+            )
+        except (OSError, TelegramError) as e:
+            log('telegram: file not staged for a guest reply:', os.path.basename(p), e)
+            continue
+        ref = _file_ref(r)
+        with contextlib.suppress(Exception):
+            call('deleteMessage', chat_id=int(OWNER), message_id=int(r['message_id']))
+        if ref:
+            refs.append(ref)
+    if not refs and not comment:
+        raise RuntimeError("Telegram didn't accept the files")
+    ts = _guest_log(channel, thread, comment or '[files]', refs)
+    st = _guest_state(channel)
+    if comment:
+        st['shown'] = comment
+    _guest_show(channel, comment or st.get('shown') or '', _turn_files(channel))
+    st['posted'] = True
+    _guest_save(channel, st)
+    return ts
+
+
+def _turn_files(channel: str) -> list[Json]:
+    """The files sent to this guest chat since its latest mention (this turn), as {kind, id}."""
+    since = float(_guest_state(channel).get('at') or 0)
     with _lock:
-        entries = list(_logs.get((channel, thread), []))
-    return [e['file'] for e in entries if e.get('file') and e.get('at', 0) >= since]
+        entries = [e for (c, _), lst in _logs.items() if c == channel for e in lst]
+    return [e['file'] for e in sorted(entries, key=lambda e: e['at']) if e.get('file') and e.get('at', 0) >= since]
+
+
+def _on_guest(m: Json) -> Callable[[], None] | None:
+    frm, qid = m.get('from') or {}, m.get('guest_query_id')
+    chat = m.get('chat') or {}
+    r = m.get('reply_to_message') or {}
+    log(
+        f'telegram: guest mention from {frm.get("id")} in a {chat.get("type")} chat',
+        f'topic {m.get("message_thread_id")}' if m.get('is_topic_message') else '',
+        f'replying to {r.get("message_id")}' if r else '',
+        '' if qid else '(no query id)',
+    )
+    if not qid or not frm or frm.get('is_bot'):
+        return None
+    uid = str(frm['id'])
+    if not config.has_access(uid):
+        log('telegram: guest mention ignored: no access')
+        return None  # a stranger's mention gets no answer at all
+
+    def job() -> None:
+        where = _guest_where(m)
+        inline = _guest_answer(qid, f'{NAME} is on it…')
+        files = _files_of(m) + _files_of(r)
+        cid = str(chat.get('id'))
+        rows = COMP.store_all()
+        conv = _guest_conv(m, rows)
+        channel = GUEST_CH + re.sub(r'[^0-9A-Za-z-]', '_', conv)
+        known = rows.get(f'{GUEST_CONV}{conv}') or {}
+        first = str(known['first']) if known.get('first') else None
+        before = _guest_state(channel)
+        if first and before.get('inline') and not before.get('answered'):
+            _guest_edit(before['inline'], 'Continued below.')  # the turn it waited on now answers the newest mention
+        text = _guest_ask(m, where)
+        _see(frm)
+        ts = _guest_ts()
+        _log_add(
+            channel,
+            first,
+            {'id': ts, 'user': uid, 'name': _people.get(uid, {}).get('name') or uid, 'bot': False, 'me': False,
+             'text': text, 'at': time.time(), 'files': files, 'mentioned': True},
+        )  # fmt: skip
+        _flush()
+        now = time.time()
+        _guest_save(channel, {'inline': inline, 'where': where, 'at': now, 'posted': False, 'answered': False})
+        COMP.store_put(
+            {
+                f'{GUEST_CONV}{conv}': {'first': first or ts, 'at': now},
+                f'{GUEST_MSG}{cid}:{m.get("message_id")}': {'conv': conv, 'at': now},
+                f'{GUEST_LAST}{cid}': {'conv': conv, 'at': now},
+            }
+        )
+        log('telegram: guest mention', 'continues' if first else 'starts', channel)
+        _deliver(_message(channel, ts, first, uid, text, files, True, False, False))
+
+    return job
 
 
 GUEST_ENDS = {
@@ -821,28 +934,32 @@ GUEST_ENDS = {
 
 
 def turn_ended(channel: str, ts: str, md: str, outcome: str) -> None:
-    """A task's turn is over: when a guest mention started it, its reply in that chat now shows the answer."""
-    try:
-        rows = COMP.store_all()
-    except Exception as e:
-        log('telegram: guest replies unavailable:', str(e)[:80])
+    """A guest chat's turn is over: the reply shows the answer (or how it ended) and the files sent this turn."""
+    if not is_guest(channel):
         return
-    row = rows.get(f'{GUEST_PREFIX}{channel}:{ts}')
-    old = [
-        k for k, v in rows.items() if k.startswith(GUEST_PREFIX) and time.time() - (v or {}).get('at', 0) > GUEST_KEEP
-    ]
-    if old:
-        with contextlib.suppress(Exception):
-            COMP.store_delete(old)
-    if not row:
-        return
+    st = _guest_state(str(channel))
     if outcome in ('answered', 'nothing_to_do', 'silent') and md.strip():
         text = md
+    elif outcome == 'asked' and md.strip():
+        text = md  # the question is asked right there: a reply that mentions the bot answers it
     else:
         text = GUEST_ENDS.get(outcome, 'Done.') + (f'\n\n{md}' if outcome == 'failed' and md.strip() else '')
-    _guest_edit(row['inline'], text, NAME, _turn_files(str(channel), str(ts), float(row.get('at') or 0)))
+    if st.get('inline'):
+        _guest_edit(st['inline'], text, NAME, _turn_files(str(channel)))
+    st['answered'] = True
+    _guest_save(str(channel), st)
+    _guest_prune()
+
+
+def _guest_prune() -> None:
     with contextlib.suppress(Exception):
-        COMP.store_put({f'{GUEST_PREFIX}{channel}:{ts}': {**row, 'answered': True}})
+        old = [
+            k
+            for k, v in COMP.store_all().items()
+            if k.startswith(GUEST_PREFIX) and time.time() - ((v or {}).get('at') or 0) > GUEST_KEEP
+        ]
+        if old:
+            COMP.store_delete(old)
 
 
 def _greet(channel: str) -> None:
@@ -1320,7 +1437,7 @@ def open_dm(uid: str) -> str:
 
 
 def is_dm(channel: str) -> bool:
-    return bool(channel) and not str(channel).startswith('-')
+    return bool(channel) and not str(channel).startswith('-') and not is_guest(channel)
 
 
 def channels() -> list[Channel]:
@@ -1356,12 +1473,16 @@ def _chat_info(channel: str) -> Json | None:
 
 
 def channel_name(channel: str) -> str:
+    if is_guest(channel):
+        return str(_guest_state(str(channel)).get('where') or '')
     if is_dm(channel):
         return ''
     return str((_chat_info(channel) or {}).get('name', ''))
 
 
 def bot_in(channel: str) -> bool:
+    if is_guest(channel):
+        return True  # it answers there as a guest
     if is_dm(channel):
         return str(channel) == str(OWNER) or bool((_people.get(str(channel)) or {}).get('dm'))
     info = _chat_info(channel) or {}
@@ -1371,7 +1492,7 @@ def bot_in(channel: str) -> bool:
 def link(channel: str, ts: str) -> str:
     """t.me link built from what we know, with no API call; '' when there is none."""
     cid, ts = str(channel or ''), str(ts or '')
-    if not cid or not ts or not _me.get('username'):
+    if not cid or not ts or not _me.get('username') or is_guest(cid):
         return ''
     if is_dm(cid):
         thread = _index.get((cid, ts), ts if _kinds.get(f'{cid}:{ts}') == 'topic' else '')
@@ -1617,6 +1738,8 @@ def _send(
 ) -> list[str]:
     if not (md or note) and re.search(r'\]\(tg://user\?id=', text):  # a mention in the fallback text is Markdown
         md = text
+    if is_guest(channel):
+        return _guest_post(str(channel), thread, fmt.emoji(md or text or ''), note)
     if NATIVE and not is_dm(channel):  # a member's message has no grey footer
         note = None
     rich = bool(md or note)
@@ -1711,6 +1834,14 @@ def update(
     buttons: list[Button] | None = None,
 ) -> bool:
     _failed.why = ''
+    if is_guest(channel):
+        if ts in _guest_lines:
+            _guest_status(str(channel), note or text)
+        else:
+            body = fmt.emoji(md or text or '')
+            _guest_show(str(channel), body, _turn_files(str(channel)))
+            _log_text(str(channel), str(ts), body)
+        return True
     if is_live(ts):
         return _live_update(channel, ts, note or text)
     try:
@@ -1784,6 +1915,8 @@ def is_live(ts: str | None) -> bool:
 
 def end_line(channel: str, ts: str) -> bool:
     """Stop a live status; True if ts was one (a sent message ends a draft or typing status on its own)."""
+    if _guest_lines.pop(ts, None):
+        return True
     if not is_live(ts):
         return False
     with _live_lock:
@@ -1823,6 +1956,11 @@ def _live_loop() -> None:
 
 
 def note_only(channel: str, thread: str | None, line: str) -> str | None:
+    if is_guest(channel):  # progress, in the reply until the turn's first message
+        ts = f'{LIVE_PREFIX}{next(_live_ids)}'
+        _guest_lines[ts] = str(channel)
+        _guest_status(str(channel), line)
+        return ts
     if line.startswith(THINKING_LINE):
         return _live_start(channel, thread, line)
     if NATIVE and not is_dm(channel) and line.startswith(':jigsaw:'):  # helpers are the agent's business
@@ -1837,7 +1975,7 @@ def react_done(channel: str, ts: str) -> None:
 
 def react(channel: str, ts: str, emoji: str, remove: bool = False) -> None:
     sign = REACTIONS.get(str(emoji).strip(':'))
-    if not sign:
+    if not sign or is_guest(channel):
         return
     with contextlib.suppress(Exception):
         call(
@@ -1916,6 +2054,8 @@ def upload(
     """Send the files (photos and videos as albums of up to 10, other files as documents) with the comment as the first
     one's caption (posted before them when too long). Returns the ts of the message carrying the caption (the first
     file's); raises when Telegram took nothing. `find` is moot: Telegram answers with the message at once."""
+    if is_guest(channel):
+        return _guest_upload(str(channel), thread, list(paths or []), comment)
     route = _route(channel, thread)
     groups: dict[str, list[tuple[str, bytes]]] = {'photo': [], 'video': [], 'document': []}
     for p in paths or []:
@@ -1949,6 +2089,12 @@ def update_caption(channel: str, ts: str, md: str) -> None:
     caption and went out on its own) is edited as text instead. A caption holds 1024 characters: a longer one is cut
     to fit (and logged). Raises when Telegram refuses, like Slack's chat.update."""
     cid = str(channel)
+    if is_guest(cid):
+        st = _guest_state(cid)
+        st['shown'] = md
+        _guest_show(cid, md, _turn_files(cid))
+        _guest_save(cid, st)
+        return
     ts = _head_of(cid, ts)
     with _lock:
         entry = _entry(cid, str(ts))
