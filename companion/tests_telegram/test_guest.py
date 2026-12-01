@@ -4,6 +4,7 @@ and whatever the task says replaces the reply to the latest mention. Nothing rea
 
 import itertools
 
+import pytest
 from bot import machine, state, t3, tasks
 from bot import telegram as tg
 from conftest import OWNER, feed, say, snapshot
@@ -43,8 +44,22 @@ def only_task():
     return task
 
 
+@pytest.fixture(autouse=True)
+def hold_until_answered(monkeypatch):
+    monkeypatch.setattr(tg, 'GUEST_HOLD', -1)
+
+
 def edits_of(api, m):
-    return [p for p in api.of('editMessageText') if p.get('inline_message_id') == f'IM-{m["guest_query_id"]}']
+    """What the reply to this mention showed, in order: the held answer, then each edit (rich_message payloads)."""
+    qid = m['guest_query_id']
+    out = []
+    for meth, p, _ in api.calls:
+        if meth == 'answerGuestQuery' and p['guest_query_id'] == qid:
+            c = p['result']['input_message_content']
+            out.append(c if 'rich_message' in c else {'rich_message': {'markdown': c['message_text']}, **c})
+        elif meth == 'editMessageText' and p.get('inline_message_id') == f'IM-{qid}':
+            out.append(p)
+    return out
 
 
 def to_owner(api):
@@ -61,30 +76,49 @@ def to_owner(api):
 
 
 def test_a_guest_mention_is_answered_there_and_nothing_goes_to_the_owners_chat(api, agent):
-    m = guest(
+    guest(
         '@companion_bot what does this error mean?',
         reply_to={'message_id': 9, 'from': user(4004, 'Huda'), 'text': 'ECONNRESET on deploy'},
     )
-    [reply] = api.of('answerGuestQuery')
-    assert reply['guest_query_id'] == m['guest_query_id']
-    assert 'on it' in reply['result']['input_message_content']['rich_message']['markdown']
+    assert not api.of('answerGuestQuery')  # held until the task has something to say
     [(_project, _title, prompt)] = agent.started
     assert 'what does this error mean?' in prompt and 'Replying to Huda' in prompt and '@companion_bot' not in prompt
     task = only_task()
     assert tg.is_guest(task['channel']) and not to_owner(api) and not api.of('setMessageReaction')
 
 
-def test_the_answer_replaces_the_reply(api, agent, monkeypatch):
+def test_the_answer_is_the_one_reply(api, agent, monkeypatch):
     m = guest('@companion_bot summarise the thread')
     task = only_task()
-    api.calls.clear()
     finish(task, monkeypatch, 'completed', 'Three people agreed on **Friday**.')
     assert machine.outcome(task) == 'answered'
+    [reply] = api.of('answerGuestQuery')
+    assert reply['guest_query_id'] == m['guest_query_id']
     assert 'Three people agreed on **Friday**.' in edits_of(api, m)[-1]['rich_message']['markdown']
+    assert not [x for x in edits_of(api, m) if 'on it' in x['rich_message']['markdown']]
     assert not to_owner(api)
 
 
-def test_progress_shows_in_the_reply_until_the_first_message(api, agent, monkeypatch):
+def test_a_long_task_holds_the_reply_with_a_bare_ellipsis(api, agent, monkeypatch):
+    m = guest('@companion_bot long job')
+    task = only_task()
+    tg._guest_hold_over(task['channel'], m['guest_query_id'])
+    [hold] = api.of('answerGuestQuery')
+    assert hold['result']['input_message_content']['rich_message']['markdown'].startswith('…')
+    finish(task, monkeypatch, 'completed', 'Done it.')
+    assert len(api.of('answerGuestQuery')) == 1
+    assert 'Done it.' in edits_of(api, m)[-1]['rich_message']['markdown']
+
+
+def test_the_hold_timer_does_nothing_once_answered(api, agent, monkeypatch):
+    m = guest('@companion_bot quick')
+    task = only_task()
+    finish(task, monkeypatch, 'completed', 'Quick answer.')
+    tg._guest_hold_over(task['channel'], m['guest_query_id'])
+    assert len(api.of('answerGuestQuery')) == 1
+
+
+def test_progress_is_never_shown(api, agent, monkeypatch):
     m = guest('@companion_bot long job')
     task = only_task()
     monkeypatch.setattr(tasks, 'STATUS_EVERY', 0)
@@ -98,10 +132,10 @@ def test_progress_shows_in_the_reply_until_the_first_message(api, agent, monkeyp
         },
     )
     tasks.tick(task)
-    assert 'Reading the logs' in edits_of(api, m)[-1]['rich_message']['markdown']
+    assert not edits_of(api, m)
     finish(task, monkeypatch, 'completed', 'Found it.')
-    shown = edits_of(api, m)[-1]['rich_message']['markdown']
-    assert 'Found it.' in shown and 'Picked this up' not in shown
+    shown = [x['rich_message']['markdown'] for x in edits_of(api, m)]
+    assert 'Found it.' in shown[-1] and not [x for x in shown if 'Reading the logs' in x or 'Picked this up' in x]
 
 
 def test_a_failed_turn_says_so(api, agent, monkeypatch):
@@ -172,17 +206,20 @@ def test_a_third_mention_still_continues(api, agent):
     assert len(agent.started) == 1 and len(agent.sent) == 2 and len(state.state['tasks']) == 1
 
 
-def test_a_plain_reply_when_rich_is_refused(api, agent):
-    api.fail['answerGuestQuery'] = [api_error(400, 'Bad Request: rich messages are not supported')]
+def test_a_plain_reply_when_rich_is_refused(api, agent, monkeypatch):
     guest('@companion_bot hi')
+    api.fail['answerGuestQuery'] = [api_error(400, 'Bad Request: rich messages are not supported')]
+    finish(only_task(), monkeypatch, 'completed', 'Hello **there**')
     rich, plain = api.of('answerGuestQuery')
     assert 'rich_message' in rich['result']['input_message_content']
-    assert 'on it' in plain['result']['input_message_content']['message_text']
+    content = plain['result']['input_message_content']
+    assert content['parse_mode'] == 'HTML' and '<b>there</b>' in content['message_text']
 
 
 def test_a_refused_rich_edit_falls_back_to_html(api, agent, monkeypatch):
     m = guest('@companion_bot hi')
     task = only_task()
+    tg._guest_hold_over(task['channel'], m['guest_query_id'])
     api.calls.clear()
     api.fail['editMessageText'] = [api_error(400, 'Bad Request: rich messages are not supported here')]
     finish(task, monkeypatch, 'completed', 'Hello **there**')
@@ -201,7 +238,6 @@ def test_files_are_staged_silently_and_ride_in_the_reply(api, agent, monkeypatch
     staged = [p for meth, p, _ in api.calls if meth in ('sendPhoto', 'sendDocument')]
     assert len(staged) == 3 and all(p['disable_notification'] and str(p['chat_id']) == OWNER for p in staged)
     assert len(api.of('deleteMessage')) == 3
-    api.calls.clear()
     finish(task, monkeypatch, 'completed', 'Here is the chart.')
     rich = edits_of(api, m)[-1]['rich_message']
     assert 'Here is the chart.' in rich['markdown'] and '<tg-collage>' in rich['markdown']
@@ -211,16 +247,15 @@ def test_files_are_staged_silently_and_ride_in_the_reply(api, agent, monkeypatch
 
 
 def test_refused_media_still_sends_the_answer(api, agent, monkeypatch, tmp_path):
-    m = guest('@companion_bot chart it')
+    guest('@companion_bot chart it')
     task = only_task()
     (tmp_path / 'a.png').write_bytes(b'x')
-    tg.upload(task['channel'], task['thread_ts'], [str(tmp_path / 'a.png')])
-    api.calls.clear()
-    api.fail['editMessageText'] = [api_error(400, 'Bad Request: MEDIA_INVALID')]
-    finish(task, monkeypatch, 'completed', 'Here is the chart.')
-    edits = edits_of(api, m)
-    assert edits[0]['rich_message'].get('media') and not edits[1]['rich_message'].get('media')
-    assert 'Here is the chart.' in edits[1]['rich_message']['markdown']
+    api.fail['answerGuestQuery'] = [api_error(400, 'Bad Request: MEDIA_INVALID')]
+    tg.upload(task['channel'], task['thread_ts'], [str(tmp_path / 'a.png')], comment='Here is the chart.')
+    refused, sent = api.of('answerGuestQuery')
+    assert refused['result']['input_message_content']['rich_message'].get('media')
+    assert not sent['result']['input_message_content']['rich_message'].get('media')
+    assert 'Here is the chart.' in sent['result']['input_message_content']['rich_message']['markdown']
 
 
 def test_files_from_an_earlier_turn_are_not_repeated(api, agent, monkeypatch, tmp_path):

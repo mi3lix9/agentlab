@@ -630,11 +630,15 @@ def _deliver(msg: Message) -> None:
 # (answerGuestQuery), as an inline message it can keep editing. Only people with access are answered.
 # Each conversation there (a mention, and later ones replying to it or to the bot's reply, or in the same forum topic)
 # is a chat of its own here, `guest_<chat>_<conversation>`, with one task and one T3 chat. Nothing goes to the owner's
-# private chat: what the task posts there replaces the reply to the latest mention (the thinking line shows in it until
-# the turn's first message), files ride in it as rich media (uploaded silently to the owner's chat for a file id, then
+# private chat: the query is held until the task says something (GUEST_HOLD), which is the reply; what it says later
+# replaces it; no progress is shown; files ride in it as rich media (uploaded silently to the owner's chat for a file id, then
 # deleted at once), reactions are skipped. Its ts are milliseconds, so they order with the bot's own posts.
 
 GUEST_CH = 'guest_'
+# Seconds a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
+# Telegram does not say how long a query stays answerable. A negative value holds it until the answer.
+GUEST_HOLD = float(os.environ.get('COMPANION_GUEST_HOLD', '8'))
+_guest_lock = threading.RLock()
 _guests: dict[str, Json] = {}  # guest chat -> {inline, where, at, posted, answered}
 _guest_lines: dict[str, str] = {}  # a thinking line's ts -> its guest chat
 _guest_last_ts = [0]
@@ -700,19 +704,26 @@ def _guest_ask(m: Json, where: str) -> str:
     return '\n'.join(lines)
 
 
-def _guest_answer(qid: str, text: str) -> str | None:
-    """The one reply a guest query allows -> its inline_message_id (None when refused)."""
-    try:
-        r = call(
+def _guest_answer(qid: str, text: str, note: str | None = None, files: list[Json] | None = None) -> str | None:
+    """The one reply a guest query allows -> its inline_message_id (None when refused). Rich (with `files`, already on
+    Telegram), else rich without them, else plain text."""
+
+    def answer(content: Json) -> Any:
+        return call(
             'answerGuestQuery',
             guest_query_id=qid,
-            result={
-                'type': 'article',
-                'id': uuid.uuid4().hex[:32],
-                'title': NAME,
-                'input_message_content': {'rich_message': _rich(text, None)},
-            },
+            result={'type': 'article', 'id': uuid.uuid4().hex[:32], 'title': NAME, 'input_message_content': content},
         )
+
+    body = fmt.emoji(text)
+    try:
+        try:
+            r = answer({'rich_message': _rich(_rich_fit(body, note), note, files)})
+        except TelegramError as e:
+            if not files or e.code != 400:
+                raise
+            log('telegram: guest reply refused its media, sending the text alone:', e)
+            r = answer({'rich_message': _rich(_rich_fit(body, note), note)})
     except TelegramError as e:
         if e.code != 400:
             log('telegram: guest reply refused:', e)
@@ -725,7 +736,11 @@ def _guest_answer(qid: str, text: str) -> str | None:
                     'type': 'article',
                     'id': uuid.uuid4().hex[:32],
                     'title': NAME,
-                    'input_message_content': {'message_text': text, 'link_preview_options': {'is_disabled': True}},
+                    'input_message_content': {
+                        'message_text': fmt.to_html(fmt.truncate(body, HTML_LIMIT)).strip() or '·',
+                        'parse_mode': 'HTML',
+                        'link_preview_options': {'is_disabled': True},
+                    },
                 },
             )
         except TelegramError as e2:
@@ -779,9 +794,29 @@ def _guest_edit(inline: str, md: str, note: str | None = None, files: list[Json]
 
 
 def _guest_show(channel: str, md: str, files: list[Json] | None = None) -> None:
-    st = _guest_state(channel)
-    if st.get('inline'):
-        _guest_edit(st['inline'], md or '·', NAME, files)
+    """Show this in the reply to the latest mention: its first content answers the held query, later ones edit it."""
+    with _guest_lock:
+        st = _guest_state(channel)
+        if st.get('inline'):
+            inline = st['inline']
+        elif st.get('qid'):
+            st['inline'] = _guest_answer(st.pop('qid'), md or '·', NAME, files)
+            _guest_save(channel, st)
+            return
+        else:
+            return
+    _guest_edit(inline, md or '·', NAME, files)
+
+
+def _guest_hold_over(channel: str, qid: str) -> None:
+    """Nothing to say yet and the query can't wait longer: a bare "…" holds the reply until the answer replaces it."""
+    with _guest_lock:
+        st = _guest_state(channel)
+        if st.get('qid') != qid:
+            return  # answered already
+        st.pop('qid')
+        st['inline'] = _guest_answer(qid, '…')
+        _guest_save(channel, st)
 
 
 def _guest_log(channel: str, thread: str | None, text: str, files: list[Json] | None = None) -> str:
@@ -816,11 +851,7 @@ def _guest_post(channel: str, thread: str | None, md: str, note: str | None) -> 
 
 
 def _guest_status(channel: str, line: str) -> None:
-    """A thinking line shows in the reply until the turn's first message replaces it."""
-    if _guest_state(channel).get('posted'):
-        return
-    text = _plain(line).strip()
-    _guest_show(channel, f'_{fmt.escape_md(text)}_' if text else f'{NAME} is on it…')
+    """Progress is not shown in a guest reply: only what the task says."""
 
 
 def _guest_upload(channel: str, thread: str | None, paths: list[str], comment: str | None) -> str | None:
@@ -892,7 +923,6 @@ def _on_guest(m: Json) -> Callable[[], None] | None:
 
     def job() -> None:
         where = _guest_where(m)
-        inline = _guest_answer(qid, f'{NAME} is on it…')
         files = _files_of(m) + _files_of(r)
         cid = str(chat.get('id'))
         rows = COMP.store_all()
@@ -901,8 +931,11 @@ def _on_guest(m: Json) -> Callable[[], None] | None:
         known = rows.get(f'{GUEST_CONV}{conv}') or {}
         first = str(known['first']) if known.get('first') else None
         before = _guest_state(channel)
-        if first and before.get('inline') and not before.get('answered'):
-            _guest_edit(before['inline'], 'Continued below.')  # the turn it waited on now answers the newest mention
+        if first and not before.get('answered'):  # the turn it waited on now answers the newest mention
+            if before.get('inline'):
+                _guest_edit(before['inline'], 'Continued below.')
+            elif before.get('qid'):
+                _guest_answer(before['qid'], 'Continued below.')
         text = _guest_ask(m, where)
         _see(frm)
         ts = _guest_ts()
@@ -914,7 +947,11 @@ def _on_guest(m: Json) -> Callable[[], None] | None:
         )  # fmt: skip
         _flush()
         now = time.time()
-        _guest_save(channel, {'inline': inline, 'where': where, 'at': now, 'posted': False, 'answered': False})
+        _guest_save(channel, {'qid': qid, 'where': where, 'at': now, 'posted': False, 'answered': False})
+        if GUEST_HOLD >= 0:
+            t = threading.Timer(GUEST_HOLD, _guest_hold_over, (channel, qid))
+            t.daemon = True
+            t.start()
         COMP.store_put(
             {
                 f'{GUEST_CONV}{conv}': {'first': first or ts, 'at': now},
@@ -946,8 +983,8 @@ def turn_ended(channel: str, ts: str, md: str, outcome: str) -> None:
         text = md  # the question is asked right there: a reply that mentions the bot answers it
     else:
         text = GUEST_ENDS.get(outcome, 'Done.') + (f'\n\n{md}' if outcome == 'failed' and md.strip() else '')
-    if st.get('inline'):
-        _guest_edit(st['inline'], text, NAME, _turn_files(str(channel)))
+    _guest_show(str(channel), text, _turn_files(str(channel)))
+    st = _guest_state(str(channel))
     st['answered'] = True
     _guest_save(str(channel), st)
     _guest_prune()
