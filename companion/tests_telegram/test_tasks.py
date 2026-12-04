@@ -741,3 +741,42 @@ def test_everyone_in_a_team_group_counts_as_an_admin(api, agent, monkeypatch):
     monkeypatch.setattr(tg, 'TEAM_GROUPS', {str(GROUP['id'])})
     assert tg.is_admin(str(GROUP['id']), str(STRANGER['id']))
     assert not tg.is_admin('-100999', str(STRANGER['id']))
+
+
+def test_a_colleagues_reply_to_the_answer_in_a_team_group_continues_the_same_task(api, agent, monkeypatch):
+    """A follow-up in a group reply chain is the same T3 chat, even after the turn ended (native, group direct)."""
+    monkeypatch.setattr(tg, 'NATIVE', True)
+    monkeypatch.setattr(tg, 'GROUP_ACCESS', True)
+    monkeypatch.setattr(tasks, 'GROUP_DIRECT', True)
+    monkeypatch.setattr(tg, 'TEAM_GROUPS', {str(GROUP['id'])})
+    set_settings({})
+    join_group(api, GROUP)
+    root = say(f'{BOT} where do suppliers sign up?', chat=GROUP, frm=FRIEND, mid=520)
+    k, task = only_task()
+    tasks.reply(task, 'The merchant adds them.')
+    machine.end_turn(task, 'answered')
+    answer = last_bot_message()
+    bot = {'id': 777, 'is_bot': True, 'first_name': 'Companion', 'username': 'companion_bot'}
+    feed(
+        message(
+            'and waste tracking?', chat=GROUP, frm=FRIEND, mid=523, reply_to_message={'message_id': answer, 'from': bot}
+        )
+    )
+    assert list(state.state['tasks']) == [k] and 'and waste tracking?' in agent.sent[-1][1]
+    tasks.reply(task, 'Both are in Inventory.')
+    machine.end_turn(task, 'answered')
+    feed(
+        message(
+            'I meant in the mockup',
+            chat=GROUP,
+            frm=FRIEND,
+            mid=525,
+            reply_to_message={'message_id': last_bot_message(), 'from': bot},
+        )
+    )
+    assert list(state.state['tasks']) == [k] and root == 520
+    assert 'I meant in the mockup' in agent.sent[-1][1] and len(agent.started) == 1
+
+
+def last_bot_message():
+    return max(int(e['id']) for log in tg._logs.values() for e in log if e.get('me'))

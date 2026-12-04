@@ -112,6 +112,10 @@ _cbs: list[str] = []  # ids of the button presses already handled (Telegram rede
 _tagged: list[str] = []  # messages whose edit added the bot's tag, already handed on
 _kinds: dict[str, str] = {}  # 'chat:thread' -> 'topic' | 'reply' | 'general'
 _asks: dict[str, str] = {}  # 'chat:thread' -> the newest message addressed to the bot in a General chat
+# 'chat:message' -> the thread of a sent message that replies to it (_route): an ask quoted inside a reply chain is not
+# the chain's root, so the bot's message is logged under the chain (_sent) and a reply to it finds the same task
+_quoted: dict[str, str] = {}
+QUOTED_MAX = 2000
 _origin: dict[str, str] = {}  # 'chat:thread' -> the message that started it, when that lives outside the thread
 _heads: dict[str, str] = {}  # 'chat:topic' -> the message start_thread posted first (a topic's id is not a message's)
 _people: dict[str, Json] = {}  # uid -> {id, name, username, bot, dm, groups: [chat ids they were seen in]}
@@ -1704,6 +1708,10 @@ def _route(channel: str, thread: str | None) -> Json:
             ask = thread  # a reply chain: stay in it by replying to its first message
         if ask:
             p['reply_parameters'] = {'message_id': int(ask), 'allow_sending_without_reply': True}
+            if str(ask) != str(thread):
+                with _lock:
+                    _quoted[f'{channel}:{ask}'] = str(thread)
+                    _cap(_quoted, QUOTED_MAX)
     return p
 
 
@@ -1771,7 +1779,8 @@ def _file_ref(m: Json) -> Json | None:
 
 def _sent(route: Json, mid: object, text: str, upload: bool = False, file: Json | None = None) -> None:
     cid = str(route['chat_id'])
-    thread = str(route.get('message_thread_id') or (route.get('reply_parameters') or {}).get('message_id') or '')
+    reply = str((route.get('reply_parameters') or {}).get('message_id') or '')
+    thread = str(route.get('message_thread_id') or _quoted.get(f'{cid}:{reply}') or reply)
     _ensure_me()
     _log_add(
         cid,
