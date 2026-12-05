@@ -4,7 +4,7 @@ import re
 import time
 from typing import Literal
 
-from . import cases, chat, errands, jobs, ledger, limits, machine, polls, posts, projects, prompts, t3
+from . import attachments, cases, chat, errands, jobs, ledger, limits, machine, polls, posts, projects, prompts, t3
 from .config import (
     AGENT,
     AGENT_DOWN_LIMIT,
@@ -21,7 +21,7 @@ from .config import (
     slack_for_github,
 )
 from .fsm import RETRY
-from .shapes import Audit, Json, Line, Outcome, Place, Retry, Task, ThreadMessage, TurnBy
+from .shapes import Audit, Item, Json, Line, Outcome, Place, Retry, Task, ThreadMessage, TurnBy
 from .state import key, key_of, lock, new_task, now_iso, parse_iso, review_of, save, state
 from .text import first_sentence, mins, no_emoji
 from .when import say
@@ -101,7 +101,8 @@ def start(
     ask = '\n'.join(p for p in parts if p) or 'Look at this thread and handle it.'
     dm = chat.is_dm(channel)
     chan = chat.channel_name(channel)
-    where_to = projects.route('task', ask, '\n'.join(lines), chan)
+    # A new private message is its own ask: the earlier ones in the transcript are other tasks, not its thread.
+    where_to = projects.route('task', ask, '' if dm and fresh else '\n'.join(lines), chan)
     log('route', where_to)
     title = first_sentence(ask, 70).rstrip('.')
     if fresh:  # a new top-level message: the app may open a thread (a topic) for it
@@ -204,8 +205,9 @@ def is_side_question(msg: str) -> bool:
 
 
 def group_direct(channel: str) -> bool:
-    """A group whose colleagues' asks stay in it (config.GROUP_DIRECT): no case in the owner's DM."""
-    return GROUP_DIRECT and bool(channel) and not chat.is_dm(channel)
+    """A chat whose colleagues' asks stay in it, with no case in the owner's DM: a group (config.GROUP_DIRECT), or
+    always a guest mention in someone's private chat (the owner doesn't see others' private conversations)."""
+    return (GROUP_DIRECT and bool(channel) and not chat.is_dm(channel)) or chat.guest_private(channel)
 
 
 def keeps_private(task: Task, by: str) -> bool:
@@ -495,6 +497,43 @@ def reply(task: Task, md: str, note: str | None = None, outcome: str = 'answered
         label='you' if dest == 'case' else '',
         text=_clip(md, 2900),
         question=outcome in ('asked you', 'needs approval'),
+    )
+
+
+def move_to_private(task: Task, it: Item) -> None:
+    """A guest mention's conversation moves to a new thread in the asker's private chat with the bot: the message
+    opens it, the reply there says so, and the task (same T3 chat, same turn) lives on in the new thread."""
+    old_ch, old_key = task['channel'], key_of(task)
+    who = machine.party(task)['user']
+    try:
+        dm = chat.open_dm(who)
+    except RuntimeError as e:
+        ledger.move(task, it, 'refused', note=str(e)[:300])
+        return
+    thread, ts = chat.start_thread(
+        dm, task['title'], first_sentence(no_emoji(it['text']), 200) or 'Continued', md=it['text'] or None
+    )
+    if not thread or not ts:
+        ledger.move(task, it, 'failed', note=chat.last_error() or f"{chat.APP} didn't open the thread")
+        return
+    if attachments.ready(it):
+        attachments.upload(it, [(dm, thread)])
+    _close_line(task, 'continued in private')
+    chat.turn_ended(old_ch, task['trigger_ts'], f'↪️ {chat.name(who)}: continued in private.', 'answered')
+    with lock:
+        state['tasks'].pop(old_key, None)
+        task['channel'], task['thread_ts'], task['trigger_ts'] = dm, thread, ts
+        task['line'] = post_line(dm, thread, THINKING)
+        state['tasks'][key_of(task)] = task
+    save()
+    ledger.move(task, it, 'sent', where='in a new private thread', msgs=[(dm, ts)])
+    log('moved', old_key, '->', key_of(task))
+    COMP.event(
+        'sent',
+        f'Moved to a private thread with {chat.name(who)}',
+        task=key_of(task),
+        to=chat.name(who),
+        detail=it['text'],
     )
 
 

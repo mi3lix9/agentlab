@@ -310,6 +310,7 @@ class Task(TypedDict, total=False):
     source_im: bool
     source_thread: str | None
     mirror: Mirror  # a case's copy of the colleague's thread
+    owner_dm: str  # a group task's own thread in the owner's DM (cases.owner_dm)
 
 
 @with_config(STRICT)

@@ -5,6 +5,7 @@ each one is written back to outbox/<task>/receipts.json.
 send.json: one item or a list. Every item names its "type", and a message its "to"; nothing has a default:
   {"type": "message", "to": "<who>", "text": "...", "files": [...], "poll": {...}}
        to: the colleague's or requester's name | "owner" | "thread" | "#channel" | a person's name | [names]
+           | "private" (a guest mention only: the conversation moves to a new thread in the asker's DM, tasks.py)
   {"type": "edit", "id": "<a message's id from receipts.json>", "text": "<the complete new text>"}
   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",
    "files": [...]}
@@ -20,7 +21,7 @@ import re
 import time
 from typing import Any
 
-from . import attachments, cases, chat, errands, ledger, machine, polls, posts, reviews
+from . import attachments, cases, chat, errands, ledger, machine, polls, posts, reviews, tasks
 from .config import FILES, OWNER, log
 from .shapes import Item, ItemFields, Task
 from .state import review_of
@@ -78,6 +79,10 @@ def resolve(task: Task, to: object) -> tuple[str, str, str]:
         return 'colleague', chat.name(p['user']), ''
     if p['kind'] == 'errand' and low in ('requester', chat.name(p['user']).lower()):
         return 'requester', chat.name(p['user']), ''
+    if low in ('private', 'dm'):
+        if not chat.is_guest(task['channel']):
+            return '', '', '"private" only moves a guest mention into a DM; this conversation is not one'
+        return 'private', chat.name(p['user']), ''
     if low in ('thread', 'here'):
         if p['kind'] == 'colleague' and machine.case_mode(task) == 'private':
             return '', '', f'"thread" is {chat.name(p["user"])}\'s thread here: write their name as "to"'
@@ -158,7 +163,13 @@ def _message(task: Task, box: str, it: Item) -> None:
     if to == 'colleague':
         cases.deliver(task, it)
     elif to in ('owner', 'thread'):
-        ch, tts = cases.owner_place(task) if to == 'owner' else (task['channel'], task['thread_ts'])
+        tts: str | None
+        if to == 'thread':
+            ch, tts = task['channel'], task['thread_ts']
+        elif not task.get('case') and not chat.is_dm(task['channel']):
+            ch, tts = cases.owner_dm(task)  # the owner's own ask in a group: its thread in the DM, not the group
+        else:
+            ch, tts = cases.owner_place(task)
         held = attachments.held(it)
         md = it['text'] + (f'\n:no_entry: Held back: {held}' if held else '')
         ok = attachments.ready(it)
@@ -169,6 +180,8 @@ def _message(task: Task, box: str, it: Item) -> None:
         ledger.move(task, it, 'sent')
     elif to == 'requester':
         errands.offer_reply(task, it)
+    elif to == 'private':
+        tasks.move_to_private(task, it)
     else:
         posts.offer(task, it)
     log('outbox item', it['id'], it['kind'], to, it['state'])

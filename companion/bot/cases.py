@@ -40,8 +40,27 @@ def owner_place(task: Task) -> tuple[str, str | None]:
     """Where the owner reads about this task: its case's private thread; a colleague's group task without a case
     (config.GROUP_DIRECT): the owner's DM, for approvals only; else its own thread."""
     if not task.get('case') and machine.is_colleague(task) and not chat.is_dm(task['channel']):
-        return chat.dm_owner(), None
+        return owner_dm(task)
     return of(task) or (task['channel'], task['thread_ts'])
+
+
+def owner_dm(task: Task) -> tuple[str, str | None]:
+    """A group conversation's own thread in the owner's DM (Telegram: a new topic named after the conversation, not
+    the group), opened on its first message there and reused for that conversation only; the DM itself when the app
+    refuses a thread."""
+    dm = chat.dm_owner()
+    if task.get('owner_dm'):
+        return dm, task['owner_dm']
+    title = first_sentence(no_emoji(task.get('title') or ''), 120) or f"{who(task)}'s conversation"
+    where = chat.channel_name(task['channel'])
+    link = chat.permalink(task['channel'], task['thread_ts'])
+    head = f'**{title}**' + (f' · in {where}' if where else '') + (f' · [open]({link})' if link else '')
+    thread, _ = chat.start_thread(dm, title, title, md=head)
+    if not thread:
+        return dm, None
+    task['owner_dm'] = thread
+    save()
+    return dm, thread
 
 
 def who(task: Task) -> str:

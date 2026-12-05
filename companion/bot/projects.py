@@ -27,6 +27,7 @@ from typing import Literal, NotRequired, TypedDict, get_args
 from sqlalchemy import select
 
 from . import t3db
+from . import config
 from .config import NAME, default_project
 from .shapes import Route, RouteBy
 from .t3db import Project, Thread
@@ -89,7 +90,7 @@ def route(purpose: str, ask: str = '', context: str = '', channel: str = '', rep
         return made(root, 'repo', repo) if root else made(home, 'checkout', f'no project for {repo}')
     if 'named' in PURPOSES[purpose] and profiles:
         found = _scored(profiles, ask, context, channel)
-        if found:
+        if found and not (config.ROUTE_BY_NAME and found['by'] not in ('named', 'channel')):
             return found
     return made(home, 'default', f'T3 unreadable ({failed})' if failed else 'nothing named a project')
 

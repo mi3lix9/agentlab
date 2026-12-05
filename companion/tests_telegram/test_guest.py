@@ -3,11 +3,12 @@ mention, the mentions replying to it or to the bot's reply, or in the same forum
 and whatever the task says replaces the reply to the latest mention. Nothing reaches the owner's private chat."""
 
 import itertools
+import json
 
 import pytest
 from bot import machine, state, t3, tasks
 from bot import telegram as tg
-from conftest import OWNER, feed, say, snapshot
+from conftest import OWNER, agent_sends, feed, say, snapshot
 from fake_telegram import api_error, group, user
 
 STRANGER = user(2002, 'Mallory')
@@ -275,3 +276,68 @@ def test_the_reply_has_no_footer(api, agent, monkeypatch):
     finish(only_task(), monkeypatch, 'completed', 'Hello.')
     md = edits_of(api, m)[-1]['rich_message']['markdown']
     assert md.strip() == 'Hello.'
+
+
+def test_a_colleagues_mention_in_someones_private_chat_stays_there(api, agent, monkeypatch):
+    from conftest import set_settings
+
+    set_settings({'access': ['3003']})
+    m = guest(
+        '@companion_bot hello', frm=user(3003, 'Huda'), chat={'id': int(OWNER), 'type': 'private', 'first_name': 'Sam'}
+    )
+    task = only_task()
+    assert machine.is_colleague(task) and not task.get('case')  # no copy, no private thread in the owner's chat
+    [(_project, _title, prompt)] = agent.started
+    assert 'in a private chat with someone' in prompt and 'is not an admin' not in prompt
+    finish(task, monkeypatch, 'completed', 'Hi Huda!')
+    assert 'Hi Huda!' in edits_of(api, m)[-1]['rich_message']['markdown']
+    assert not to_owner(api)
+
+
+def test_a_mention_moves_to_a_new_private_thread_when_asked(api, agent, monkeypatch):
+    from conftest import agent_sends
+
+    m = guest('@companion_bot send me the details in private')
+    task = only_task()
+    guest_ch, guest_ts, tid = task['channel'], task['thread_ts'], task['thread']
+    assert '"private"' in agent.started[0][2]
+    agent_sends(task, {'type': 'message', 'to': 'private', 'text': 'Here are the **details**.'})
+    assert task['items'][-1]['state'] == 'sent'
+    assert task['channel'] == OWNER and task['thread'] == tid  # same T3 chat, now in the owner's DM
+    assert state.task_of(OWNER, task['thread_ts']) is task and not state.task_of(guest_ch, guest_ts)
+    assert api.of('createForumTopic') and any('details' in json.dumps(p) for _, p in to_owner(api))
+    assert 'continued in private' in edits_of(api, m)[-1]['rich_message']['markdown']
+    finish(task, monkeypatch, 'completed', 'Anything else?')
+    assert any('Anything else?' in json.dumps(p) for _, p in to_owner(api))
+    assert 'Anything else?' not in edits_of(api, m)[-1]['rich_message']['markdown']
+
+
+def test_private_is_refused_outside_a_guest_mention(api, agent):
+    from conftest import agent_sends, say
+
+    say('hello')
+    task = only_task()
+    agent_sends(task, {'type': 'message', 'to': 'private', 'text': 'x'})
+    assert task['items'][-1]['state'] == 'refused'
+
+
+def test_a_message_to_the_owner_from_a_guest_mention_goes_to_a_new_thread_in_their_private_chat(api, agent):
+    m = guest('@companion_bot send me the details privately')
+    task = only_task()
+    agent_sends(task, {'type': 'message', 'to': 'owner', 'text': 'The details.'})
+    agent_sends(task, {'type': 'message', 'to': 'owner', 'text': 'More details.'})
+    shown = to_owner(api)
+    topics = [p for (method, p) in shown if method == 'createForumTopic']
+    assert len(topics) == 1  # one thread per conversation, reused
+    assert topics[0]['name'] == task['title']  # named after the conversation, not the group
+    sent = [p for (method, p) in shown if method != 'createForumTopic']
+    body = json.dumps(sent, ensure_ascii=False)
+    assert 'The details.' in body and 'More details.' in body
+    thread = task['owner_dm']
+    assert all(str(p.get('message_thread_id')) == thread for p in sent)
+    assert not edits_of(api, m)  # the group's one reply is untouched
+    guest('@companion_bot another question', chat=group(-100888, 'Work'))
+    [other] = [t for t in state.state['tasks'].values() if t is not task]
+    agent_sends(other, {'type': 'message', 'to': 'owner', 'text': 'Other.'})
+    assert other['owner_dm'] != task['owner_dm']
+    assert len([p for (method, p) in to_owner(api) if method == 'createForumTopic']) == 2  # a new one per conversation

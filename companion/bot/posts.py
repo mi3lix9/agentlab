@@ -258,7 +258,7 @@ def send(task: Task, it: Item) -> None:
     line = f':white_check_mark: {what} {sent}' + (f' · [open]({link})' if link else '')
     if post.get('poll'):
         line += f' · closes {say(post["poll"]["closes"], "day")}'
-        dm, dm_thread = (chat.dm_owner(), None) if in_channel(task) else cases.owner_place(task)
+        dm, dm_thread = cases.owner_dm(task) if in_channel(task) else cases.owner_place(task)
         chat.post(  # the close button: the owner's only
             dm,
             dm_thread,

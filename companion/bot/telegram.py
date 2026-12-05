@@ -654,6 +654,12 @@ def is_guest(channel: object) -> bool:
     return str(channel).startswith(GUEST_CH)
 
 
+def guest_private(channel: object) -> bool:
+    """A guest chat that came from a private chat between two people: it stays between them, and nothing of it is
+    copied into the owner's chat with the bot."""
+    return is_guest(channel) and bool(_guest_state(str(channel)).get('private'))
+
+
 def _guest_ts() -> str:
     with _lock:
         _guest_last_ts[0] = max(_guest_last_ts[0] + 1, int(time.time() * 1000))
@@ -953,7 +959,10 @@ def _on_guest(m: Json) -> Callable[[], None] | None:
         )  # fmt: skip
         _flush()
         now = time.time()
-        _guest_save(channel, {'qid': qid, 'where': where, 'at': now, 'posted': False, 'answered': False})
+        private = chat.get('type') == 'private'  # someone's private chat with another person
+        _guest_save(
+            channel, {'qid': qid, 'where': where, 'at': now, 'posted': False, 'answered': False, 'private': private}
+        )
         if GUEST_HOLD >= 0:
             t = threading.Timer(GUEST_HOLD, _guest_hold_over, (channel, qid))
             t.daemon = True
@@ -1514,7 +1523,7 @@ _admins: dict[str, tuple[float, set[str]]] = {}  # group -> (fetched at, its adm
 def is_admin(channel: str, user: str) -> bool:
     """Is `user` an admin (or the creator) of the group `channel`. The owner always is; a private chat has no admins
     but its person. When Telegram can't say, False: the safer guard (prompts.group_guard)."""
-    if user == OWNER or is_dm(channel) or str(channel) in TEAM_GROUPS:
+    if user == OWNER or is_dm(channel) or guest_private(channel) or str(channel) in TEAM_GROUPS:
         return True
     got = _admins.get(channel)
     if not got or time.time() - got[0] > ADMINS_TTL:

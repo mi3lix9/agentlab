@@ -207,6 +207,18 @@ def is_dm(channel: str) -> bool:
     return _t.is_dm(channel)
 
 
+def is_guest(channel: str) -> bool:
+    """A chat the bot only answers in as a guest (Telegram guest mode); False where the app has none."""
+    f = getattr(_t, 'is_guest', None)
+    return bool(f and f(channel))
+
+
+def guest_private(channel: str) -> bool:
+    """A guest chat from a private chat between two people (Telegram guest mode); False where the app has none."""
+    f = getattr(_t, 'guest_private', None)
+    return bool(f and f(channel))
+
+
 def channels() -> list[Channel]:
     """[{id, name, member}] channels/groups the hub may offer (member: the bot can post there), cached."""
     return _t.channels()

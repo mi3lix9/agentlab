@@ -52,6 +52,7 @@ EMOJI = {
     'memo': '📝',
     'clipboard': '📋',
     'lock': '🔒',
+    'busts_in_silhouette': '👥',
     'unlock': '🔓',
     'speech_balloon': '💬',
     'camera': '📷',

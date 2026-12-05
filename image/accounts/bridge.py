@@ -44,8 +44,10 @@ def handle(path, body):
     if path == '/api/t3/release':
         return _result(*release(str(body.get('thread', ''))))
     if path == '/api/t3/start':
+        # --title only holds the chat until T3 names it from the message, as it does for chats started in its UI
         title = ['--title', str(body['title'])[:120]] if body.get('title') else []
-        return _thread_cli(['start', '--json', *title, str(body.get('project') or '/workspace'), '-'], body)
+        args = ['start', '--json', '--generate-title', *title, str(body.get('project') or '/workspace'), '-']
+        return _thread_cli(args, body)
     return _thread_cli(['send', '--json', str(body.get('thread', '')), '-'], body)
 
 

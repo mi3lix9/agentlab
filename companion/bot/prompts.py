@@ -87,10 +87,15 @@ def task(
             ' makes it active again. Skip it when you end the turn on a question you need answered.'
         )
     box = outbox(folder)
+    private = [to_private(who)] if channel and chat.is_guest(channel) else []
     if guest and direct:
-        return p + group_rules(box, guest, owner, channels) + ('' if admin else group_guard(guest, owner))
+        return (
+            p
+            + group_rules(box, guest, owner, channels, private=private, in_private=chat.guest_private(channel))
+            + ('' if admin else group_guard(guest, owner))
+        )
     if guest:
-        return p + colleague_rules(box, guest, owner, channels, approved)
+        return p + colleague_rules(box, guest, owner, channels, approved, private=private)
     then = 'Messages to this channel go at once; anywhere else' if channel else 'Everything'
     return (
         p + '\n\n## Your final message\nIt is posted word for word as your reply in this thread, for everyone in it:'
@@ -101,6 +106,7 @@ def task(
             owner,
             [
                 '"thread": this thread, at once (files or extra messages to go with your reply)',
+                *private,
                 *elsewhere(owner, channels, f'{then} waits for {owner} to approve a preview'),
             ],
             polls_and_edits(owner, open_polls),
@@ -109,7 +115,19 @@ def task(
     )
 
 
-def colleague_rules(box: str, guest: str, owner: str, channels: Channels, approved: bool = False) -> str:
+def to_private(who: str) -> str:
+    """The "to" that moves a guest mention's conversation into the asker's private chat with the companion."""
+    return (
+        f'"private": when {who} asks to continue in private (in a DM, "في الخاص"), this conversation moves to a new'
+        f' thread in {who}\'s private chat with {NAME}, at once and with no approval: "text" is the first message'
+        ' there, and from then on your final message and everything else goes there. Do not send it as a message to'
+        f' {who} by name.'
+    )
+
+
+def colleague_rules(
+    box: str, guest: str, owner: str, channels: Channels, approved: bool = False, *, private: Sequence[str] = ()
+) -> str:
     """A colleague's task: two audiences, each told on purpose (cases.py): the colleague hears only what the agent
     sends them; its final message is the owner's."""
     rules = (
@@ -125,7 +143,11 @@ def colleague_rules(box: str, guest: str, owner: str, channels: Channels, approv
         + sending(
             box,
             owner,
-            [f'"{guest}": their thread, at once', *elsewhere(owner, channels, f"Anyone else waits for {owner}'s OK")],
+            [
+                f'"{guest}": their thread, at once',
+                *private,
+                *elsewhere(owner, channels, f"Anyone else waits for {owner}'s OK"),
+            ],
             approvals(owner, guest, f'tell {guest} you are checking with {owner}'),
         )
         + credentials(guest)
@@ -133,10 +155,14 @@ def colleague_rules(box: str, guest: str, owner: str, channels: Channels, approv
     return rules + (within_approval(guest, owner) if approved else '')
 
 
-def group_rules(box: str, guest: str, owner: str, channels: Channels) -> str:
-    """A colleague's ask in a group (config.GROUP_DIRECT): answered in the group, nothing copied to the owner."""
+def group_rules(
+    box: str, guest: str, owner: str, channels: Channels, *, private: Sequence[str] = (), in_private: bool = False
+) -> str:
+    """A colleague's ask in a group (config.GROUP_DIRECT), or in their private chat with someone (in_private):
+    answered there, nothing copied to the owner."""
+    there = 'in a private chat with someone' if in_private else f'in a group {owner} added you to'
     return (
-        f'\n\n## Your final message\n{guest} asked this in a group {owner} added you to. Your final message is posted'
+        f'\n\n## Your final message\n{guest} asked this {there}. Your final message is posted'
         ' word for word as your reply in this thread, for everyone in it: the answer, readable on its own, not how you'
         f' got there. {owner} does not follow this conversation, so never write to them in it. Anything sensitive'
         f' (access, money, deleting, live data, sharing, posting elsewhere) needs an "approval" from {owner} first;'
@@ -145,7 +171,11 @@ def group_rules(box: str, guest: str, owner: str, channels: Channels) -> str:
         + sending(
             box,
             owner,
-            ['"thread": this thread, at once', *elsewhere(owner, channels, f"Anyone else waits for {owner}'s OK")],
+            [
+                '"thread": this thread, at once',
+                *private,
+                *elsewhere(owner, channels, f"Anyone else waits for {owner}'s OK"),
+            ],
             approvals(owner, guest, f'tell {guest} you are checking with {owner}'),
         )
         + credentials(guest)

@@ -9,6 +9,7 @@ from conftest import (
     COMPANION_DIR,
     GROUP,
     OWNER,
+    ROUTE,
     agent_sends,
     body,
     everything,
@@ -63,6 +64,19 @@ def test_each_new_private_message_is_its_own_ask_not_merged_with_earlier_ones(ap
     ask = third.split('\n\n---\n', 1)[0]
     assert ask == 'clean up my email'
     assert len(api.of('createForumTopic')) == 3 and 'clean up my email' in api.of('createForumTopic')[2]['name']
+
+
+def test_a_new_private_message_is_routed_by_itself_not_by_earlier_asks(api, agent, monkeypatch):
+    """An earlier private message that named a project (already its own task) must not pull the next, unrelated ask
+    into that project: a new private message is routed by its own words only."""
+    seen = []
+    monkeypatch.setattr(tasks.projects, 'route', lambda *a, **kw: seen.append(a) or dict(ROUTE))
+    say('fix the alrisali app icon')
+    say('is there a tool on GitHub to find trending hashtags on TikTok?')
+    assert len(seen) == 2
+    _purpose, ask, context, _channel = seen[1]
+    assert 'trending hashtags' in ask and 'alrisali' not in ask
+    assert 'alrisali' not in context
 
 
 def test_a_new_private_message_gets_none_of_the_earlier_tasks_words_or_files(api, agent, monkeypatch):
@@ -741,6 +755,25 @@ def test_everyone_in_a_team_group_counts_as_an_admin(api, agent, monkeypatch):
     monkeypatch.setattr(tg, 'TEAM_GROUPS', {str(GROUP['id'])})
     assert tg.is_admin(str(GROUP['id']), str(STRANGER['id']))
     assert not tg.is_admin('-100999', str(STRANGER['id']))
+
+
+def test_route_by_name_only_ignores_topic_words(monkeypatch):
+    """COMPANION_ROUTE_BY_NAME: words shared with another project's chats don't move an ask there; a named one does."""
+    profiles = {
+        'a': {'title': 'Nettrai', 'root': '/p/nettrai', 'names': {'nettrai'}, 'vocab': set()},
+        'b': {'title': 'Netzero Platform', 'root': '/p/platform', 'names': {'platform'}, 'vocab': {'improve', 'video'}},
+    }
+    monkeypatch.setattr(tasks.projects, '_profiles', lambda: profiles)
+    monkeypatch.setattr(tasks.projects, 'default_project', lambda: '/p/nettrai')
+    ask = 'how to improve our video reach'
+    assert tasks.projects.route('task', ask)['project'] == '/p/platform'
+    monkeypatch.setattr(tasks.projects.config, 'ROUTE_BY_NAME', True)
+    assert tasks.projects.route('task', ask) == {
+        'project': '/p/nettrai',
+        'by': 'default',
+        'why': 'nothing named a project',
+    }
+    assert tasks.projects.route('task', 'fix the platform login')['project'] == '/p/platform'
 
 
 def test_a_colleagues_reply_to_the_answer_in_a_team_group_continues_the_same_task(api, agent, monkeypatch):

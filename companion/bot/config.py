@@ -39,6 +39,9 @@ NATIVE = os.environ.get('COMPANION_NATIVE') == '1'  # in groups, behave like a m
 # A colleague's ask in a group stays in the group: no case (copy + private thread) in the owner's DM, the answer goes
 # to the group, and only approvals reach the owner's DM. Non-admins of the group get a sales-only guard (prompts).
 GROUP_DIRECT = os.environ.get('COMPANION_GROUP_DIRECT') == '1'
+# A new chat goes to another project only when the ask names it (or its channel does); no guesses from shared words
+# or earlier messages, so everything else lands in the default project.
+ROUTE_BY_NAME = os.environ.get('COMPANION_ROUTE_BY_NAME') == '1'
 APP_ID = (os.environ.get('COMPANION_APP') or os.environ.get('COMPANION_KIND') or 'slack').strip().lower() or 'slack'
 
 # Seconds.
