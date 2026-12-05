@@ -149,6 +149,21 @@ project = "agentlab"
 self_service = true
 max_per_agent = 0                  # 0 = no cap
 
+[auto_reply] # a decision model decides when a companion answers an untagged message
+apps = [] # chat apps where auto-reply starts on, e.g. ["slack", "discord"] (not "whatsapp"); the hub's
+# switch per channel overrides
+provider = "typesafe" # "typesafe": TypeSafe Jev, native API (TypeSafe key)
+# "openrouter": Jev through OpenRouter (OpenRouter key)
+# "openai": OpenAI (OpenAI key)
+# "gemini": Google Gemini (Gemini key)
+# "ollaya": a local Ollaya server (no key; set base_url)
+model = "" # "" = typesafe jev-latest, openrouter ~typesafe/jev-latest, openai gpt-6-luna,
+# gemini gemini-decision-1, ollaya laya:latest
+threshold = 0.6 # probability (0-1) it must reach before the companion answers
+key_file = "" # "" = <data>/secrets/auto-reply.key (agentctl secret set auto-reply): the key for the provider above
+base_url = "" # optional endpoint override; ollaya needs one a container can reach, e.g. "http://host.docker.internal:11435"
+# (its default 127.0.0.1:11435 is the container itself)
+
 # Optional, on WSL with wsl_autostart: what agentlab's Windows tasks do (scripts in C:\ProgramData\agentlab).
 # `agentctl wsl setup --dry-run` shows the scripts, the tasks and what they replace.
 # [wsl]

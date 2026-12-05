@@ -77,6 +77,8 @@ add any, and say before each one what it's for and roughly how long it takes.
    Only with an app, add the optional features (multi-select: pull request reviews (a GitHub App); Slack only: seeing
    their own DMs and threads (their read-only user token)). If what they want is clear from their message, don't ask
    it again.
+   Answering without a tag (auto-reply) is not yours to set up: an admin turns it on in `cluster.toml` `[auto_reply]`
+   (the companion's README, "Auto-reply"), then the owner picks channels on the hub card.
 2. **Create it**: `companion create <name> --display-name "<Name>" --role "<one line>" --prompt @<file>
    --tools <read|all|none|tool,tool,...> [--model fast]`, plus `--app slack [--app telegram|whatsapp|discord]` when it has apps (the
    first is its home app: where what belongs to no conversation, like hub asks, reaches them). Write the prompt to a

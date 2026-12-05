@@ -154,6 +154,23 @@ test('a mention in a server channel starts a task in a new Discord thread', asyn
   }
 });
 
+// The owner turns auto-reply on for one app's channel.
+function nameCall(app: string): void {
+  const real = config.COMP.config();
+  spyOn(config.COMP, 'config').mockReturnValue({ ...real, features: { [app]: { auto_reply: true } } });
+}
+
+test('in auto-reply a message closing with its name counts at once, like a mention', async () => {
+  const t3log = agent();
+  await say('Leafy, what is the build status?', { channel: SERVER });
+  expect(t3log.started).toEqual([]); // off by default
+  nameCall('discord');
+  await say('what is the build status, Leafy?', { channel: SERVER });
+  const [, task] = onlyTask();
+  expect(task.channel).toBe(SERVER);
+  expect(api.of('POST', /threads$/)).toHaveLength(1);
+});
+
 test('in the thread only what is addressed to the bot continues the task', async () => {
   const t3log = agent();
   const mid = await say(`${BOT} what is the build status?`, { channel: SERVER });

@@ -25,7 +25,7 @@ import * as config from '../config.ts';
 import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log, ownerIn, secret } from '../config.ts';
 import { guarded, later } from '../later.ts';
 import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
-import { EMOJI, cap, freeName, head, emoji as shortcodes } from '../text.ts';
+import { EMOJI, callsName, cap, freeName, head, emoji as shortcodes, withoutName } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './discord-format.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
@@ -281,6 +281,7 @@ export class DiscordTransport implements Transport {
   readonly GUEST_FILES = false;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly AUTO_REPLY = true;
   readonly GONE = GONE_MARKERS;
 
   readonly limits = { ...LIMITS }; // a test lowers them
@@ -808,7 +809,8 @@ export class DiscordTransport implements Transport {
       (raw.includes(`<@${me}>`) ||
         raw.includes(`<@!${me}>`) ||
         arr(d['mentions']).some((u) => str(u['id']) === me) ||
-        str(rec(rec(d['referenced_message'])['author'])['id']) === me)
+        str(rec(rec(d['referenced_message'])['author'])['id']) === me ||
+        callsName(raw, config.callName('discord')))
     );
   }
 
@@ -1190,11 +1192,12 @@ export class DiscordTransport implements Transport {
     );
   }
 
-  // The words addressed to the bot: without the mention that addressed it.
+  // The words addressed to the bot: without the mention (or, with none, the name) that addressed it.
   ask(text: string | null | undefined): string {
     const me = this.me?.id;
-    const t = me ? (text ?? '').replace(new RegExp(`^\\s*<@!?${me}>\\s*`), '') : (text ?? '');
-    return this.readable(t);
+    const raw = text ?? '';
+    const t = me ? raw.replace(new RegExp(`^\\s*<@!?${me}>\\s*`), '') : raw;
+    return this.readable(t === raw ? withoutName(t, config.callName('discord')) : t);
   }
 
   // --- threads ------------------------------------------------------------------------------------------------------

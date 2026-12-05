@@ -302,6 +302,7 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
     `${home}/home/.config/agent`,
     `${home}/workspace/companions`,
     `${data}/secrets/companions/${name}`,
+    render.autoReplyKeyDir(cfg, name),
   ]) {
     if (!isDir(path))
       await plan.do(`create ${path}`, null, () => {
@@ -329,7 +330,31 @@ export async function companionFiles(cfg: Cluster, comp: CompanionCfg, plan: Pla
       secretFile(hubKey, token(32), AGENT_UID);
     });
   }
+  await autoReplyKeyCopy(cfg, comp, plan);
   if (comp.apps.includes('whatsapp')) await whatsappFiles(cfg, comp, plan);
+}
+
+// The companion's copy of the root-only auto-reply key, readable by its uid; removed when the key is.
+export async function autoReplyKeyCopy(cfg: Cluster, comp: CompanionCfg, plan: Plan): Promise<void> {
+  const dst = `${render.autoReplyKeyDir(cfg, comp.name)}/${render.AUTO_REPLY_KEY_NAME}`;
+  const value = readText(cfg.auto_reply.key_file)?.trim();
+  if (!value) {
+    if (exists(dst))
+      await plan.do(`remove ${comp.name}'s copy of the auto-reply key (the key is gone)`, null, () => {
+        unlinkSync(dst);
+      });
+    return;
+  }
+  try {
+    if (readText(dst) === value && statSync(dst).uid === AGENT_UID) return;
+  } catch {
+    // not there yet
+  }
+  await plan.do(`give ${comp.name} its copy of the auto-reply key`, null, () => {
+    writeIfChanged(dst, value, 0o400);
+    chown(dst, AGENT_UID);
+    chmodSync(dst, 0o400);
+  });
 }
 
 // A WhatsApp companion's bridge: its session folder (the linked account's keys, root-only parent, never in the folder

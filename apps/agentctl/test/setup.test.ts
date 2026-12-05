@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import * as cloudflare from '../src/cloudflare.ts';
 import * as config from '../src/config.ts';
+import * as doctor from '../src/doctor.ts';
+import { Checks } from '../src/health.ts';
 import * as install from '../src/install.ts';
 import * as lock from '../src/lock.ts';
 import { main } from '../src/main.ts';
@@ -345,6 +347,40 @@ apps = ["slack", "telegram"]
     const rows = Object.fromEntries(secret.listing(cfg).map((r) => [r.name, r.set]));
     expect(rows['coolify']).toBe(true);
     expect(rows['cloudflare-api']).toBe(false);
+  });
+
+  test('the auto-reply key is a secret agentctl can set', () => {
+    expect(secret.known(cfg).get('auto-reply')?.[1]).toBe(cfg.auto_reply.key_file);
+    expect(secret.known(cfg).has('jev')).toBe(false);
+  });
+
+  test('doctor warns about a missing auto-reply key, naming the key of the provider', () => {
+    const run = (auto_reply: Partial<config.Cluster['auto_reply']>): Checks => {
+      const checks = new Checks();
+      doctor.autoReplyCheck({ ...cfg, auto_reply: { ...cfg.auto_reply, ...auto_reply } }, checks);
+      return checks;
+    };
+    expect(cfg.companions.length).toBeGreaterThan(0);
+    expect(run({ apps: [] }).items).toEqual([]); // auto-reply is off everywhere
+    const missing = { apps: ['slack' as const], key_file: `${tmp}/none.key` };
+    const first = run(missing).items[0];
+    expect([first?.id, first?.ok]).toEqual(['auto-reply-key', false]);
+    expect(first?.message).toContain('TypeSafe');
+    expect(first?.fix).toContain('agentctl secret set auto-reply');
+    for (const [provider, whose] of [
+      ['openrouter', 'OpenRouter'],
+      ['openai', 'OpenAI'],
+      ['gemini', 'Google Gemini'],
+    ] as const) {
+      expect(run({ ...missing, provider }).items[0]?.message).toContain(whose);
+    }
+    const key = `${tmp}/present.key`; // outside the 0700 secrets folder, so a non-root run can look
+    writeFileSync(key, 'k');
+    expect(run({ ...missing, key_file: key }).items[0]?.ok).toBe(true);
+    // ollaya has no key, but its default address is the container itself
+    const local = run({ ...missing, provider: 'ollaya' }).items;
+    expect(local.map((i) => [i.id, i.ok])).toEqual([['auto-reply-url', false]]);
+    expect(run({ ...missing, provider: 'ollaya', base_url: 'http://host.docker.internal:11435' }).items).toEqual([]);
   });
 });
 

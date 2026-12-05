@@ -261,6 +261,7 @@ export class WhatsappTransport implements Transport {
   readonly GUEST_FILES = false;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly AUTO_REPLY = false; // it is the owner's own account: only the trigger word calls it
   readonly GONE = ['not found', 'too old']; // GOWA's errors meaning the message to change is gone or too old
 
   // What tests replace: GOWA's address and the fetch reaching it, the store, waiting, and the status timer.

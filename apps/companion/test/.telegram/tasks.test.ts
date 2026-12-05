@@ -377,6 +377,78 @@ test('a person with access in a DM topic without a task starts one there', async
   expect(api.of('createForumTopic').filter((t) => t['chat_id'] === 3003)).toEqual([]); // their topic is the task's
 });
 
+// The owner turns auto-reply on for one app's channel.
+function nameCall(app: string): void {
+  const real = config.COMP.config();
+  spyOn(config.COMP, 'config').mockReturnValue({ ...real, features: { [app]: { auto_reply: true } } });
+}
+
+test('in auto-reply a message opening with its name counts at once, like a mention', async () => {
+  const t3log = agent();
+  await joinGroup(GROUP);
+  await say('Leafy, what is the build status?', { chat: GROUP });
+  expect(t3log.started).toEqual([]); // off by default
+  nameCall('telegram');
+  await say("Leafy's dashboard looks off", { chat: GROUP }); // about it, not to it
+  expect(t3log.started).toEqual([]);
+  await say('hey leafy what is the build status?', { chat: GROUP });
+  expect(t3log.started).toHaveLength(1);
+  expect(t3log.started[0]?.[2].startsWith('what is the build status?')).toBe(true); // the ask itself has no name
+});
+
+test('in auto-reply the decision model decides when an untagged message needs an answer', async () => {
+  const t3log = agent();
+  await joinGroup(GROUP);
+  const keyFile = join(ROOT, 'auto-reply-key');
+  writeFileSync(keyFile, 'auto-reply-key');
+  process.env['COMPANION_AUTO_REPLY_KEY_FILE'] = keyFile;
+  const odds = { addressed: 0.9, wanted: 0.1, status: 200 };
+  const sentToModel: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((url: string, init: RequestInit) => {
+    if (!url.endsWith('/systemone')) return realFetch(url, init);
+    sentToModel.push(init.body as string);
+    if (odds.status !== 200) return Promise.resolve(new Response('no', { status: odds.status }));
+    const noul = (n: number): unknown => ({ type: 'noul', noul: n });
+    return Promise.resolve(
+      Response.json({
+        model: 'm',
+        answers: { addressed: noul(odds.addressed), wanted: noul(odds.wanted) },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+  }) as unknown as typeof fetch;
+  try {
+    const bug = 'there is a bug in checkout... lets implement a fix, plan it first';
+    await say(bug, { chat: GROUP }); // auto-reply off: no model call, ignored
+    expect([sentToModel, t3log.started]).toEqual([[], []]);
+    nameCall('telegram');
+    await say(bug, { chat: GROUP, frm: STRANGER }); // a stranger: no model call, ignored
+    expect([sentToModel, t3log.started]).toEqual([[], []]);
+    await say(bug, { chat: GROUP }); // no tag, no name: the model says addressed
+    expect(sentToModel).toHaveLength(1);
+    expect(
+      (JSON.parse(sentToModel[0] ?? '') as { state: { latestMessage: { text: string } } }).state.latestMessage.text,
+    ).toContain(bug);
+    expect(t3log.started).toHaveLength(1);
+    expect(t3log.started[0]?.[2]).toContain(bug);
+    expect(t3log.started[0]?.[2]).not.toContain('Nobody asked you');
+    Object.assign(odds, { addressed: 0.2, wanted: 0.8 }); // only wanted: a chime-in
+    await say('checkout fails with E_TIMEOUT again', { chat: GROUP });
+    expect(t3log.started).toHaveLength(2);
+    expect(t3log.started[1]?.[2]).toContain('Nobody asked you: you chose to chime in (useful 0.80)');
+    Object.assign(odds, { addressed: 0.3, wanted: 0.3 }); // below the threshold: quiet
+    await say('lunch anyone?', { chat: GROUP });
+    odds.status = 500; // the model failed: quiet
+    await say('can someone look at the deploy?', { chat: GROUP });
+    expect(sentToModel).toHaveLength(4);
+    expect(t3log.started).toHaveLength(2);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env['COMPANION_AUTO_REPLY_KEY_FILE'];
+  }
+});
+
 test('a group message that does not mention the bot is ignored', async () => {
   const t3log = agent();
   await say('lunch anyone?', { chat: GROUP, frm: STRANGER });

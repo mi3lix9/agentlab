@@ -5,10 +5,21 @@ import { basename, join } from 'node:path';
 import { App, LogLevel, SocketModeReceiver } from '@slack/bolt';
 import type { Channel } from '@agentlab/companion-store';
 import { WebClient, type ChatPostMessageArguments } from '@slack/web-api';
-import { AGENT_FILES, DM_LINES, FILES, RECENT, RECENT_DM, log, optionalSecret, ownerIn, secret } from '../config.ts';
+import {
+  AGENT_FILES,
+  DM_LINES,
+  FILES,
+  RECENT,
+  RECENT_DM,
+  callName,
+  log,
+  optionalSecret,
+  ownerIn,
+  secret,
+} from '../config.ts';
 import { guarded } from '../later.ts';
 import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
-import { toSlack, withoutMention } from '../text.ts';
+import { callsName, toSlack, withoutMention, withoutName } from '../text.ts';
 import { say } from '../when.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
 
@@ -131,6 +142,7 @@ export class SlackTransport implements Transport {
   readonly GUEST_FILES = false;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly AUTO_REPLY = true;
   readonly GONE = ['message_not_found', 'cant_update_message', 'edit_window_closed'];
   readonly ACTS_AS_OWNER: boolean;
 
@@ -346,7 +358,14 @@ export class SlackTransport implements Transport {
   }
 
   ask(text: string | null | undefined): string {
-    return this.readable(withoutMention(text, new Set([this.botUser(), ownerIn('slack')])));
+    const ask = withoutMention(text, new Set([this.botUser(), ownerIn('slack')]));
+    return this.readable(ask === (text ?? '') ? withoutName(ask, callName('slack')) : ask);
+  }
+
+  // Addressed to the bot: its tag, or its name when the owner turned that on.
+  addressed(raw: string | null | undefined): boolean {
+    const t = raw ?? '';
+    return t.includes(`<@${this.botUser()}>`) || callsName(t, callName('slack'));
   }
 
   botUser(): string {
@@ -748,7 +767,7 @@ export class SlackTransport implements Transport {
       files: arr(m['files']),
       bot: Boolean(m['bot_id']) || me,
       me,
-      mentioned: raw.includes(`<@${this.botUser()}>`),
+      mentioned: this.addressed(raw),
       edited: Boolean(m['edited']),
       deleted: subtype === 'tombstone',
       notice: !WORDS.includes(subtype),
@@ -978,8 +997,7 @@ export class SlackTransport implements Transport {
     if (ev['subtype'] !== 'message_changed') return null;
     const now = rec(ev['message']);
     const old = rec(ev['previous_message']);
-    const tag = `<@${this.botUser()}>`;
-    if (now['bot_id'] || !str(now['text']).includes(tag) || str(old['text']).includes(tag)) return null;
+    if (now['bot_id'] || !this.addressed(str(now['text'])) || this.addressed(str(old['text']))) return null;
     return { ...now, channel: ev['channel'], channel_type: ev['channel_type'] };
   }
 
@@ -1026,9 +1044,7 @@ export class SlackTransport implements Transport {
     });
     this.app.event('message', async ({ event }) => {
       const ev = rec(event);
-      await guarded('slack message', () =>
-        this.incoming(handler, ev, str(ev['text']).includes(`<@${this.botUser()}>`)),
-      );
+      await guarded('slack message', () => this.incoming(handler, ev, this.addressed(str(ev['text']))));
     });
   }
 

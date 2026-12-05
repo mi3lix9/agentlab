@@ -381,8 +381,9 @@ describe('notices across apps', () => {
 });
 
 test("each channel offers the features its app can do, and the owner's choice gates them", async () => {
-  expect(chat.features('slack').map((f) => f.key)).toEqual(['errands', 'auto_settle', 'route_by_name']); // Slack with the owner's token
+  expect(chat.features('slack').map((f) => f.key)).toEqual(['errands', 'auto_reply', 'auto_settle', 'route_by_name']); // Slack with the owner's token
   expect(chat.features('telegram').map((f) => f.key)).toEqual([
+    'auto_reply',
     'topics',
     'group_topics',
     'native',
@@ -407,6 +408,27 @@ test("each channel offers the features its app can do, and the owner's choice ga
   expect(noticed).toHaveLength(1);
   expect(config.feature('telegram', 'topics')).toBe(true);
   expect(config.feature('telegram', 'group_topics')).toBe(false); // the owner's to turn on
+  expect(config.feature('telegram', 'auto_reply')).toBe(false); // off unless the owner turns it on
+});
+
+// The owner turns auto-reply on for one app's channel.
+function nameCall(app: string): void {
+  const real = config.COMP.config();
+  spyOn(config.COMP, 'config').mockReturnValue({ ...real, features: { [app]: { auto_reply: true } } });
+}
+
+test('in auto-reply a Slack message opening with its name counts as a tag, no model call', async () => {
+  const log = agent();
+  noHistory();
+  const text = 'Leafy, check the queue';
+  expect(slack?.addressed(text)).toBe(false); // off by default
+  nameCall('slack');
+  expect(slack?.addressed(text)).toBe(true);
+  expect(slack?.addressed('ask Leafy about it later')).toBe(false); // named, not addressed
+  await onSlack('C_TECH', '100.1', SLACK_OWNER, text, slack?.addressed(text));
+  expect(log.started).toHaveLength(1);
+  expect(log.started[0]?.[2].startsWith('check the queue')).toBe(true); // the ask itself has no name
+  expect(chat.features('whatsapp').map((f) => f.key)).not.toContain('auto_reply'); // WhatsApp: only its trigger word
 });
 
 test('work from the hub for a Telegram group reaches the owner on Telegram', async () => {

@@ -760,6 +760,7 @@ test('the capabilities say what Discord is', () => {
     false,
     false,
   ]);
+  expect(dc.AUTO_REPLY).toBe(true);
 });
 
 test('formatting helpers', () => {

@@ -184,6 +184,33 @@ export function withoutMention(text: string | null | undefined, addressed: Reado
   return m?.[1] !== undefined && addressed.has(m[1]) ? t.slice(m[0].length) : t;
 }
 
+// Addressing the companion by name, no tag: the name opens the message ("Kai, …", "hey @kai …") or closes it after a comma ("…, Kai?").
+// A longer word or a possessive ("Kaiser", "Kai's") is not the name.
+const NOT_WORD = String.raw`(?![\p{L}\p{N}_'’])`;
+function nameOpens(name: string): RegExp {
+  return new RegExp(
+    String.raw`^\s*(?:(?:hey|hi|hello|yo|ok|okay)[\s,]+)?@?${escapeRe(name)}${NOT_WORD}[\s,:;.!?-]*`,
+    'iu',
+  );
+}
+
+export function callsName(text: string | null | undefined, name: string): boolean {
+  const t = text ?? '';
+  if (!name.trim() || !t.trim()) return false;
+  const ends = new RegExp(String.raw`,\s*@?${escapeRe(name)}\s*[.!?]*\s*$`, 'iu');
+  return nameOpens(name).test(t) || ends.test(t);
+}
+
+// The words after the name that opened the message (as is when it didn't).
+export function withoutName(text: string | null | undefined, name: string): string {
+  const t = text ?? '';
+  return name.trim() ? t.replace(nameOpens(name), '') : t;
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // Agent Markdown -> Slack mrkdwn.
 export function toSlack(md: string | null | undefined, limit = 3500): string {
   let t = md ?? '';

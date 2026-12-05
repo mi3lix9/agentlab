@@ -54,6 +54,10 @@ What it does:
 - **Errands.** Tag it bare on someone else's message and it handles their request as you (find a document, give
   access, look something up). Anything sensitive (access, money, deleting, sharing) waits for your Approve; replies to
   them wait for your Send. Team mode also notices colleagues asking you directly; dry-run mode lets you rehearse.
+- **Auto-reply.** On Slack, Telegram and Discord it can answer without being tagged or named: a decision model reads
+  each message of yours and of people with access in a channel it is in, and it answers when the message is meant for
+  it, or chimes in briefly when it has something useful to add. Off unless an admin sets it up (see Auto-reply below);
+  then the hub card's "Answers when needed" switch turns it on or off per channel.
 - **A requests channel.** Pick one on the hub ("Requests channel") and invite the companion. Anyone on the team tags it
   with an ask there (untagged messages are left alone); it comes to your DM with Approve and Decline. Approved, it runs
   for them in its thread (a PR link is a review they follow) and their tagged replies there steer it (one that leaves
@@ -142,6 +146,10 @@ it runs) and `src/publish.ts` the bot's side of it. Any bot that writes that fol
 | `COMPANION_BRIDGE`                                                       | `http://agent-<agent>:8790`          | That agent's Accounts bridge.                                                              |
 | `COMPANION_APPS`                                                         | `slack`                              | Its chat apps, comma-separated; the first is home until the owner picks one on the hub.    |
 | `COMPANION_NEEDS_SETUP`                                                  | empty                                | Set by the launcher for the bot: its other chat apps, still missing required secrets.      |
+| `COMPANION_AUTO_REPLY_APPS`                                              | empty                                | Apps where auto-reply starts on (from `[auto_reply] apps`).                                |
+| `COMPANION_AUTO_REPLY_PROVIDER`, `_MODEL`                                | `typesafe`, the provider's default   | The decision model.                                                                        |
+| `COMPANION_AUTO_REPLY_THRESHOLD`                                         | `0.6`                                | Probability it must reach before answering.                                                |
+| `COMPANION_AUTO_REPLY_KEY_FILE`, `_BASE_URL`                             | `/run/auto-reply/key`, provider's    | Its API key (read per call) and endpoint.                                                  |
 | `AGENTLAB_QUEUE`                                                         | set by agentctl                      | Its stack's queue socket.                                                                  |
 | `COMPANION_PORT`                                                         | `8792`                               | The hub's API.                                                                             |
 | `COMPANION_GUEST_HOLD`                                                   | `8`                                  | Telegram guest mode: seconds a mention's query waits for the answer before a "…" holds it. |
@@ -256,6 +264,40 @@ Comments link the images at the exact commit; anything older than 60 days is pru
 repository's history, so it stays small. Without one, the QA report still posts and lists its screenshots as not
 attached.
 
+### Auto-reply (optional)
+
+An admin turns it on for the whole host; the owner then picks channels on the hub. Each untagged message from the
+owner or someone with access, in a channel the companion is in (never a DM), is one call to a decision model through
+TanStack AI's `decide()`. It asks two questions: is this meant for the companion (it answers, as if tagged), and would
+an answer help (it chimes in briefly and changes nothing). Below `threshold`, or on any error, it stays quiet. An
+untagged message never acts as the owner: errands and job commands still need a real tag.
+
+1. Pick a provider and get its API key:
+
+   | `provider`   | Model by default       | Key                                |
+   | ------------ | ---------------------- | ---------------------------------- |
+   | `typesafe`   | `jev-latest`           | TypeSafe                           |
+   | `openrouter` | `~typesafe/jev-latest` | OpenRouter                         |
+   | `openai`     | `gpt-6-luna`           | OpenAI                             |
+   | `gemini`     | `gemini-decision-1`    | Google Gemini                      |
+   | `ollaya`     | `laya:latest`          | none (your own server, `base_url`) |
+
+2. Save the key: `sudo agentctl secret set auto-reply < key.txt` (not needed for `ollaya`).
+3. Add `[auto_reply]` to `cluster.toml` (all keys in [`cluster.example.toml`](../../cluster.example.toml)), then
+   `sudo agentctl apply`:
+
+   ```toml
+   [auto_reply]
+   apps = ["slack", "discord"] # where it starts on; the hub's switch per channel overrides
+   provider = "openai"
+   threshold = 0.6             # higher answers less often
+   ```
+
+4. `sudo agentctl doctor` warns about a missing key (or `ollaya` without a `base_url` a container can reach).
+5. Per app: on Slack, invite it to the channel; on Discord, the Message Content intent (already part of setup) lets
+   it read messages; on Telegram, turn privacy mode off in @BotFather (`/setprivacy` → Disable), then re-add the bot
+   to the group. WhatsApp has no auto-reply.
+
 ## Changing your companion
 
 This section is for the AI agent whose companion this is. Your checkout is `/workspace/companions/<name>/` (a git
@@ -297,6 +339,7 @@ Where things are:
 | What the owner sets on the hub (the home app, paused apps)                                                                                                                                                                                                                                                                                                           | `config.db`, written by the hub only; `chat.home()`, the paused apps (read at start: pausing restarts it; a paused app is not served and every send to it is refused)                                                                                                                                                                                                                                                                                                                  |
 | The owner's standing instructions (the companion's, each app's, an `instructions` rule's), labelled at the end of new work's first prompt                                                                                                                                                                                                                            | `config.db` `instructions`, read by `instructions` in `src/config.ts`; `instructionsFor` in `src/tasks.ts`                                                                                                                                                                                                                                                                                                                                                                             |
 | A channel's features the owner turns on or off on its hub card (errands from the owner's Slack conversations, Telegram topics as task threads, the word that calls it on WhatsApp; on Telegram also native mode, group direct, team groups, group access and the storage chat for guest reply files; on every app auto settle and route by name; all off by default) | `FEATURES` in `src/config.ts`; `chat.features(app)`, `feature(app, key)`                                                                                                                                                                                                                                                                                                                                                                                                               |
+| When it answers an untagged message (auto-reply)                                                                                                                                                                                                                                                                                                                     | `src/autoReply.ts`; `[auto_reply]` in `packages/cluster/src/toml.ts`                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Pull request review and QA                                                                                                                                                                                                                                                                                                                                           | `src/reviews.ts` (chat and hub side), `src/reviewer/` (GitHub side, the review brief in `src/reviewer/prompt.ts`)                                                                                                                                                                                                                                                                                                                                                                      |
 | Background work and anything periodic                                                                                                                                                                                                                                                                                                                                | jobs (`src/jobs.ts`), the schedules in `src/main.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 

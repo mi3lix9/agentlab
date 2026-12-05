@@ -169,7 +169,7 @@ export function features(app: string): Field[] {
   if (!t) return [];
   return (Object.entries(config.FEATURES) as [keyof typeof config.FEATURES, Field][])
     .filter(([cap]) => t[cap])
-    .map(([, f]) => f);
+    .map(([, f]) => ({ ...f, default: config.defaultOf(f, app) }));
 }
 
 // A chat whose colleagues' asks stay in it, with no case in the owner's private chat: a group (config.FEATURES

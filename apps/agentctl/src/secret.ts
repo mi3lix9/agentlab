@@ -20,6 +20,10 @@ export function known(cfg: Cluster): Map<string, [string, string]> {
     ['cloudflare-api', ['the Cloudflare API token', cfg.cloudflare.api_token_file]],
     ['coolify', ['the Coolify API token', cfg.coolify.token_file]],
     [
+      'auto-reply',
+      ['the auto-reply API key of the [auto_reply] provider (not needed for ollaya)', cfg.auto_reply.key_file],
+    ],
+    [
       'tailscale-authkey',
       ['a Tailscale auth key (signs this machine in without opening a browser)', `${data}/secrets/tailscale-authkey`],
     ],

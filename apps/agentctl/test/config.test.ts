@@ -157,6 +157,55 @@ describe('Config', () => {
     expect(found).toContain("unknown key 'colour'");
   });
 
+  test('[auto_reply]: defaults, a valid section, and each refusal', () => {
+    expect(resolve().auto_reply).toEqual({
+      apps: [],
+      provider: 'typesafe',
+      model: 'jev-latest',
+      threshold: 0.6,
+      key_file: '/srv/agentlab/secrets/auto-reply.key',
+      base_url: '',
+    });
+    const models = {
+      typesafe: 'jev-latest',
+      openrouter: '~typesafe/jev-latest',
+      openai: 'gpt-6-luna',
+      gemini: 'gemini-decision-1',
+      ollaya: 'laya:latest',
+    };
+    for (const [provider, model] of Object.entries(models)) {
+      expect(resolve(BASE, { auto_reply__provider: provider }).auto_reply.model).toBe(model);
+    }
+    const ok = resolve(BASE, {
+      auto_reply__apps: ['slack', 'telegram', 'discord'],
+      auto_reply__provider: 'openai',
+      auto_reply__model: 'm/x',
+      auto_reply__threshold: 0,
+      auto_reply__key_file: '/k',
+      auto_reply__base_url: ' http://h:1 ',
+    });
+    expect(ok.auto_reply).toEqual({
+      apps: ['slack', 'telegram', 'discord'],
+      provider: 'openai',
+      model: 'm/x',
+      threshold: 0,
+      key_file: '/k',
+      base_url: 'http://h:1',
+    });
+    expect(problems(BASE, { auto_reply__apps: ['whatsapp'] })).toContain('"whatsapp" has no auto-reply');
+    expect(problems(BASE, { auto_reply__apps: ['irc'] })).toContain("'irc' is not one of");
+    expect(problems(BASE, { auto_reply__apps: ['slack', 'slack'] })).toContain('twice');
+    expect(problems(BASE, { auto_reply__apps: 'slack' })).toContain('apps must be a list');
+    expect(problems(BASE, { auto_reply__provider: 'native' })).toContain('provider must be one of "typesafe"');
+    expect(problems(BASE, { auto_reply__model: 3 })).toContain('model must be a string');
+    expect(problems(BASE, { auto_reply__base_url: 3 })).toContain('base_url must be a string');
+    expect(problems(BASE, { auto_reply__threshold: 1.5 })).toContain('threshold must be a number from 0 to 1');
+    expect(problems(BASE, { auto_reply__threshold: -0.1 })).toContain('threshold must be a number from 0 to 1');
+    expect(problems(BASE, { auto_reply__threshold: '0.5' })).toContain('threshold must be a number from 0 to 1');
+    expect(problems(BASE, { auto_reply__colour: 'x' })).toContain("[auto_reply] unknown key 'colour'");
+    expect(problems(BASE, { jev__provider: 'native' })).toContain('[jev] was renamed [auto_reply]');
+  });
+
   test('required and reserved', () => {
     expect(problems(BASE.replace('domain = "agents.example.com"\n', ''))).toContain('domain is required');
     expect(problems(BASE.replace('id = "omar"', 'id = "hub"'))).toContain("id 'hub'");

@@ -37,6 +37,14 @@ const listed = (env['COMPANION_APPS'] || 'slack')
   .map((a) => a.trim().toLowerCase())
   .filter(Boolean);
 export const APP_IDS: readonly string[] = listed.length ? listed : ['slack'];
+// The apps where auto-reply starts on (cluster.toml [auto_reply]); the owner's hub value still wins.
+export function appList(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((a) => a.trim().toLowerCase())
+    .filter(Boolean);
+}
+const AUTO_REPLY_APPS = appList(env['COMPANION_AUTO_REPLY_APPS']);
 // Its other chat apps, still missing required secrets (the launcher leaves them out of COMPANION_APPS).
 export const NEEDS_SETUP: string[] = (env['COMPANION_NEEDS_SETUP'] ?? '').split(',').filter(Boolean);
 // Each app's secrets, by file. WhatsApp has no owner file: the account linked to it is the owner's own (learnOwner).
@@ -273,7 +281,8 @@ type Capability =
   | 'GROUP_ACCESS'
   | 'GUEST_FILES'
   | 'AUTO_SETTLE'
-  | 'ROUTE_BY_NAME';
+  | 'ROUTE_BY_NAME'
+  | 'AUTO_REPLY';
 export const FEATURES: Readonly<Record<Capability, Field>> = {
   ACTS_AS_OWNER: {
     key: 'errands',
@@ -281,6 +290,13 @@ export const FEATURES: Readonly<Record<Capability, Field>> = {
     help: `${NAME} notices what people ask you directly and offers to handle it as you.`,
     type: 'bool',
     default: true,
+  },
+  AUTO_REPLY: {
+    key: 'auto_reply',
+    label: 'Answers when needed',
+    help: `${NAME} reads each message of yours and of people with access here, untagged, and a decision model judges: asked of it, it answers; something useful to add, it chimes in. One model call per message. cluster.toml [auto_reply] sets where it starts on, the provider, the model and the threshold. On Telegram, turn the bot's privacy mode off in @BotFather so it sees group messages.`,
+    type: 'bool',
+    default: false,
   },
   TOPICS: {
     key: 'topics',
@@ -354,16 +370,30 @@ export const FEATURES: Readonly<Record<Capability, Field>> = {
   },
 };
 
+// A field's default on one app: auto-reply starts on where cluster.toml lists the app, the rest as declared.
+export function defaultOf(
+  field: Field,
+  app: string,
+  autoReplyApps: readonly string[] = AUTO_REPLY_APPS,
+): Field['default'] {
+  return field.key === FEATURES.AUTO_REPLY.key ? autoReplyApps.includes(app) : field.default;
+}
+
 // A feature's value on one app's channel: the owner's, checked with its Field, else its default.
 export function feature(app: string, key: string): unknown {
   const field = Object.values(FEATURES).find((f) => f.key === key);
   if (!field) throw new Error(`no feature ${key}`);
   const stored = COMP.config().features[app] ?? {};
-  return normalise(field, key in stored ? stored[key] : field.default)[0];
+  return normalise(field, key in stored ? stored[key] : defaultOf(field, app))[0];
 }
 
 export function instructions(scope: string): string {
   return (COMP.config().instructions[scope] ?? '').trim();
+}
+
+// With auto-reply on, a message opening with its name counts at once, with no model call; '' while it is off.
+export function callName(app: string): string {
+  return feature(app, 'auto_reply') === true ? NAME : '';
 }
 
 // Dry-run mode (stored as 'owner'): the owner plays the colleague and nothing goes to anyone else.

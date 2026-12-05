@@ -1,6 +1,6 @@
 // cluster.toml -> the resolved cluster (cluster.json plus agentctl's own keys); validation is strict and names the
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
-import { CHAT_APPS, type ChatApp } from './chat-apps.ts';
+import { CHAT_APPS, isChatApp, type ChatApp } from './chat-apps.ts';
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
 import type { Agent, ClusterJson, Companion } from './schema.ts';
 
@@ -32,6 +32,14 @@ export interface ClusterConfig extends ClusterJson {
     protocol: TunnelProtocol;
   };
   coolify: { url: string; token_file: string; project: string };
+  auto_reply: {
+    apps: ChatApp[];
+    provider: AutoReplyProvider;
+    model: string;
+    threshold: number;
+    key_file: string;
+    base_url: string;
+  };
   images: { registry: string; tag: string };
   tinyauth: { domain: string; google_client_id_file: string; google_client_secret_file: string; image: string };
   person_sizes: Record<string, string>; // owner email -> size
@@ -93,9 +101,19 @@ export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const TINYAUTH_IMAGE = 'ghcr.io/tinyauthapp/tinyauth:v5.1.3'; // the oldest safe: CVE-2026-77560, GHSA-r27r-rr9v-vv37
 export const COLORS = ['green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo'] as const; // hub/web hues.ts
 export const PUBLISHABLE = ['t3', 'accounts', 'browser', 'terminal', 'files'] as const;
+export const AUTO_REPLY_PROVIDERS = ['typesafe', 'openrouter', 'openai', 'gemini', 'ollaya'] as const;
+export type AutoReplyProvider = (typeof AUTO_REPLY_PROVIDERS)[number];
+export const AUTO_REPLY_MODELS: Record<AutoReplyProvider, string> = {
+  typesafe: 'jev-latest',
+  openrouter: '~typesafe/jev-latest',
+  openai: 'gpt-6-luna',
+  gemini: 'gemini-decision-1',
+  ollaya: 'laya:latest',
+};
 export const PRIVATE = [
   'cloudflare',
   'coolify',
+  'auto_reply',
   'images',
   'tinyauth',
   'person_sizes',
@@ -185,6 +203,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
+  auto_reply: { apps: [], provider: 'typesafe', model: '', threshold: 0.6, key_file: '', base_url: '' },
   images: { registry: '', tag: 'latest' },
   updates: {
     agentlab: 'off',
@@ -224,6 +243,7 @@ const SECTIONS = new Set([
   'images',
   'updates',
   'companion_policy',
+  'auto_reply',
   'host_agent',
   'wsl',
   'agents',
@@ -668,7 +688,13 @@ export interface ResolveOptions {
 export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterConfig {
   const warn = opts.warn ?? (() => undefined);
   const problems: string[] = [];
-  for (const k of Object.keys(raw).sort()) if (!SECTIONS.has(k)) problems.push(`unknown section [${k}]`);
+  for (const k of Object.keys(raw).sort()) {
+    if (k === 'jev') {
+      problems.push('[jev] was renamed [auto_reply] (provider "native" is now "typesafe"): rename the section');
+    } else if (!SECTIONS.has(k)) {
+      problems.push(`unknown section [${k}]`);
+    }
+  }
   const c = section(raw['cluster'] ?? {}, 'cluster', problems);
   const [a, authCf, authTa] = auth(raw, problems);
   const defaults = section(raw['defaults'] ?? {}, 'defaults', problems);
@@ -725,6 +751,32 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   }
   const cap = policy['max_per_agent'];
   if (!isInt(cap) || cap < 0) problems.push('[companion_policy] max_per_agent must be a whole number');
+  const jev = section(raw['auto_reply'] ?? {}, 'auto_reply', problems);
+  const jevApps = jev['apps'];
+  if (!Array.isArray(jevApps)) {
+    problems.push('[auto_reply] apps must be a list of chat apps');
+  } else {
+    for (const a of jevApps) {
+      if (a === 'whatsapp') {
+        problems.push('[auto_reply] apps: "whatsapp" has no auto-reply (its trigger word calls it)');
+      } else if (typeof a !== 'string' || !isChatApp(a)) {
+        problems.push(
+          `[auto_reply] apps: ${repr(a)} is not one of ${CHAT_APPS.filter((x) => x !== 'whatsapp').join(', ')}`,
+        );
+      }
+    }
+    if (new Set(jevApps).size !== jevApps.length) problems.push('[auto_reply] apps lists an app twice');
+  }
+  const jevProvider = AUTO_REPLY_PROVIDERS.find((p) => p === jev['provider']);
+  if (!jevProvider) {
+    problems.push(`[auto_reply] provider must be one of ${AUTO_REPLY_PROVIDERS.map((p) => `"${p}"`).join(', ')}`);
+  }
+  if (typeof jev['model'] !== 'string') problems.push('[auto_reply] model must be a string');
+  if (typeof jev['base_url'] !== 'string') problems.push('[auto_reply] base_url must be a string');
+  const jevThreshold = jev['threshold'];
+  if (typeof jevThreshold !== 'number' || !(jevThreshold >= 0 && jevThreshold <= 1)) {
+    problems.push('[auto_reply] threshold must be a number from 0 to 1');
+  }
   images['registry'] = str(images['registry']).replace(/\/+$/, '');
   const mode = a['mode'] as AuthMode;
 
@@ -1036,6 +1088,14 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       protocol: cloudflare['protocol'] as TunnelProtocol,
     },
     coolify: { url: str(coolify['url']), token_file: coolifyToken, project: str(coolify['project']) },
+    auto_reply: {
+      apps: (Array.isArray(jevApps) ? jevApps : []) as ChatApp[],
+      provider: jevProvider ?? 'typesafe',
+      model: str(jev['model']).trim() || AUTO_REPLY_MODELS[jevProvider ?? 'typesafe'],
+      threshold: typeof jevThreshold === 'number' ? jevThreshold : 0.6,
+      key_file: str(jev['key_file']) || `${secrets}/auto-reply.key`,
+      base_url: str(jev['base_url']).trim(),
+    },
     images: { registry: str(images['registry']), tag: str(images['tag']) },
     tinyauth: {
       domain: str(authTa['domain']),

@@ -52,6 +52,7 @@ export interface Transport {
   readonly GUEST_FILES: boolean; // a guest reply's files are staged in a storage chat the owner names
   readonly AUTO_SETTLE: boolean; // each task's T3 chat can be told to settle itself (any app)
   readonly ROUTE_BY_NAME: boolean; // a new chat's project can be chosen by name only (any app)
+  readonly AUTO_REPLY: boolean; // auto-reply: it answers when needed, untagged (config.FEATURES)
   readonly GONE: readonly string[]; // its errors meaning a message is gone or can't be changed
 
   connect(): Promise<string>;

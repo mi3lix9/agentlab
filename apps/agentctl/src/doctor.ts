@@ -736,6 +736,42 @@ async function tinyauth(cfg: Cluster, c: Checks): Promise<void> {
   c.add('tinyauth', ok, `tinyauth answers on ${t.domain}`, 'agentctl apply; then agentctl status');
 }
 
+const AUTO_REPLY_KEY_OF: Record<string, string> = {
+  typesafe: 'TypeSafe',
+  openrouter: 'OpenRouter',
+  openai: 'OpenAI',
+  gemini: 'Google Gemini',
+};
+
+// Auto-reply decides when companions answer untagged messages; without its key (or a reachable ollaya) it never answers.
+export function autoReplyCheck(cfg: Cluster, c: Checks): void {
+  const { auto_reply: ar } = cfg;
+  if (!ar.apps.length || !cfg.companions.length) return;
+  const whose = AUTO_REPLY_KEY_OF[ar.provider];
+  if (!whose) {
+    if (!ar.base_url)
+      c.add(
+        'auto-reply-url',
+        false,
+        'ollaya without [auto_reply] base_url: it defaults to 127.0.0.1:11435, which inside a container is the container itself',
+        'set base_url to an address the companion can reach (e.g. http://host.docker.internal:11435)',
+        'warning',
+      );
+    return;
+  }
+  const present = privateFile(ar.key_file);
+  if (present === null) {
+    c.sudo('auto-reply-key', `the ${whose} key for auto-reply: ${ar.key_file}`);
+    return;
+  }
+  c.add(
+    'auto-reply-key',
+    present,
+    `${whose} key for auto-reply: ${ar.key_file}`,
+    `get a ${whose} API key, then agentctl secret set auto-reply`,
+  );
+}
+
 export async function coolifyCheck(cfg: Cluster, c: Checks): Promise<void> {
   if (cfg.deploy !== 'coolify') return;
   if (privateFile(cfg.coolify.token_file) === null) {
@@ -1188,5 +1224,6 @@ export async function runAll(cfg: Cluster): Promise<Check[]> {
   await access(cfg, c);
   hostagent.checks(cfg, c);
   await coolifyCheck(cfg, c);
+  autoReplyCheck(cfg, c);
   return c.items;
 }

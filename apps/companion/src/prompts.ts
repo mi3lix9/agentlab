@@ -138,6 +138,14 @@ export function task(t: TaskPrompt): string {
   );
 }
 
+// The note a chime-in's ask carries: nobody asked, so the agent keeps it short and changes nothing.
+export function chimeNote(why: string): string {
+  return (
+    `\n\n(Nobody asked you: you chose to chime in${why ? ` (${why})` : ''}. Add only what helps, briefly, and change` +
+    ' nothing unless asked.)'
+  );
+}
+
 // For the quick model: does this ask need the agent's big model?
 export function standardOrDeep(ask: string): string {
   return (

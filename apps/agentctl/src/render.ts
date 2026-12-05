@@ -652,6 +652,13 @@ export function whatsapp(cfg: Cluster, comp: CompanionCfg): Doc {
   };
 }
 
+const AUTO_REPLY_KEY_DIR = '/run/auto-reply'; // the companion reads the auto-reply key at /run/auto-reply/key
+export const AUTO_REPLY_KEY_NAME = 'key';
+// A folder, not the file: Docker makes a directory of a bind-mounted file that is missing, a missing key just leaves
+// the folder empty. apply copies the key in, readable by the companion's uid.
+export const autoReplyKeyDir = (cfg: Cluster, name: string): string =>
+  `${cfg.data}/secrets/companions/${name}/auto-reply`;
+
 // The companion runs its agent's checkout read-only, as uid 1000, with its own queue beside it; on WhatsApp, with
 // its bridge too.
 export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
@@ -669,6 +676,12 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
         COMPANION_ID: name,
         COMPANION_AGENT: aid,
         COMPANION_APPS: comp.apps.join(','),
+        COMPANION_AUTO_REPLY_APPS: cfg.auto_reply.apps.join(','),
+        COMPANION_AUTO_REPLY_PROVIDER: cfg.auto_reply.provider,
+        COMPANION_AUTO_REPLY_MODEL: cfg.auto_reply.model,
+        COMPANION_AUTO_REPLY_THRESHOLD: String(cfg.auto_reply.threshold),
+        COMPANION_AUTO_REPLY_KEY_FILE: `${AUTO_REPLY_KEY_DIR}/${AUTO_REPLY_KEY_NAME}`,
+        COMPANION_AUTO_REPLY_BASE_URL: cfg.auto_reply.base_url,
         AGENTLAB_QUEUE: QUEUE_SOCKET,
         TZ: cfg.timezone,
       },
@@ -679,6 +692,7 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
         `${agentHome}/home/.t3/userdata:/t3`, // read-write: SQLite needs its -shm file
         `${agentHome}/workspace/.companion:/files`,
         `${queueDir(cfg, `companion-${name}`)}:${QUEUE_MOUNT}`,
+        `${autoReplyKeyDir(cfg, name)}:${AUTO_REPLY_KEY_DIR}:ro`,
       ],
       networks,
       mem_limit: '256m',

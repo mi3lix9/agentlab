@@ -17,7 +17,7 @@ import { AGENT_FILES, DM_LINES, FILES, NAME, RECENT, RECENT_DM, TOKEN_FILES, log
 import { GUEST, type GuestState } from '../fsm.ts';
 import { guarded, later } from '../later.ts';
 import type { Action, Button, Json, Message, ThreadMessage } from '../shapes.ts';
-import { cap, emoji, freeName, split } from '../text.ts';
+import { callsName, cap, emoji, freeName, split, withoutName } from '../text.ts';
 import { say } from '../when.ts';
 import * as fmt from './telegram-format.ts';
 import type { Matcher, OnAction, OnChange, OnMessage, Person, PostOptions, Problem, Transport } from './transport.ts';
@@ -368,6 +368,7 @@ export class TelegramTransport implements Transport {
   readonly GUEST_FILES = true;
   readonly AUTO_SETTLE = true;
   readonly ROUTE_BY_NAME = true;
+  readonly AUTO_REPLY = true;
   readonly GONE = ['message to edit not found']; // Telegram's errors meaning the message to change no longer exists
 
   readonly limits = { ...LIMITS }; // a test lowers them
@@ -1275,16 +1276,16 @@ export class TelegramTransport implements Transport {
 
   private tagsMe(text: string | null | undefined): boolean {
     const re = this.mentionRe('');
-    return Boolean(re && text && re.test(text));
+    return Boolean(re && text && re.test(text)) || callsName(text, config.callName('telegram'));
   }
 
-  // The words addressed to the bot: without its @mention.
+  // The words addressed to the bot: without its @mention (or, with none, the name that opened them).
   private clean(text: string): string {
     const user = this.me?.username;
     const t = user
       ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRe(user)}(?![\\p{L}\\p{N}_])[ \\t]*`, 'giu'), '')
       : text;
-    return this.readable(t).trim();
+    return this.readable(t === text ? withoutName(t, config.callName('telegram')) : t).trim();
   }
 
   ask(text: string | null | undefined): string {

@@ -292,10 +292,41 @@ google_client_secret_file = "/s/secret"
       'AGENTLAB_QUEUE',
       'COMPANION_AGENT',
       'COMPANION_APPS',
+      'COMPANION_AUTO_REPLY_APPS',
+      'COMPANION_AUTO_REPLY_BASE_URL',
+      'COMPANION_AUTO_REPLY_KEY_FILE',
+      'COMPANION_AUTO_REPLY_MODEL',
+      'COMPANION_AUTO_REPLY_PROVIDER',
+      'COMPANION_AUTO_REPLY_THRESHOLD',
       'COMPANION_ID',
       'COMPANION_NAME',
       'TZ',
     ]);
+  });
+
+  test("a companion's auto-reply settings: env always, the key in a folder that always exists", () => {
+    const comp = `${BASE}\n[[companions]]\nname = "helper"\nagent = "sara"\n`;
+    const folder = '/srv/agentlab/secrets/companions/helper/auto-reply:/run/auto-reply:ro';
+    const plain = rec(at(companionDoc(resolve(comp), 0), 'services', 'companion'));
+    expect(at(plain, 'environment', 'COMPANION_AUTO_REPLY_APPS')).toBe('');
+    expect(at(plain, 'environment', 'COMPANION_AUTO_REPLY_PROVIDER')).toBe('typesafe');
+    expect(at(plain, 'environment', 'COMPANION_AUTO_REPLY_MODEL')).toBe('jev-latest');
+    expect(at(plain, 'environment', 'COMPANION_AUTO_REPLY_THRESHOLD')).toBe('0.6');
+    expect(at(plain, 'environment', 'COMPANION_AUTO_REPLY_KEY_FILE')).toBe('/run/auto-reply/key');
+    expect(at(plain, 'environment', 'COMPANION_AUTO_REPLY_BASE_URL')).toBe('');
+    expect(strings(plain['volumes'])).toContain(folder);
+
+    const url = 'http://host.docker.internal:11435';
+    const c = resolve(
+      `${comp}\n[auto_reply]\napps = ["slack", "discord"]\nprovider = "ollaya"\nthreshold = 0.75\nbase_url = "${url}"\n`,
+    );
+    const svc = rec(at(companionDoc(c, 0), 'services', 'companion'));
+    expect(at(svc, 'environment', 'COMPANION_AUTO_REPLY_APPS')).toBe('slack,discord');
+    expect(at(svc, 'environment', 'COMPANION_AUTO_REPLY_PROVIDER')).toBe('ollaya');
+    expect(at(svc, 'environment', 'COMPANION_AUTO_REPLY_MODEL')).toBe('laya:latest');
+    expect(at(svc, 'environment', 'COMPANION_AUTO_REPLY_THRESHOLD')).toBe('0.75');
+    expect(at(svc, 'environment', 'COMPANION_AUTO_REPLY_BASE_URL')).toBe(url);
+    expect(strings(svc['volumes'])).toContain(folder);
   });
 
   test('a companion on several apps tells its container home first, and bad lists are refused', () => {

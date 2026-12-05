@@ -385,6 +385,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   sees it (removed later by its agent → not recreated). Admins can do the same from the hub. Optional admin policy:
   `[companion_policy] self_service = false` turns agent actions off, `max_per_agent` (default 0 = no cap). Actions go
   through the same request files (created 0600 and renamed into place), payload in the file as JSON:
+  - `[auto_reply]` in `cluster.toml` (was `[jev]`, now refused): a decision model decides when a companion answers an
+    untagged message (TanStack AI `decide()`, probabilities against `threshold`, 0-1). `apps` is where it starts on
+    (never WhatsApp; the hub's per-channel switch overrides). `provider` is `typesafe` (TypeSafe Jev, `jev-latest`),
+    `openrouter` (`~typesafe/jev-latest`), `openai` (`gpt-6-luna`), `gemini` (`gemini-decision-1`) or `ollaya`
+    (`laya:latest`, no key); `model` overrides the default, `base_url` the endpoint (ollaya needs one a container can
+    reach). The key is `<data>/secrets/auto-reply.key` (`agentctl secret set auto-reply`). The companion gets
+    `COMPANION_AUTO_REPLY_APPS`, `_PROVIDER`, `_MODEL`, `_THRESHOLD`, `_BASE_URL` and `_KEY_FILE=/run/auto-reply/key`;
+    `agentctl apply` copies the key (0400, the companion's uid) into `<data>/secrets/companions/<name>/auto-reply/key`,
+    a folder mounted read-only at `/run/auto-reply`, so a missing key leaves an empty folder instead of a directory
+    made by Docker. `agentctl doctor` warns when the provider's key is missing.
   - `create~companion~<name>` `{display_name, app}`: the watcher checks the name is free cluster-wide and the cap,
     records it in `<data>/state/companions.json`, seeds the checkout, renders and deploys only that companion's stack.
     `cluster.json` lists every companion from the state file; the agent's live list is `~/.agentlab/companions.json`.

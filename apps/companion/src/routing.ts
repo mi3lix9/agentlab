@@ -10,6 +10,8 @@ import { later } from './later.ts';
 import * as machine from './machine.ts';
 import * as requests from './requests.ts';
 import * as reviews from './reviews.ts';
+import * as autoReply from './autoReply.ts';
+import * as prompts from './prompts.ts';
 import type { Message } from './shapes.ts';
 import { key, save, state, taskIn } from './state.ts';
 import * as tasks from './tasks.ts';
@@ -73,7 +75,10 @@ async function botReads(msg: Message): Promise<boolean> {
 }
 
 export async function route(msg: Message): Promise<void> {
-  const { channel: ch, ts, user, thread: thr, dm: inDm, mentioned, raw_text: text } = msg;
+  const { channel: ch, ts, user, thread: thr, dm: inDm } = msg;
+  const called = await autoReply.needed(msg); // auto-reply: untagged, but it should answer
+  const mentioned = msg.mentioned || Boolean(called);
+  const text = called?.act === 'chime' ? msg.raw_text + prompts.chimeNote(called.why) : msg.raw_text;
   const files = msg.files.length ? msg.files : null;
   const ev = msg.native ?? {}; // the transport's own event: only the owner-acting (Slack) features read it
   const tts = thr ?? ts;
@@ -84,12 +89,12 @@ export async function route(msg: Message): Promise<void> {
   if (
     isOwner(user) &&
     jobCommands.parse(words) &&
-    (mentioned || (inDm && (await ownDm(ch)))) &&
+    (msg.mentioned || (inDm && (await ownDm(ch)))) &&
     (await jobCommands.handle(ch, tts, words, `the owner in ${chat.appName(ch)}`))
   ) {
     return;
   }
-  const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);
+  const ownerTag = msg.mentioned && isOwner(user) && chat.actsAsOwner(ch); // a real tag: an untagged reply never acts as the owner
   const im = ev['channel_type'] === 'im' || ev['channel_type'] === 'mpim';
   if (ownerTag && im && !(await requests.ownDm(ch))) {
     later('tagged in a DM', () => requests.taggedInDm(ev));
