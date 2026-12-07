@@ -19,6 +19,9 @@ export const MAX_ROUTES = 20; // per agent
 export const ROUTE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/; // 1-24 characters, a DNS label's
 export const ROUTE_PATH = /^\/[A-Za-z0-9._~\-/]{0,99}$/;
 export const T3_PORT = 3773;
+// A path a prefix rule must never pass: a dot segment, or a dot, slash or backslash still encoded, which the
+// upstream may resolve after routing (Traefik 3.3 doesn't normalize first), walking out of the exposed prefix.
+export const TRAVERSAL = String.raw`(?i)(^|/)\.{1,2}(/|$)|%2e|%2f|%5c|\\`;
 export const T3_HOOKS = '/api/hooks/'; // T3's port is public only under here: its webhooks, never its app
 // The agent's own services that must never be public; T3 (above) only for its webhooks.
 export const DENIED_PORTS: Readonly<Record<number, string>> = {
@@ -146,7 +149,8 @@ export function checkExpose(
   const denied = DENIED_PORTS[port];
   if (denied) return { ok: false, why: `port ${port} is ${denied}, which is never public` };
   let path = ask.path ?? '';
-  if (path && !ROUTE_PATH.test(path)) return { ok: false, why: 'the path must start with / (letters, digits, ._~-/)' };
+  if (path && (!ROUTE_PATH.test(path) || /(^|\/)\.{1,2}(\/|$)/.test(path)))
+    return { ok: false, why: 'the path must start with / (letters, digits, ._~-/) and have no . or .. segment' };
   if (port === T3_PORT) {
     if (path && !path.startsWith(T3_HOOKS)) return { ok: false, why: `T3's port is public only under ${T3_HOOKS}` };
     path ||= T3_HOOKS;
@@ -215,7 +219,7 @@ export function publicEdge(
   for (const { route, host, upstream } of liveRoutes(cluster, routes)) {
     const id = `public-${route.agent}_${route.name}`; // '_' is in neither an agent id nor a route name
     let rule = `Host(\`${host}\`)`;
-    if (route.path) rule += ` && PathPrefix(\`${route.path}\`)`;
+    if (route.path) rule += ` && PathPrefix(\`${route.path}\`) && !PathRegexp(\`${TRAVERSAL}\`)`;
     routers[id] = { entryPoints: [PUBLIC_ENTRYPOINT], rule, service: id, middlewares: [STRIP] };
     services[id] = { loadBalancer: { servers: [{ url: upstream }], passHostHeader: true } };
   }

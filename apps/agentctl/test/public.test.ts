@@ -2,7 +2,7 @@
 // (its own tunnel and wildcard DNS) against a fake account.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { PUBLIC_EDGE, PUBLIC_EDGE_FILE, PUBLIC_VIEW, type PublicRoute } from '@agentlab/cluster';
+import { PUBLIC_EDGE, PUBLIC_EDGE_FILE, PUBLIC_VIEW, TRAVERSAL, type PublicRoute } from '@agentlab/cluster';
 import * as apply from '../src/apply.ts';
 import * as cloudflare from '../src/cloudflare.ts';
 import * as config from '../src/config.ts';
@@ -87,7 +87,7 @@ describe('[public] rendering', () => {
     const doc = JSON.parse(edgeText.slice(edgeText.indexOf('\n') + 1)) as Rec;
     expect(at(doc, 'http', 'routers', 'public-sara_t3')).toEqual({
       entryPoints: ['public'],
-      rule: 'Host(`t3-sara.example.com`) && PathPrefix(`/api/hooks/`)',
+      rule: `Host(\`t3-sara.example.com\`) && PathPrefix(\`/api/hooks/\`) && !PathRegexp(\`${TRAVERSAL}\`)`,
       service: 'public-sara_t3',
       middlewares: ['public-strip'],
     });

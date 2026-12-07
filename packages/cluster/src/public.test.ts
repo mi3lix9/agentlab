@@ -9,6 +9,7 @@ import {
   routeHost,
   STRIPPED,
   T3_HOOKS,
+  TRAVERSAL,
   wildcards,
   withoutRoute,
   withRoute,
@@ -106,6 +107,9 @@ describe('checkExpose', () => {
     expect(ask('sara', 'x', 8080, [], 'hooks').ok).toBe(false);
     expect(ask('sara', 'x', 8080, [], '/a b').ok).toBe(false);
     expect(ask('sara', 'x', 8080, [], '/webhook').ok).toBe(true);
+    for (const bad of ['/api/hooks/../', '/a/./b', '/..', '/a/..'])
+      expect(ask('sara', 'x', 8080, [], bad).ok, bad).toBe(false);
+    expect(ask('sara', 'x', 8080, [], '/a..b/.well-known').ok).toBe(true);
   });
 
   test('off, or an unknown agent: refused', () => {
@@ -173,7 +177,7 @@ describe('the edge routes', () => {
       expect((r as Record<string, unknown>)['middlewares']).toEqual(['public-strip']);
     }
     expect(doc['routers']?.['public-sara_t3']).toMatchObject({
-      rule: 'Host(`t3-sara.example.com`) && PathPrefix(`/api/hooks/`)',
+      rule: `Host(\`t3-sara.example.com\`) && PathPrefix(\`/api/hooks/\`) && !PathRegexp(\`${TRAVERSAL}\`)`,
     });
     expect(doc['routers']?.['public-adam_demo']).toMatchObject({ rule: 'Host(`demo-adam.example.com`)' });
     expect(doc['services']?.['public-adam_demo']).toEqual({
@@ -181,6 +185,28 @@ describe('the edge routes', () => {
     });
     const strip = doc['middlewares']?.['public-strip'] as { headers: { customRequestHeaders: Record<string, string> } };
     expect(Object.keys(strip.headers.customRequestHeaders)).toEqual(STRIPPED);
+  });
+
+  test('a prefix route refuses dot segments and encoded dots, slashes and backslashes (Traefik 3.3 forwards them)', () => {
+    const guard = new RegExp(TRAVERSAL.replace('(?i)', ''), 'i');
+    for (const bad of [
+      '/api/hooks/../../api/x',
+      '/api/hooks/./x',
+      '/api/hooks/..',
+      '/api/hooks/%2e%2e/x',
+      '/api/hooks/%2E%2E/x',
+      '/api/hooks/..%2fapi',
+      '/api/hooks/a%5c..%5cb',
+      '/api/hooks/a\\..\\b',
+    ])
+      expect(guard.test(bad), bad).toBe(true);
+    for (const ok of [
+      '/api/hooks/abc',
+      '/api/hooks/scheduled-task:abc/TOKEN',
+      '/api/hooks/a..b',
+      '/api/hooks/.well-known/x',
+    ])
+      expect(guard.test(ok), ok).toBe(false);
   });
 
   test('nested hosts; off means no routes; the older of a clash wins', () => {
