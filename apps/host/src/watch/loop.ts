@@ -8,6 +8,7 @@ import type { Host } from '../context.ts';
 import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '../settings.ts';
 import * as alerts from './alerts.ts';
 import { intake } from './agent-requests.ts';
+import { exposeIntake } from './expose.ts';
 import { networkFixes, snapshot } from './inventory.ts';
 import * as secrets from './secrets.ts';
 import * as storage from './storage.ts';
@@ -85,6 +86,15 @@ export async function watch(
       stop,
     ),
     every(REQUEST_POLL_MS, () => guarded(host, 'agent requests', () => intake(host, queueRequest)), stop),
+    every(
+      REQUEST_POLL_MS,
+      () =>
+        guarded(host, 'public routes', async () => {
+          await Promise.resolve();
+          exposeIntake(host);
+        }),
+      stop,
+    ),
     // its own pace: under memory pressure the container checks above slow down, and this must not
     every(
       ALERTS_EVERY_MS,

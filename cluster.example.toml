@@ -133,6 +133,18 @@ acme_token_file = ""               # private https: the edge's certificate token
 protocol = "http2"                 # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works through any
                                    # firewall), "quic" (needs outbound UDP 7844) or "auto" (cloudflared's pick)
 
+# [public]                         # optional: agents publish a port of theirs on the internet (webhooks, demos) with
+#                                  # `agentlab expose <port> [name]` inside the agent; only those routes are public,
+#                                  # without sign-in; nothing else of any agent or of the hub. agentctl apply sets up
+#                                  # a tunnel of its own and wildcard DNS once (the API token stays on the host;
+#                                  # it also needs "Cloudflare Tunnel → Edit" and "Zone · DNS → Edit"), in any auth.mode
+# enabled = false
+# zone = ""                        # the Cloudflare zone; "" = [cloudflare] zone, or the hostname's last two labels
+# hostname = "{name}-{agent}.example.com"   # {name}: the route's name, {agent}: the agent's id. Flat like this, one
+#                                  # *.example.com wildcard covers every agent (free Universal SSL) and route names
+#                                  # take no dashes; nested, "{name}.{agent}.pub.example.com", needs an Advanced
+#                                  # Certificate for the 2-level wildcards (one *.<agent>.pub.example.com per agent)
+
 [coolify]                          # only with deploy = "coolify"
 url = "http://127.0.0.1:8000"
 token_file = ""                    # "" = <data>/secrets/coolify.token (agentctl secret set coolify)

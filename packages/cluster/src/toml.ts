@@ -2,6 +2,7 @@
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { CHAT_APPS, isChatApp, type ChatApp } from './chat-apps.ts';
 import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from './names.ts';
+import { patternProblems, zoneFor } from './public.ts';
 import type { Agent, ClusterJson, Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
@@ -227,6 +228,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     cpu_weight: 50,
   },
   wsl: { watchdog: true, vhds: [], mounts: [], retire_tasks: [], retire_files: [] },
+  public: { enabled: false, zone: '', hostname: '' },
 };
 const SECTIONS = new Set([
   'cluster',
@@ -246,6 +248,7 @@ const SECTIONS = new Set([
   'auto_reply',
   'host_agent',
   'wsl',
+  'public',
   'agents',
   'companions',
 ]);
@@ -727,6 +730,12 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (!['auto', 'http2', 'quic'].includes(str(cloudflare['protocol']))) {
     problems.push('[cloudflare] protocol must be "http2", "quic" or "auto"');
   }
+  const pub = section(raw['public'] ?? {}, 'public', problems);
+  if (typeof pub['enabled'] !== 'boolean') problems.push('[public] enabled must be true or false');
+  const pubPattern = str(pub['hostname']).trim();
+  const pubZone = str(pub['zone']).trim() || (pubPattern ? zoneFor(pubPattern, str(cloudflare['zone'])) : '');
+  if (pubZone && !DOMAIN.test(pubZone)) problems.push('[public] zone must be a domain, e.g. "example.com"');
+  if (pub['enabled'] === true || pubPattern) problems.push(...patternProblems(pubPattern, pubZone));
   const coolify = section(raw['coolify'] ?? {}, 'coolify', problems);
   const images = section(raw['images'] ?? {}, 'images', problems);
   const updates = section(raw['updates'] ?? {}, 'updates', problems);
@@ -1077,6 +1086,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       // unset: the host agent's home, whose git signs and whose gh is signed in
       deps_git_home: str(updates['deps_git_home']) || (hostAgentCfg.enabled ? hostAgentCfg.home : ''),
     },
+    public: { enabled: pub['enabled'] === true, zone: pubZone, hostname: pubPattern },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {
       account_id: str(cloudflare['account_id']),

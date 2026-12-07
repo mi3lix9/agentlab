@@ -221,6 +221,7 @@ export interface AgentPage {
   convert?: Convert | null; // its disk's conversion to btrfs, while one is under way
   owner: string;
   mine: boolean; // false when an admin views someone else's
+  public?: { name: string; port: number; path: string; url: string }[]; // its public URLs ([public])
 }
 
 export interface Flow {

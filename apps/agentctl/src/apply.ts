@@ -31,6 +31,7 @@ import {
   AGENT_UID,
   chown,
   differs,
+  Failed,
   exists,
   isDir,
   isObject,
@@ -243,9 +244,14 @@ export async function coreFiles(cfg: Cluster, plan: Plan): Promise<void> {
 }
 
 // Copy of the root-only tunnel token readable by cloudflared's uid.
-export async function tunnelTokenCopy(cfg: Cluster, plan: Plan): Promise<void> {
-  const src = `${cfg.data}/secrets/cloudflare-tunnel.token`;
-  const folder = `${cfg.data}/${render.TUNNEL_TOKEN_DIR}`;
+export async function tunnelTokenCopy(
+  cfg: Cluster,
+  plan: Plan,
+  from = 'secrets/cloudflare-tunnel.token',
+  dir = render.TUNNEL_TOKEN_DIR,
+): Promise<void> {
+  const src = `${cfg.data}/${from}`;
+  const folder = `${cfg.data}/${dir}`;
   const dst = `${folder}/token`;
   const tokenText = readText(src);
   if (tokenText === undefined) return;
@@ -255,7 +261,8 @@ export async function tunnelTokenCopy(cfg: Cluster, plan: Plan): Promise<void> {
   } catch {
     // not there yet
   }
-  await plan.do('give the tunnel container its copy of the tunnel token', null, () => {
+  const which = dir === render.TUNNEL_TOKEN_DIR ? 'the tunnel container' : `${dir.split('/').at(-1) ?? dir}`;
+  await plan.do(`give ${which} its copy of the tunnel token`, null, () => {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeIfChanged(dst, value, 0o400);
     for (const [path, mode] of [
@@ -266,6 +273,19 @@ export async function tunnelTokenCopy(cfg: Cluster, plan: Plan): Promise<void> {
       chmodSync(path, mode);
     }
   });
+}
+
+// [public]: its tunnel, ingress and DNS (once; a Cloudflare refusal is a warning, never a stopped apply), then the
+// token copy cloudflared-public reads. Before the core deploys, so the container starts with its token.
+export async function publicTunnel(cfg: Cluster, plan: Plan): Promise<void> {
+  if (!cfg.public.enabled) return;
+  try {
+    await cloudflare.syncPublic(cfg, plan);
+  } catch (error) {
+    if (!(error instanceof Failed)) throw error;
+    warn(`public URLs not set up: ${error.message}`);
+  }
+  await tunnelTokenCopy(cfg, plan, cloudflare.PUBLIC_TOKEN, render.PUBLIC_TOKEN_DIR);
 }
 
 export function upstreamRef(): string {
@@ -559,6 +579,7 @@ export async function apply(
   }
   for (const a of cfg.agents) await agentFiles(cfg, a, plan);
   await coreFiles(cfg, plan);
+  if (only === null) await publicTunnel(cfg, plan);
   await queueFolders(cfg, plan);
   await docketFiles(cfg, plan);
   for (const comp of cfg.companions) await companionFiles(cfg, comp, plan);

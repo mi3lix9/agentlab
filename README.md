@@ -29,6 +29,9 @@
   notifications on your phone; light and dark, built on [Liquid Glass UI](https://github.com/Radwan-Albahrani/liquid-glass-ui).
 - ⚡ **Code mode, if you want it.** Your agent can script its connectors in one go; anything that needs your OK still
   asks first.
+- 🌍 **Public URLs when you need them.** Turn on `[public]` in `cluster.toml` once; then any agent runs
+  `agentlab expose 3000 demo` and gets `https://demo-<agent>.example.com` for a webhook or a demo. Only the ports
+  agents expose are public; the Cloudflare token stays on the host.
 - 🔄 **Keeps itself up to date.** T3, Claude and Codex update inside each agent; agentlab updates itself nightly,
   never mid-task. Disks move to btrfs on their own, with progress on the hub.
 

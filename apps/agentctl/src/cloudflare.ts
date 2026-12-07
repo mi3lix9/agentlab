@@ -1,4 +1,5 @@
 // Cloudflare tunnel, DNS and Access setup for network = "private" (default, WARP client only) or "public".
+import { PUBLIC_EDGE, wildcards } from '@agentlab/cluster';
 import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { connect as tcpConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
@@ -1861,4 +1862,89 @@ async function zoneRecords(api: Api, zoneName: string): Promise<unknown> {
 export async function identityProviders(cfg: Cluster, fetcher?: Fetch): Promise<Json[]> {
   const api = await apiFor(cfg, fetcher);
   return api.list('GET', `/accounts/${cfg.cloudflare.account_id}/access/identity_providers`);
+}
+
+// [public]: agents' public URLs through a tunnel of their own (never the cluster's: a private setup sets that one's
+// ingress to 404 only), whatever auth.mode is. Set up once on apply: the tunnel, its ingress (each wildcard name to the
+// edge's `public` entrypoint, nothing else), a proxied wildcard CNAME per name, its token for cloudflared-public.
+// Routes themselves need no Cloudflare call (the host's watcher writes them to the edge), so no token leaves the host.
+export function publicTunnelName(cfg: Cluster): string {
+  return `agentlab-${cfg.name}-public`;
+}
+
+export const PUBLIC_TOKEN = 'secrets/cloudflare-public-tunnel.token'; // under <data>, root only
+
+export async function syncPublic(cfg: Cluster, plan: Plan, fetcher?: Fetch): Promise<void> {
+  const pub = cfg.public;
+  if (!pub.enabled) return;
+  if (!configured(cfg)) {
+    warn(
+      '[public] is on but there is no Cloudflare API token: save one with "Cloudflare Tunnel → Edit" and ' +
+        '"Zone · DNS → Edit" (agentctl secret set cloudflare-api), then run agentctl apply',
+    );
+    return;
+  }
+  const api = new Api(readFileSync(cfg.cloudflare.api_token_file, 'utf8').trim(), fetcher);
+  const zones = await api.list('GET', `/zones?name=${pub.zone}`);
+  const zone = zones[0];
+  if (!zone) throw new Failed(`[public] zone ${pub.zone} not found for this API token: give it DNS access to the zone`);
+  cfg.cloudflare.account_id ||= s(obj(zone['account'])['id']);
+  const st = new Setup(cfg, api, plan);
+  const name = publicTunnelName(cfg);
+  const account = cfg.cloudflare.account_id;
+  const found = await api.list('GET', `/accounts/${account}/cfd_tunnel?name=${name}&is_deleted=false`);
+  let tunnel = found[0] ? s(found[0]['id']) : '';
+  if (!tunnel) {
+    const made = await st.write(`create tunnel ${name}`, 'POST', `/accounts/${account}/cfd_tunnel`, {
+      name,
+      config_src: 'cloudflare',
+    });
+    tunnel = isObject(made) ? s(made['id']) : '<new tunnel id>';
+  }
+  const hosts = wildcards(cfg);
+  const want: Json[] = [...hosts.map((h) => ({ hostname: h, service: PUBLIC_EDGE })), { service: 'http_status:404' }];
+  const path = `/accounts/${account}/cfd_tunnel/${tunnel}/configurations`;
+  const current = tunnel.startsWith('<') ? {} : await api.object('GET', path);
+  const have = objs(obj(current['config'])['ingress']).map((r) =>
+    Object.fromEntries(['hostname', 'service'].filter((k) => r[k]).map((k) => [k, r[k]])),
+  );
+  if (!same(have, want)) {
+    await st.write(`set tunnel ${name} to send ${hosts.join(', ')} to the edge's public entrypoint`, 'PUT', path, {
+      config: { ingress: want },
+    });
+  }
+  const zoneId = s(zone['id']);
+  const target = `${tunnel}.cfargotunnel.com`;
+  for (const host of hosts) {
+    const records = await api.list('GET', `/zones/${zoneId}/dns_records?name=${host}`);
+    if (records.some((r) => r['type'] === 'CNAME' && r['content'] === target && r['proxied'])) continue;
+    const body = { type: 'CNAME', name: host, content: target, proxied: true, comment: name };
+    const first = records[0];
+    if (first && (records.length > 1 || first['type'] !== 'CNAME' || first['comment'] !== name)) {
+      throw new Failed(
+        `${host} already has DNS records that are not agentlab's: remove them or change [public] hostname`,
+      );
+    }
+    if (first)
+      await st.write(`point ${host} at ${name}`, 'PUT', `/zones/${zoneId}/dns_records/${s(first['id'])}`, body);
+    else await st.write(`add DNS ${host} -> ${name}`, 'POST', `/zones/${zoneId}/dns_records`, body);
+  }
+  // a wildcard of an earlier pattern (or a removed agent) goes
+  for (const r of await api.list('GET', `/zones/${zoneId}/dns_records?per_page=500`)) {
+    if (r['comment'] === name && !hosts.includes(s(r['name']))) {
+      await st.write(`remove the DNS record ${s(r['name'])}`, 'DELETE', `/zones/${zoneId}/dns_records/${s(r['id'])}`);
+    }
+  }
+  const tokenPath = `${cfg.data}/${PUBLIC_TOKEN}`;
+  if (tunnel.startsWith('<')) {
+    await plan.do(`save the public tunnel token to ${tokenPath}`);
+  } else {
+    const token = s(await api.call('GET', `/accounts/${account}/cfd_tunnel/${tunnel}/token`));
+    if (plan.dry) {
+      if (!isFile(tokenPath)) await plan.do(`save the public tunnel token to ${tokenPath}`);
+    } else if (writeIfChanged(tokenPath, token, 0o600)) {
+      await plan.do(`saved the public tunnel token to ${tokenPath} (cloudflared-public reads its copy)`);
+    }
+  }
+  say(`  Public URLs: ${hosts.join(', ') || 'no agents yet'} -> tunnel ${name} (only routes agents expose)`);
 }

@@ -38,6 +38,11 @@
   },
   "coolify_domain": "",
   "pair_domain": "",
+  "public": {
+    "enabled": false,
+    "zone": "",
+    "hostname": ""
+  },
   "short_host": "",
   "short_host_set": false,
   "agents": [

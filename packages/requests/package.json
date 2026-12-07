@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./spool": "./src/spool.ts"
+    "./spool": "./src/spool.ts",
+    "./expose": "./src/expose.ts"
   },
   "dependencies": {
     "@agentlab/cluster": "workspace:*",

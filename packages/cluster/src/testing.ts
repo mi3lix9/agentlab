@@ -76,5 +76,6 @@ export function exampleCluster(): ClusterJson {
       on_busy: 'defer',
       deps_git_home: '',
     },
+    public: { enabled: false, zone: '', hostname: '' },
   };
 }

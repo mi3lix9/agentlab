@@ -133,6 +133,34 @@ When the hub and every agent's T3 are published, agentlab doesn't use `tailscale
 never touches Tailscale's settings; links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
 
+**Public URLs** (`[public]`, opt-in, any `auth.mode`). An agent publishes one of its ports on the internet with
+`agentlab expose <port> [name] [--path /prefix]` (image command, `apps/agent-tools/src/expose.ts`), for webhooks or
+demos. The hostname is `[public] hostname` with `{name}` and `{agent}` filled in: flat (`{name}-{agent}.example.com`,
+one `*.example.com` wildcard, free Universal SSL; route names then take no dash, so no two agents' names can meet)
+or nested (`{name}.{agent}.pub.example.com`, a `*.<agent>.pub.example.com` per agent, which needs an Advanced
+Certificate). Shared logic (pattern, checks, Traefik routes) is `@agentlab/cluster`'s `public.ts`.
+- **Set up once, token on the host.** `agentctl apply` (`cloudflare.syncPublic`) keeps a tunnel of its own,
+  `agentlab-<cluster>-public` (never the cluster's tunnel, whose ingress a private setup sets to 404 only): its
+  ingress sends each wildcard name to `http://edge:8091` and anything else to 404; one proxied wildcard CNAME per
+  name (comment `agentlab-<cluster>-public`; stale ones removed; a record of someone else's stops it). Its token goes
+  to `<data>/secrets/cloudflare-public-tunnel.token` and a copy for the `cloudflared-public` container (core stack,
+  edge network). A refusal is a warning, never a stopped apply. Adding a route makes no Cloudflare call.
+- **Requests.** Like companions' (above): `~/.agentlab/expose/<id>.json` on the agent's own disk
+  (`@agentlab/requests/expose`), taken within a second by the watcher (`apps/host/src/watch/expose.ts`) through
+  `SafeFolder`. The agent is the one whose disk the file is on; a request names no agent, so an agent adds and removes
+  only its own routes. Checked there: the name (1-24, DNS-safe), port 1-65535 and never the agent's own services
+  (Accounts 8790, browser 6080/5900, terminal 7681, account pool 3456, code mode 8792, Chrome 9222), T3's port 3773
+  only under `/api/hooks/`, an optional path prefix, a hostname no other agent holds and none of the cluster's own, at
+  most 20 per agent. Answer: `~/.agentlab/results/<id>.json` with the URL.
+- **Live without an apply.** Routes live in `<data>/state/public-routes.json` (survive restarts); the watcher writes
+  `<data>/rendered/edge/public.yml` (the edge's file provider picks it up at once), `<data>/rendered/public-routes.json`
+  (the hub's agent page lists them) and each agent's `~/.agentlab/exposed.json` (`agentlab exposed`). `apply` renders
+  the same two files from the state, byte for byte.
+- **Nothing else is public.** The edge listens on `:8091` (entrypoint `public`, container only) only with `[public]`;
+  only these routers use it, every other router names its entrypoints, so T3, the terminal, files, accounts, the
+  browser and the hub stay behind the gate. Public routers send straight to `agent-<id>:<port>` with the gate's
+  `X-Agentlab-*` headers removed and no sign-in.
+
 ## Host agent
 
 `[host_agent] enabled = true` (opt-in; auth.mode `tailscale` or `none`) adds one more agent for the admins that

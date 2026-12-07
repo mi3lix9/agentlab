@@ -126,6 +126,10 @@ export class FakeCloudflare {
       this.dns.push({ ...b, id: `d${this.dns.length}` });
       return this.dns.at(-1);
     }
+    if (path.includes('/dns_records/') && method === 'PUT') {
+      this.dns = this.dns.map((r) => (r['id'] === lastPart(path) ? { ...b, id: r['id'] } : r));
+      return {};
+    }
     if (path.includes('/dns_records/') && method === 'DELETE') {
       this.dns = this.dns.filter((r) => r['id'] !== lastPart(path));
       return {};

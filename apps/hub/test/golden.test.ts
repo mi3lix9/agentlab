@@ -25,6 +25,10 @@ const ADDED: Record<string, string> = {
 export const EXPECTED: [RegExp, string][] = [
   [/^\.(local|admin@example\.com)\.nav\.system: /, "the admin's Cleanup page, which the Python hub didn't have"],
   [/^\.sara@example\.com\.nav\.system: /, "everyone's Jobs page, which the Python hub didn't have"],
+  [
+    /^\.(local|[\w.]+@example\.com)\.agent\.[\w-]+\.public: \[\] != "<missing>"$/,
+    "an agent's public URLs ([public]), new",
+  ],
 ];
 
 function relative(value: unknown, at = ''): unknown {

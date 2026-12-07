@@ -1,6 +1,9 @@
 // The shell's screens: the menu, Home, the live board, the activity feed, search, the agents and an agent's page.
 // Hidden or out-of-scope things are left out here, never sent to the browser.
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PUBLIC_VIEW } from '@agentlab/cluster';
 import {
   ACCOUNTS,
   agents as agentsOf,
@@ -409,7 +412,31 @@ export async function agent(v: View, prof: string): Promise<Json> {
   out['convert'] = host ? null : (converts(v, snapshot.usage, prof)[0] ?? null);
   out['owner'] = agentsOf(v.ctx.cluster).get(prof)?.owner ?? '';
   out['mine'] = mine(v.ctx, prof); // as the routes' own.{0} gate decides it
+  out['public'] = v.ctx.cluster.public.enabled && !host ? publicRoutesOf(v.hub.env.rendered, prof) : [];
   return out;
+}
+
+// The agent's public routes ([public]), as the host's watcher last wrote them; [] when off or unreadable.
+export function publicRoutesOf(
+  rendered: string,
+  prof: string,
+): { name: string; port: number; path: string; url: string }[] {
+  let list: unknown;
+  try {
+    list = JSON.parse(readFileSync(join(rendered, PUBLIC_VIEW), 'utf8')) as unknown;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((r: unknown): r is Record<string, unknown> => typeof r === 'object' && r !== null)
+    .filter((r) => r['agent'] === prof)
+    .map((r) => ({
+      name: String(r['name']),
+      port: Number(r['port']),
+      path: typeof r['path'] === 'string' ? r['path'] : '',
+      url: String(r['url']),
+    }));
 }
 
 // The agent's own Accounts page minus hidden items, plus its browser link.

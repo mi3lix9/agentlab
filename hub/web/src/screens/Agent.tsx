@@ -87,6 +87,7 @@ function AgentView({ name, d }: { name: string; d: AgentPage }) {
         </Section>
       )}
       <Companions name={name} d={d} />
+      <PublicUrls name={name} d={d} />
       <Manage name={name} d={d} parts={parts} />
     </>
   );
@@ -179,6 +180,25 @@ function Companions({ name, d }: { name: string; d: AgentPage }) {
               ]
             : []),
         ]}
+      />
+    </Section>
+  );
+}
+
+/** What this agent has put on the internet (`agentlab expose`): anyone can open these, no sign-in. */
+function PublicUrls({ name, d }: { name: string; d: AgentPage }) {
+  if (!d.public?.length) return null;
+  return (
+    <Section title="Public URLs" sub="Open to anyone, no sign-in. Change them with agentlab expose / unexpose">
+      <LinkList
+        label={`${name}'s public URLs`}
+        rows={d.public.map((r) => ({
+          id: r.name,
+          to: r.url,
+          title: r.name,
+          icon: <Icon name="link" size={18} />,
+          detail: `port ${r.port}${r.path ? ` · ${r.path} only` : ''} · ${r.url}`,
+        }))}
       />
     </Section>
   );
