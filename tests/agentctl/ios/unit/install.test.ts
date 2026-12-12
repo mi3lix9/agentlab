@@ -129,6 +129,7 @@ describe('agentctl ios install', () => {
     touch(join(p.venv, 'bin', 'simbox'));
     writeFileSync(join(p.venv, '.agentlab-simbox'), `${SHA}\n`);
     touch(p.appimage);
+    writeFileSync(join(p.root, '.agentlab-x86sim'), 'v0.12.8\n');
     mkdirSync(p.applesim, { recursive: true });
     mkdirSync(join(p.runtimes, RUNTIME), { recursive: true });
     const h = host(cfg);
@@ -143,10 +144,25 @@ describe('agentctl ios install', () => {
           !l.startsWith('rm ') &&
           !l.startsWith('cp ') &&
           !l.startsWith('chown') &&
+          !l.startsWith('mkdir') &&
           !l.startsWith('mv '),
       ),
     ).toEqual([]);
     expect(done.runtime).toBe(RUNTIME);
+  });
+
+  test('an engine installed at another tag than versions.json pins is installed again', async () => {
+    const cfg = cluster();
+    const p = ios.pathsOf(cfg);
+    touch(join(p.venv, 'bin', 'simbox'));
+    writeFileSync(join(p.venv, '.agentlab-simbox'), `${SHA}\n`);
+    touch(p.appimage);
+    writeFileSync(join(p.root, '.agentlab-x86sim'), 'v0.12.7\n');
+    mkdirSync(p.applesim, { recursive: true });
+    mkdirSync(join(p.runtimes, RUNTIME), { recursive: true });
+    const h = host(cfg);
+    await run(h, cfg);
+    expect(h.calls.some((c) => c.slice(1).join(' ') === 'engine install --backend x86sim --tag v0.12.8')).toBe(true);
   });
 
   test('--runtime names another build', async () => {
@@ -156,6 +172,7 @@ describe('agentctl ios install', () => {
     const h = host(cfg);
     await run(h, cfg, null, 'ios-27.3-24C1-arm64');
     expect(lines(h)).toContain(`${p.appimage} runtime fetch 24C1`);
+    expect(OUT.warnings.join('\n')).toContain(`agents run [ios] runtime ${RUNTIME}: set it to ios-27.3-24C1-arm64`);
   });
 
   test('python older than 3.12 fails before anything is installed', async () => {
@@ -186,11 +203,11 @@ describe('agentctl ios install', () => {
     touch(p.appimage);
     mkdirSync(p.applesim, { recursive: true });
     mkdirSync(join(p.runtimes, RUNTIME), { recursive: true });
-    mkdirSync(ios.cloneOf(agentAt(cfg, 0)), { recursive: true });
+    mkdirSync(ios.cloneOf(agentAt(cfg, 0), cfg.ios.runtime), { recursive: true });
     const h = host(cfg);
     const done = await run(h, cfg);
     const golden = join(p.runtimes, RUNTIME);
-    const dst = ios.cloneOf(agentAt(cfg, 1));
+    const dst = ios.cloneOf(agentAt(cfg, 1), cfg.ios.runtime);
     expect(done.clones).toEqual([dst]);
     expect(lines(h)).toContain(`cp -a --reflink=auto ${golden} ${dst}.partial`);
     expect(lines(h)).toContain(`chown -R 1000:1000 ${dst}.partial`);
@@ -217,7 +234,9 @@ describe('the runtime clone apply makes', () => {
     const h = host(cfg, 'Python 3.12.3', 'ext2/ext3');
     const a = agentAt(cfg, 0);
     expect(await Effect.runPromise(cloneRuntime(h.util, cfg, a, new Plan(true, h.util)))).toBe(true);
-    expect(OUT.changes.map((c) => c.change)).toEqual([`clone the iOS runtime for ${a.id} into ${ios.cloneOf(a)}`]);
+    expect(OUT.changes.map((c) => c.change)).toEqual([
+      `clone the iOS runtime for ${a.id} into ${ios.cloneOf(a, cfg.ios.runtime)}`,
+    ]);
     expect(lines(h).filter((l) => l.startsWith('cp '))).toEqual([]);
     expect(OUT.warnings.some((w) => w.includes('full copy'))).toBe(true);
   });

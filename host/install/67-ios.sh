@@ -14,10 +14,10 @@ if have lspci && lspci -d 10de: 2>/dev/null | grep -qiE 'vga|3d|display'; then
   if have nvidia-ctk; then
     mkdir -p /etc/cdi
     nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >/dev/null 2>&1 ||
-      manual "nvidia-ctk cdi generate failed: is the NVIDIA driver loaded? (agents use the CPU or another GPU meanwhile)"
+      { echo "NOTE: nvidia-ctk cdi generate failed: is the NVIDIA driver loaded? Agents use the CPU or another GPU meanwhile"; exit 0; }
     changed "NVIDIA CDI spec in /etc/cdi/nvidia.yaml"
   else
-    manual "NVIDIA GPU without nvidia-ctk: install nvidia-container-toolkit (Arch: pacman -S nvidia-container-toolkit; Debian/Ubuntu: NVIDIA's apt repo, https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run agentctl install --only ios. Until then agents use the CPU or another GPU"
+    echo "NOTE: NVIDIA GPU without nvidia-ctk: install nvidia-container-toolkit (Arch: pacman -S nvidia-container-toolkit; Debian/Ubuntu: NVIDIA's apt repo, https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then run agentctl install --only ios. Until then agents use the CPU or another GPU"
   fi
 fi
 ok "iOS host ready"

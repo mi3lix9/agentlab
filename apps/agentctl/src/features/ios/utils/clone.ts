@@ -1,6 +1,7 @@
 // Each agent's own writable copy of the iOS runtime. The golden runtime is never mounted: a simulator writes into its
 // runtime, so every agent boots from a copy-on-write clone (a full ~27 GB copy where the filesystem can't share data).
 import { Effect } from 'effect';
+import { dirname } from 'node:path';
 import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { AGENT_UID, type Failed, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { cloneOf, COW, goldenOf } from './ios.ts';
@@ -14,7 +15,7 @@ export const cloneRuntime = (
 ): Effect.Effect<boolean, Failed | TimeoutExpired> =>
   Effect.gen(function* cloning() {
     if (!cfg.ios.enabled) return false;
-    const dst = cloneOf(a);
+    const dst = cloneOf(a, cfg.ios.runtime);
     if (yield* util.isDir(dst)) return false;
     const golden = goldenOf(cfg);
     if (!(yield* util.isDir(golden))) {
@@ -32,6 +33,7 @@ export const cloneRuntime = (
       `clone the iOS runtime for ${a.id} into ${dst}`,
       null,
       Effect.gen(function* copying() {
+        yield* util.run(['mkdir', '-p', dirname(dst)]);
         yield* util.run(['rm', '-rf', partial]);
         yield* util.run(['cp', '-a', '--reflink=auto', golden, partial], { timeout: 7200 });
         yield* util.run(['chown', '-R', `${AGENT_UID}:${AGENT_UID}`, partial]);

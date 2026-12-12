@@ -12,6 +12,7 @@ export interface Reads {
   images: Record<PinnedImage, string>;
   kvm: number | null;
   gpu: Gpu;
+  ios: boolean; // agentctl ios install's files are on the host (mounting them missing makes Docker create root folders)
 }
 
 // What of the host's GPU an agent gets: render nodes (any vendor), /dev/udmabuf (Intel/AMD share frames through it), and

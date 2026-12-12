@@ -76,7 +76,8 @@ export class IosInstallService extends Context.Service<IosInstallService, IosIns
         }
 
         // 2. the x86sim engine, as simbox installs it, copied where agents mount it
-        if (!(yield* util.isFile(p.appimage))) {
+        const engine = join(p.root, '.agentlab-x86sim'); // the tag installed, so a bumped pin installs again
+        if ((yield* util.readText(engine))?.trim() !== tag || !(yield* util.isFile(p.appimage))) {
           yield* util.say(`installing the x86sim engine ${tag}`);
           yield* util.run([join(p.venv, 'bin', 'simbox'), 'engine', 'install', '--backend', 'x86sim', '--tag', tag], {
             env: { ...process.env, SIMBOX_HOME: p.simbox },
@@ -86,6 +87,7 @@ export class IosInstallService extends Context.Service<IosInstallService, IosIns
           const managed = join(p.simbox, 'engine', 'x86sim', 'current', 'x86sim.AppImage');
           if (!(yield* util.isFile(managed))) return yield* new Failed(`simbox did not leave ${managed}`);
           yield* util.run(['install', '-m', '0755', managed, p.appimage]);
+          yield* util.writeIfChanged(engine, `${tag}\n`);
         }
 
         // x86sim keeps everything under X86SIM_DATA (the root); its device models resolve from XDG_DATA_HOME/x86sim
@@ -121,6 +123,11 @@ export class IosInstallService extends Context.Service<IosInstallService, IosIns
           }
         }
 
+        // the 3D models are optional, but agents mount the folder
+        yield* Effect.sync(() => {
+          mkdirSync(p.devicemodels, { recursive: true, mode: 0o755 });
+        });
+
         // 4. the runtime, with x86sim itself (simbox gives up on it after an hour and leaves the download running)
         const golden = goldenOf(cfg, runtime);
         if (yield* util.isDir(golden)) yield* util.say(`runtime ${runtime} is already installed`);
@@ -139,10 +146,14 @@ export class IosInstallService extends Context.Service<IosInstallService, IosIns
           yield* util.warn(
             '[ios] enabled is false: set it to true, then run agentctl apply to give agents the runtime',
           );
+        if (runtime !== cfg.ios.runtime)
+          yield* util.warn(
+            `agents run [ios] runtime ${cfg.ios.runtime}: set it to ${runtime}, then agentctl apply, to use this one`,
+          );
         const plan = new Plan(false, util);
         const clones: string[] = [];
         for (const a of cfg.agents) {
-          if (yield* cloneRuntime(util, cfg, a, plan)) clones.push(cloneOf(a));
+          if (yield* cloneRuntime(util, cfg, a, plan)) clones.push(cloneOf(a, cfg.ios.runtime));
         }
         return { runtime, clones };
       });

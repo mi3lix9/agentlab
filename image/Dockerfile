@@ -7,7 +7,7 @@ ARG NODE_IMAGE
 FROM oven/bun:${BUN_VERSION} AS bun
 FROM ${VALKEY_IMAGE} AS valkey
 
-# A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
+# A current git, built here: Debian ships 2.47 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
 # NO_RUST: 2.55+ builds its Rust parts by default and needs cargo; they are optional until git 3.0. The build's
 # output goes to a log whose tail is printed when it fails.
@@ -61,7 +61,7 @@ RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/
  && rm -rf /tmp/pctx.tar.gz /tmp/pctx-x86_64-unknown-linux-gnu && pctx --version
 
 # codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/backend/src/features/code-index/utils/codeindex.ts), one static
-# binary pinned by version and checksum. The portable build: the standard one needs a newer glibc than bookworm's.
+# binary pinned by version and checksum. The portable build: it runs on any glibc.
 ARG CBM_VERSION
 ARG CBM_SHA256
 RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cbm.tar.gz \

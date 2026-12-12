@@ -573,15 +573,18 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     if (cfg.isolation === 'unconfined' && gid !== null) svc['group_add'] = [String(gid)]; // Sysbox: a udev rule instead
   }
   if (cfg.ios.enabled) {
-    const shared = `${data}/shared/ios`;
     env['IOS_ENABLED'] = '1';
     env['IOS_RUNTIME'] = cfg.ios.runtime;
+  }
+  // mounted once agentctl ios install has run: a missing source would be created by Docker as an empty root folder
+  if (cfg.ios.enabled && reads.ios) {
+    const shared = `${data}/shared/ios`;
     // the golden runtime is never mounted: each agent gets its own writable clone (agentctl ios install)
     volumes.push(
       `${shared}/x86sim.AppImage:/opt/ios/x86sim.AppImage:ro`,
       `${shared}/applesim:${IOS_SHARE}/applesim:ro`,
       `${shared}/devicemodels:${IOS_SHARE}/devicemodels:ro`,
-      `${home}/ios-runtime:${IOS_SHARE}/runtimes/${cfg.ios.runtime}`,
+      `${home}/ios-runtime/${cfg.ios.runtime}:${IOS_SHARE}/runtimes/${cfg.ios.runtime}`,
       ...reads.gpu.nvidiaFiles.map((f) => `${f}:/opt/ios/nvidia/${basename(f)}:ro`),
     );
     devices.push(...reads.gpu.render, ...(reads.gpu.udmabuf ? ['/dev/udmabuf'] : []), ...reads.gpu.nvidiaDevices);

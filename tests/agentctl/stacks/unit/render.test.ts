@@ -286,16 +286,16 @@ describe('Rendering', () => {
   describe('the iOS simulator', () => {
     const on = resolve(BASE, { ios__enabled: true });
     const none: render.Reads['gpu'] = { render: [], udmabuf: false, nvidiaDevices: [], nvidiaFiles: [] };
-    const svcOf = (cfg: config.Cluster, gpu: render.Reads['gpu']) => {
+    const svcOf = (cfg: config.Cluster, gpu: render.Reads['gpu'], ios = true) => {
       const first = cfg.agents[0];
       if (!first) throw new Error('no agent');
-      return rec(at(render.agent(cfg, { images: pinned.images, kvm: null, gpu }, first), 'services', 'agent'));
+      return rec(at(render.agent(cfg, { images: pinned.images, kvm: null, gpu, ios }, first), 'services', 'agent'));
     };
     const ASSETS = [
       '/srv/agentlab/shared/ios/x86sim.AppImage:/opt/ios/x86sim.AppImage:ro',
       '/srv/agentlab/shared/ios/applesim:/home/agent/.local/share/x86sim/applesim:ro',
       '/srv/agentlab/shared/ios/devicemodels:/home/agent/.local/share/x86sim/devicemodels:ro',
-      '/srv/agentlab/agents/sara/ios-runtime:/home/agent/.local/share/x86sim/runtimes/ios-27.2-24B8117-arm64',
+      '/srv/agentlab/agents/sara/ios-runtime/ios-27.2-24B8117-arm64:/home/agent/.local/share/x86sim/runtimes/ios-27.2-24B8117-arm64',
     ];
     const iosDevices = (svc: Rec) => strings(svc['devices']).filter((d) => d !== '/dev/fuse' && d !== '/dev/net/tun');
 
@@ -335,6 +335,13 @@ describe('Rendering', () => {
       expect(rec(svc['environment'])).toMatchObject({ IOS_ENABLED: '1', IOS_RUNTIME: 'ios-27.2-24B8117-arm64' });
     });
 
+    test('on but not installed yet: no mounts or devices (Docker would create them as root folders), still the env', () => {
+      const svc = svcOf(on, { ...none, render: ['/dev/dri/renderD128'] }, false);
+      expect(JSON.stringify(svc['volumes'])).not.toMatch(/ios|x86sim/);
+      expect(iosDevices(svc)).toEqual([]);
+      expect(rec(svc['environment'])).toMatchObject({ IOS_ENABLED: '1' });
+    });
+
     test('off: nothing of it, even with a GPU', () => {
       const svc = svcOf(resolve(), { ...none, render: ['/dev/dri/renderD128'], udmabuf: true });
       expect(JSON.stringify(svc)).not.toMatch(/ios|x86sim|udmabuf|renderD|run\/user/i);
@@ -360,6 +367,7 @@ describe('Rendering', () => {
         nvidiaFiles: ['/usr/lib/libcuda.so.1'],
       });
       expect(Effect.runSync(rendering.reads(resolve())).gpu).toEqual(none);
+      expect(Effect.runSync(rendering.reads(on)).ios).toBe(false); // nothing installed under /srv/agentlab/shared/ios
     });
 
     test('the CDI spec yields the libraries to mount, not devices or other files', () => {

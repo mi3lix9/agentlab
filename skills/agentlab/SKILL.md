@@ -55,7 +55,7 @@ Ask the person first; these choices shape everything and aren't yours to guess:
   admin is a person too: ask how many agents they want for themselves, since being admin only adds the right to open
   everyone else's.
 - Optionally: `--storage per-person` (a capped disk per person, the default when several people share it),
-  `--android` / `--no-android`, `--allow-domains example.com` (anyone at that domain may sign in, only owners get an
+  `--android` / `--no-android`, `--ios` / `--no-ios`, `--allow-domains example.com` (anyone at that domain may sign in, only owners get an
   agent), `--deploy coolify` (if they want Coolify's UI; plain Docker Compose is the default).
 - **A host agent** (`me` and `tailnet` only). Ask the admin, in about these words: "Do you want a host agent? It's an
   agent that runs as root on this machine itself, outside the containers, so it can fix and run the cluster for you.

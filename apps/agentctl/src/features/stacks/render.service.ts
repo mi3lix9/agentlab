@@ -59,12 +59,24 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
         };
       });
 
+    // the engine, Apple's parts and the [ios] runtime, as agentctl ios install leaves them
+    const iosInstalled = (cfg: Cluster): Effect.Effect<boolean> =>
+      Effect.gen(function* installed() {
+        const dir = join(cfg.data, 'shared', 'ios');
+        return (
+          (yield* util.isFile(join(dir, 'x86sim.AppImage'))) &&
+          (yield* util.isDir(join(dir, 'applesim'))) &&
+          (yield* util.isDir(join(dir, 'runtimes', cfg.ios.runtime)))
+        );
+      });
+
     const reads = (cfg: Cluster): Effect.Effect<Reads> =>
       Effect.gen(function* reading() {
         return {
           images: yield* pins.images(cfg),
           kvm: yield* kvmGid(),
           gpu: cfg.ios.enabled ? yield* gpu() : NO_GPU,
+          ios: cfg.ios.enabled && (yield* iosInstalled(cfg)),
         };
       });
 

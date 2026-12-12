@@ -34,8 +34,9 @@ export const pathsOf = (cfg: Cluster): Paths => {
   };
 };
 
-// An agent's own writable clone of the golden runtime (a sibling of its home folder, which is mounted at /home/agent).
-export const cloneOf = (a: AgentCfg): string => join(a.path, 'ios-runtime');
+// An agent's own writable clone of a runtime (beside its home folder, which is mounted at /home/agent), one per runtime
+// name, so a changed [ios] runtime is cloned afresh instead of mounting the old one under the new name.
+export const cloneOf = (a: AgentCfg, runtime: string): string => join(a.path, 'ios-runtime', runtime);
 
 export const goldenOf = (cfg: Cluster, runtime = cfg.ios.runtime): string => join(pathsOf(cfg).runtimes, runtime);
 
