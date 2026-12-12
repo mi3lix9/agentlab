@@ -196,7 +196,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
             : 'NVIDIA devices, but no /etc/cdi/nvidia.yaml libraries (nvidia-ctk cdi generate): the agent falls back to its render node or the CPU'
           : gpu.render.length
             ? 'DRI render node'
-            : 'CPU (no GPU found)';
+            : 'CPU (no GPU found): give each agent 12g of memory or more, a CPU boot needs it';
         c.add('ios-gpu', true, `iOS simulator GPU path: ${path}`, '');
       });
 

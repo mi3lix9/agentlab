@@ -78,6 +78,17 @@ describe("an agent's files", () => {
     if (ME === 0) expect(userdata.uid).toBe(AGENT_UID);
   });
 
+  test("with iOS on, the simulator's mount points are made in the home (Docker would make them root's)", async () => {
+    cfg = { ...cfg, ios: { ...cfg.ios, enabled: true } };
+    mkdirSync(`${tmp}/files`); // folders() makes it, as root
+    await over().agentFiles(agent(sara));
+    for (const rel of ['applesim', 'devicemodels', `runtimes/${cfg.ios.runtime}`]) {
+      const dir = statSync(`${path(sara)}/home/.local/share/x86sim/${rel}`);
+      expect(dir.isDirectory()).toBe(true);
+      if (ME === 0) expect(dir.uid).toBe(AGENT_UID);
+    }
+  });
+
   test('on btrfs, a symlinked ~/.local is never flagged or made through', async () => {
     const calls: string[][] = [];
     const apply = over((cmd) => [0, cmd[0] === 'stat' ? 'btrfs' : '---------------------- .'], calls);

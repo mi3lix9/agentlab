@@ -201,6 +201,13 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
             );
         }
         yield* volumeFolders(cfg, a, plan);
+        // the iOS mounts land in the home: made first as the agent's, or Docker makes x86sim's folders root's
+        const x86 = 'home/.local/share/x86sim';
+        const iosMounts = cfg.ios.enabled ? ['applesim', 'devicemodels', `runtimes/${cfg.ios.runtime}`] : [];
+        for (const rel of iosMounts.map((m) => `${x86}/${m}`)) {
+          if (!(yield* util.isDir(`${a.path}/${rel}`)))
+            yield* plan.change(`create ${a.path}/${rel}`, null, agentFolders.refused(ensureDir(a.path, rel)));
+        }
         yield* cloneRuntime(util, cfg, a, plan);
         // File Browser's folder, which its container (the agent's uid) writes; <data>/files itself is root's
         const folder = render.filesData(cfg, a);
