@@ -73,13 +73,15 @@ export class AgentSettingsConfigService extends Context.Service<
         return undefined;
       }
     };
-    const androidAvailable = (): boolean => {
+    const launcherAvailable = (command: string): boolean => {
       try {
-        return Bun.spawnSync(['android-emulator', 'available'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
+        return Bun.spawnSync([command, 'available'], { stdout: 'ignore', stderr: 'ignore' }).exitCode === 0;
       } catch {
         return false; // no launcher at all
       }
     };
+    const androidAvailable = () => launcherAvailable('android-emulator');
+    const iosAvailable = () => launcherAvailable('ios-simulator');
     const writeCodex = (path: string, command: string) =>
       Effect.try({
         try: () => {
@@ -122,6 +124,7 @@ export class AgentSettingsConfigService extends Context.Service<
             'token-efficiency': efficient,
             'no-token-efficiency': !efficient,
             android: opts.android ?? false,
+            ios: opts.ios ?? false,
             companions: companions.length > 0,
             'code-mode': setting(home, 'code_mode') === true, // the Sign-ins page
             'code-index': setting(home, 'code_index') !== false, // on unless the owner turned it off
@@ -184,6 +187,7 @@ export class AgentSettingsConfigService extends Context.Service<
         if (command === 'notes' && rest.length === 1) {
           yield* writeNotes(rest[0] ?? '', homedir(), {
             android: androidAvailable(),
+            ios: iosAvailable(),
             companions: companions(),
           }).pipe(Effect.orDie);
           return 0;

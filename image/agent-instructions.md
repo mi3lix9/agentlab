@@ -46,6 +46,21 @@ see theirs.
 
 <!-- /android -->
 
+<!-- ios -->
+
+### You have an iOS simulator: test iPhone apps on it
+
+- `ios-simulator start` boots an iPhone (the first boot builds a translation cache: a few minutes) and waits for the
+  home screen; `ios-simulator stop` shuts it down, `ios-simulator status` tells you its state.
+  It stops by itself after about 30 minutes without use.
+- `ios-simulator screenshot out.png` saves what is on screen; look at it to see the result.
+- `ios-simulator x86sim <args>` is the whole x86sim CLI on that phone: `install app.ipa`, `launch <bundle-id>`,
+  `tap X Y`, `type TEXT`, `swipe ...`, `openurl URL`, `listapps`, `logs <bundle-id>`; `ios-simulator x86sim --help`
+  lists the rest.
+- The phone's data lives in your home; `ios-simulator wipe` starts it from a clean phone.
+
+<!-- /ios -->
+
 <!-- companions -->
 
 ### Your companions: you can change them

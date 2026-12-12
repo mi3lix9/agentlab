@@ -147,6 +147,14 @@ test('the android section is kept only when enabled', () => {
   expect(text('.config/agent/environment.md')).toBe('top\nAndroid\nend\n');
 });
 
+test('the ios section is kept only when enabled', () => {
+  const opts = instructions('top\n<!-- ios -->\niOS\n<!-- /ios -->\nend\n');
+  writeNotes('example', home, opts);
+  expect(text('.config/agent/environment.md')).toBe('top\nend\n');
+  writeNotes('example', home, { ...opts, ios: true });
+  expect(text('.config/agent/environment.md')).toBe('top\niOS\nend\n');
+});
+
 test('the code-mode section follows the owner setting the Accounts app writes', () => {
   const opts = instructions('top\n<!-- code-mode -->\nUse the code tool\n<!-- /code-mode -->\nend\n');
   writeNotes('example', home, opts);

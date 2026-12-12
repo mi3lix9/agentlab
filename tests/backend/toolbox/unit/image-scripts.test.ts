@@ -523,3 +523,83 @@ test.skipIf(!gcc)('a crashing emulator exits at once without a core', () => {
   expect(out.signal).toBe('SIGSEGV');
   expect(readdirSync(dir).filter((f) => f.startsWith('core'))).toEqual([]);
 });
+
+// `ios-simulator` over a fake x86sim AppImage that keeps the phone's state in files.
+const FAKE_X86SIM = `#!/bin/sh
+s="$IOS_FAKE_STATE"
+[ "$1" = --phone ] && shift 2
+case "$1 $2" in
+  "device list") [ -f "$s/device" ] && echo "device-a64-iphone  iPhone 18 Pro  iphone" ;;
+  "device create") echo "$4" >"$s/device" ;;
+  "device delete") rm -f "$s/device" "$s/on" ;;
+  "start "*) touch "$s/on"; run="$IOS_FAKE_HOME/var/run-a64-iphone"; mkdir -p "$run"; sleep 300 >/dev/null 2>&1 & echo $! >"$run/mtlvk.pid"; echo "booting (pid $!)" ;;
+  "stop "*) rm -f "$s/on"; kill "$(cat "$IOS_FAKE_HOME/var/run-a64-iphone/mtlvk.pid")" ;;
+  "wait home") [ -f "$s/on" ] ;;
+  "screenshot "*) echo png >"$2" ;;
+  *) echo "fake: $*" ;;
+esac
+`;
+
+function ios(args: string[], env: Record<string, string> = {}): Ran {
+  const state = join(dir, 'state');
+  mkdirSync(state, { recursive: true });
+  const app = join(dir, 'x86sim.AppImage');
+  executable(app, FAKE_X86SIM);
+  mkdirSync(join(dir, 'x86sim', 'runtimes', 'rt'), { recursive: true });
+  mkdirSync(join(dir, 'x86sim', 'applesim'), { recursive: true });
+  return run(['bash', join(IMAGE, 'ios-simulator'), ...args], {
+    PATH,
+    HOME: dir,
+    IOS_ENABLED: '1',
+    IOS_RUNTIME: 'rt',
+    IOS_X86SIM: app,
+    IOS_X86SIM_HOME: join(dir, 'x86sim'),
+    IOS_FAKE_STATE: state,
+    IOS_FAKE_HOME: join(dir, 'x86sim'),
+    XDG_RUNTIME_DIR: dir,
+    ...env,
+  });
+}
+
+test('ios-simulator is unavailable until the cluster, the AppImage, the runtime and applesim are there', () => {
+  expect(ios(['available']).code).toBe(0);
+  expect(ios(['available'], { IOS_ENABLED: '' }).stdout).toBe('');
+  expect(ios(['status'], { IOS_ENABLED: '' }).stdout).toContain('iOS is turned off');
+  expect(ios(['status'], { IOS_X86SIM: join(dir, 'none') }).stdout).toContain('x86sim is not installed');
+  expect(ios(['status'], { IOS_RUNTIME: 'gone' }).stdout).toContain('runtime gone is missing');
+  rmSync(join(dir, 'x86sim', 'applesim'), { recursive: true });
+  const out = run(['bash', join(IMAGE, 'ios-simulator'), 'status'], {
+    PATH,
+    HOME: dir,
+    IOS_ENABLED: '1',
+    IOS_RUNTIME: 'rt',
+    IOS_X86SIM: join(dir, 'x86sim.AppImage'),
+    IOS_X86SIM_HOME: join(dir, 'x86sim'),
+  });
+  expect(out.stdout).toContain('applesim is missing');
+  expect(out.code).toBe(0);
+});
+
+test('ios-simulator starts a phone, shows its state and stops it', () => {
+  expect(ios(['status']).stdout.trim()).toBe('off');
+  const started = ios(['start']);
+  expect(started.code).toBe(0);
+  expect(started.stdout).toContain('ready: iphone');
+  expect(ios(['status']).stdout.trim()).toBe('running: iphone');
+  expect(existsSync(join(dir, '.local', 'state', 'ios-used'))).toBe(true); // the reaper's mark
+  expect(ios(['stop']).stdout.trim()).toBe('stopped');
+  expect(ios(['status']).stdout.trim()).toBe('off');
+});
+
+test('ios-simulator takes a screenshot and passes other commands to x86sim', () => {
+  const shot = join(dir, 'x.png');
+  expect(ios(['screenshot', shot]).code).toBe(0);
+  expect(readFileSync(shot, 'utf8')).toBe('png\n');
+  expect(ios(['x86sim', 'tap', '1', '2']).stdout.trim()).toBe('fake: tap 1 2');
+});
+
+test('ios-simulator refuses to start when unavailable', () => {
+  const out = ios(['start'], { IOS_ENABLED: '' });
+  expect(out.code).toBe(1);
+  expect(out.stderr).toContain('iOS simulator unavailable');
+});

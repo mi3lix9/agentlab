@@ -26,7 +26,7 @@ ARG TTYD_VERSION
 # The ISO week agentctl builds in: a new week fetches the system packages below afresh (gh, Chrome, Docker, fixes).
 ARG REFRESH
 
-# Base and dev tools, gh, the browser stack, and the Android emulator's runtime libraries (SDK comes from the host).
+# Base and dev tools, gh, the browser stack, the Android emulator's runtime libraries (SDK comes from the host) and the iOS simulator's (x86sim comes from the host).
 RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}" \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -36,7 +36,8 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
       iputils-ping dnsutils netcat-openbsd postgresql-client redis-tools sqlite3 \
       xvfb x11vnc novnc websockify fonts-liberation fonts-noto-color-emoji fonts-noto-cjk \
       libpulse0 libgl1 libegl1 libgbm1 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxdamage1 libxrandr2 \
-      libxkbfile1 libasound2 libdbus-1-3 libbsd0 \
+      libxkbfile1 libasound2t64 libdbus-1-3 libbsd0 \
+      libvulkan1 mesa-vulkan-drivers libglvnd0 libxext6 libx11-6 openssl iproute2 \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
       -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
@@ -83,7 +84,7 @@ RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rt
 
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
- && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian bookworm stable" \
+ && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian trixie stable" \
       > /etc/apt/sources.list.d/docker.list \
  && apt-get update && apt-get install -y --no-install-recommends \
       docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras \
@@ -101,8 +102,9 @@ RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
 
 # Agent user, rootless-Docker id ranges, docker group, sudo rule, runtime dir; interactive bash loads load-env.sh.
 RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
- && install -d -o agent -g agent /workspace /home/linuxbrew /usr/local/lib/agent-shims \
- && install -d -m 755 /etc/agent /etc/claude-code /opt/android-sdk \
+ && install -d -o agent -g agent /workspace /home/linuxbrew /home/agent/.local/share/x86sim /usr/local/lib/agent-shims \
+ && chown agent:agent /home/agent/.local /home/agent/.local/share \
+ && install -d -m 755 /etc/agent /etc/claude-code /opt/android-sdk /opt/ios \
  && install -d -o agent -g agent -m 700 /run/user/1000 /run/agent \
  && echo 'agent:100000:65536' > /etc/subuid && echo 'agent:100000:65536' > /etc/subgid \
  && usermod -aG docker agent \
@@ -120,7 +122,7 @@ COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
 COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
-     image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
+     image/android-emulator image/adb image/ios-simulator image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/

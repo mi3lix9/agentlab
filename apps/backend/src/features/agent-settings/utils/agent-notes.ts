@@ -113,6 +113,7 @@ export function modelNotes(view: ModelsView | undefined): string {
 
 export interface NotesOptions {
   android?: boolean;
+  ios?: boolean;
   companions?: readonly string[];
   instructions?: string;
 }
