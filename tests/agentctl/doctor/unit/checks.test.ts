@@ -38,6 +38,37 @@ describe('DoctorHost', () => {
     expect(got['os']?.message).toBe('OS: Debian GNU/Linux 13 (trixie)');
   });
 
+  describe('the iOS simulator', () => {
+    async function ios(enabled: boolean, present: string[], dri: string[] = []): Promise<Record<string, Check>> {
+      const cfg = resolve(BASE, { ios__enabled: enabled });
+      const c = new Checks();
+      const { host: svc } = doctorWith({
+        util: { exists: (p) => Effect.succeed(present.includes(p)), list: () => Effect.succeed(dri) },
+      });
+      await Effect.runPromise(svc.ios(cfg, c));
+      return byId(c.items);
+    }
+    const shared = '/srv/agentlab/shared/ios';
+    const all = [`${shared}/x86sim.AppImage`, `${shared}/applesim`, `${shared}/runtimes/ios-27.2-24B8117-arm64`];
+
+    test('nothing is checked while it is off', async () => {
+      expect(await ios(false, [])).toEqual({});
+    });
+
+    test('missing shared assets point to agentctl ios install', async () => {
+      const got = await ios(true, [all[0] ?? '']);
+      expect([got['ios-assets']?.ok, got['ios-assets']?.fix]).toEqual([false, 'agentctl ios install']);
+      expect(got['ios-assets']?.message).toContain('applesim, runtimes/ios-27.2-24B8117-arm64');
+      expect((await ios(true, all))['ios-assets']?.ok).toBe(true);
+    });
+
+    test('it says which GPU path agents get', async () => {
+      expect((await ios(true, all))['ios-gpu']?.message).toContain('CPU');
+      expect((await ios(true, all, ['renderD128']))['ios-gpu']?.message).toContain('DRI render node');
+      expect((await ios(true, [...all, '/dev/nvidia0']))['ios-gpu']?.message).toContain('NVIDIA');
+    });
+  });
+
   test('kernel thresholds for Sysbox', async () => {
     expect((await host(ubuntu, '5.15.0'))['kernel']?.severity).toBe('warning');
     expect((await host(ubuntu, '5.10.0'))['kernel']?.severity).toBe('error');

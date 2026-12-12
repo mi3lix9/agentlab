@@ -152,6 +152,7 @@ describe('Config', () => {
       'storage',
       'limits',
       'android',
+      'ios',
       'backups',
       'companions',
       'data',
@@ -367,6 +368,22 @@ describe('Migration (config)', () => {
     const cfg = resolve(BASE, { backups__enabled: false });
     expect(at(json(cfg), 'backups', 'enabled')).toBe(false);
     expect(problems(BASE, { backups__enabled: 'no' })).toContain('[backups] enabled must be true or false');
+  });
+
+  test('the iOS simulator is off with a default runtime, and its section is checked', () => {
+    expect(resolve().ios).toEqual({ enabled: false, runtime: 'ios-27.2-24B8117-arm64' });
+    const cfg = resolve(BASE, { ios__enabled: true, ios__runtime: 'ios-26.0-23A344-arm64' });
+    expect(cfg.ios).toEqual({ enabled: true, runtime: 'ios-26.0-23A344-arm64' });
+    expect(problems(BASE, { ios__enabled: 'yes' })).toContain('[ios] enabled must be true or false');
+    expect(problems(BASE, { ios__runtime: 7 })).toContain('[ios] runtime must be a runtime folder name');
+    expect(problems(BASE, { ios__runtime: '../x' })).toContain('[ios] runtime must be a runtime folder name');
+    expect(problems(BASE, { ios__nope: 1 })).toContain("[ios] unknown key 'nope'");
+  });
+
+  test('the install steps are told whether iOS is on and which runtime', () => {
+    const vars = (c: config.Cluster) => install.stepEnv(c, '/etc/agentlab/cluster.toml');
+    expect(vars(resolve())).toMatchObject({ AGENTLAB_IOS: '', AGENTLAB_IOS_RUNTIME: 'ios-27.2-24B8117-arm64' });
+    expect(vars(resolve(BASE, { ios__enabled: true }))['AGENTLAB_IOS']).toBe('1');
   });
 
   test('extra stacks', () => {

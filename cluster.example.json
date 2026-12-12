@@ -114,6 +114,10 @@
     "enabled": true,
     "system_image": "system-images;android-35;google_apis;x86_64"
   },
+  "ios": {
+    "enabled": false,
+    "runtime": "ios-27.2-24B8117-arm64"
+  },
   "backups": {
     "enabled": true,
     "keep_days": 14,

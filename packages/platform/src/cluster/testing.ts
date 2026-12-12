@@ -64,6 +64,7 @@ export function exampleCluster(): ClusterJson {
     },
     limits: { total_memory: '96g', host_reserve: '4g', throttle: { agent_gb: 12, pool_gb: 96, io_psi_max: 25 } },
     android: { enabled: true, system_image: 'system-images;android-35;google_apis;x86_64' },
+    ios: { enabled: false, runtime: 'ios-27.2-24B8117-arm64' },
     backups: { enabled: true, keep_days: 14, time: '03:30' },
     alerts: { watchdog_log: '' },
     companions: [

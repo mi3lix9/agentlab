@@ -162,6 +162,18 @@ describe('Answers', () => {
     expect((await ask({}, true, ['1', 'nope', 'me@example.com', '', '']))[0].admin).toBe('me@example.com');
   });
 
+  test('iOS is off unless asked, by flag, and lands in cluster.toml', async () => {
+    const admin = { admin: 'me@example.com' };
+    expect((await ask(admin))[0].ios).toBe(false);
+    expect((await ask({ ...admin, ios: true }))[0].ios).toBe(true);
+    const cfg = (a: Answers) => resolve(toml.tomlText(a), tmpdir());
+    expect(cfg((await ask(admin))[0]).ios.enabled).toBe(false);
+    expect(cfg((await ask({ ...admin, ios: true }))[0]).ios).toEqual({
+      enabled: true,
+      runtime: 'ios-27.2-24B8117-arm64',
+    });
+  });
+
   test('Android only where KVM is', async () => {
     expect((await ask({ admin: 'me@example.com' }, false, [], { ...MACHINE, kvm: true }))[0].android).toBe(true);
     expect((await ask({ admin: 'me@example.com' }))[0].android).toBe(false);

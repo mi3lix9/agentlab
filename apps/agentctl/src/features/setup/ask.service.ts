@@ -162,6 +162,7 @@ export class SetupAskService extends Context.Service<SetupAskService, SetupAsk>(
         a.android =
           flags.android ??
           (machine.kvm && (yield* ask.yes('Add the Android emulator (needs about 5 GB)?', machine.kvm)));
+        a.ios = flags.ios ?? (yield* ask.yes('Add the iOS simulator (needs about 35 GB and an Xcode.xip)?', false));
         a.deploy = flags.deploy || 'compose';
         a.isolation = flags.isolation || (machine.wsl ? 'unconfined' : 'sysbox');
         a.name = flags.name || machine.name;

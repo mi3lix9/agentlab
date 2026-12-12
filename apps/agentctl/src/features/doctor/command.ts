@@ -158,6 +158,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
           yield* health.checks(cfg, c);
         }
         yield* host.android(cfg, c);
+        yield* host.ios(cfg, c);
         yield* storage.volumes(cfg, c);
         yield* network.access(cfg, c);
         yield* hostAgent.checks(cfg, c);

@@ -40,6 +40,7 @@ export const tomlText = (a: Answers): string => {
   }
   if (a.storage !== 'shared') lines.push('', '[storage]', `mode = ${q(a.storage)}`);
   if (a.android) lines.push('', '[android]', 'enabled = true');
+  if (a.ios) lines.push('', '[ios]', 'enabled = true');
   if (a.reach === 'me') {
     lines.push(
       '',
@@ -64,6 +65,6 @@ export const summary = (a: Answers): string[] => {
     `reach: ${REACH[a.reach]}`,
     `address: ${a.domain}${a.hub_domain && a.reach !== 'me' ? `, dashboard ${a.hub_domain}` : ''}`,
     `agents: ${a.agents.map(([, id]) => id).join(', ')} for ${people.join(', ')}`,
-    `storage: ${a.storage}; Android: ${a.android ? 'yes' : 'no'}; isolation: ${a.isolation}`,
+    `storage: ${a.storage}; Android: ${a.android ? 'yes' : 'no'}; iOS: ${a.ios ? 'yes' : 'no'}; isolation: ${a.isolation}`,
   ];
 };

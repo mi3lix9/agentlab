@@ -6,7 +6,7 @@ import { LABEL } from '@agentlab/core/name-rules';
 import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { person } from '@agentlab/core/person-rules';
 import { sizeOf } from '@agentlab/core/size-rules';
-import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
+import { ClusterChannel, DEFAULT_IOS_RUNTIME, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
 
@@ -235,6 +235,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   },
   limits: { total_memory: '96g', host_reserve: 'auto', throttle_io_psi_max: 25 },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
+  ios: { enabled: false, runtime: DEFAULT_IOS_RUNTIME },
   backups: { enabled: true, keep_days: 14, time: '03:30' },
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
@@ -280,6 +281,7 @@ const SECTIONS = new Set([
   'storage',
   'limits',
   'android',
+  'ios',
   'backups',
   'alerts',
   'cloudflare',
@@ -720,6 +722,12 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   }
   const limits = section(raw['limits'] ?? {}, 'limits', problems);
   const android = section(raw['android'] ?? {}, 'android', problems);
+  const ios = section(raw['ios'] ?? {}, 'ios', problems);
+  if (typeof ios['enabled'] !== 'boolean') problems.push('[ios] enabled must be true or false');
+  // the runtime is a folder name under shared/ios/runtimes, so it can't name a path
+  if (typeof ios['runtime'] !== 'string' || !/^[\w][\w.-]*$/.test(ios['runtime'])) {
+    problems.push('[ios] runtime must be a runtime folder name, e.g. "ios-27.2-24B8117-arm64"');
+  }
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
   const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
   const watchdogLog = str(alerts['watchdog_log']);
@@ -1032,6 +1040,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
+    ios: { enabled: ios['enabled'] === true, runtime: str(ios['runtime']) },
     backups: {
       enabled: backups['enabled'] as boolean,
       keep_days: backups['keep_days'] as number,

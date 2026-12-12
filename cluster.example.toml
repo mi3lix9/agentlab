@@ -124,6 +124,10 @@ owner = "sara@example.com"
 enabled = true # Android emulator on demand (needs /dev/kvm: bare metal or nested virt)
 system_image = "system-images;android-35;google_apis;x86_64"
 
+[ios]
+enabled = false # iOS Simulator per agent (x86sim; about 35 GB, needs an Xcode.xip: `agentctl ios install`); uses an NVIDIA, Intel or AMD GPU when there is one, else the CPU
+runtime = "ios-27.2-24B8117-arm64" # its folder under <data>/shared/ios/runtimes
+
 [backups]
 enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way
 keep_days = 14

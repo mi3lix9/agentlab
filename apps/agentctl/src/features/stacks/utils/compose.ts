@@ -7,10 +7,20 @@ import * as release from './layout.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 
 // What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back) and the
-// group id of kvm (null without it).
+// group id of kvm (null without it), and the GPU the iOS simulator can use (empty unless [ios] is on).
 export interface Reads {
   images: Record<PinnedImage, string>;
   kvm: number | null;
+  gpu: Gpu;
+}
+
+// What of the host's GPU an agent gets: render nodes (any vendor), /dev/udmabuf (Intel/AMD share frames through it), and
+// NVIDIA's device nodes and driver libraries (from its CDI spec); all empty means the image renders on the CPU.
+export interface Gpu {
+  render: string[];
+  udmabuf: boolean;
+  nvidiaDevices: string[];
+  nvidiaFiles: string[];
 }
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped

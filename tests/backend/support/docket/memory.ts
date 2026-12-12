@@ -104,6 +104,7 @@ export function clusterOf(
     },
     limits: { total_memory: '', host_reserve: '', throttle: { agent_gb: 0, pool_gb: 0, io_psi_max: 0 } },
     android: { enabled: false, system_image: '' },
+    ios: { enabled: false, runtime: '' },
     backups: { enabled: false, keep_days: 7, time: '03:00' },
     alerts: { watchdog_log: '' },
     companions: [],

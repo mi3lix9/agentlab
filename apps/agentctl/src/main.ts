@@ -117,6 +117,7 @@ export const CLI: Command = {
         { flag: '--allow-domains', kind: 'value', help: 'also let everyone at these email domains sign in' },
         { flag: '--storage', kind: 'value', choices: ['shared', 'per-person'] },
         { flag: '--android', kind: 'toggle' },
+        { flag: '--ios', kind: 'toggle', help: 'the iOS simulator (about 35 GB, needs an Xcode.xip)' },
         { flag: '--deploy', kind: 'value', choices: ['compose', 'coolify'] },
         {
           flag: '--network',
@@ -544,6 +545,7 @@ const setupFlags = (args: Args): Flags => ({
   allow_domains: args.value('allow_domains'),
   storage: args.value('storage'),
   android: args.toggle('android'),
+  ios: args.toggle('ios'),
   deploy: args.value('deploy'),
   isolation: args.value('isolation'),
   name: args.value('name'),

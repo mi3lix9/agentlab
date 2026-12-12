@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { accountProblem, CHAT_APPS } from '@agentlab/core/chat-apps';
 import { CHANNEL_ID } from '@agentlab/core/names';
 
+// The x86sim runtime [ios] names by default: its folder under <data>/shared/ios/runtimes.
+export const DEFAULT_IOS_RUNTIME = 'ios-27.2-24B8117-arm64';
+
 export const AUTH_MODES = ['cloudflare-access', 'tailscale', 'tinyauth', 'none'] as const;
 export const INGRESSES = ['cloudflared', 'tailscale', 'public', 'loopback'] as const;
 
@@ -119,6 +122,10 @@ export const ClusterJson = z.object({
     throttle: z.object({ agent_gb: z.number(), pool_gb: z.number(), io_psi_max: z.number() }),
   }),
   android: z.object({ enabled: z.boolean(), system_image: z.string() }),
+  // x86sim iOS Simulator per agent; runtime = its folder under shared/ios/runtimes
+  ios: z
+    .object({ enabled: z.boolean(), runtime: z.string() })
+    .default({ enabled: false, runtime: DEFAULT_IOS_RUNTIME }),
   backups: z.object({ enabled: z.boolean(), keep_days: z.number().int(), time: z.string() }),
   // the out-of-band watchdog's log (a Windows host's freeze watchdog), whose firings the watcher reports; '' none
   alerts: z.object({ watchdog_log: z.string() }).default({ watchdog_log: '' }),

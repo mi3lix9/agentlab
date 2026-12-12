@@ -283,6 +283,109 @@ describe('Rendering', () => {
     expect(strings(svc['volumes']).some((v) => v.endsWith(':/opt/android-sdk:ro'))).toBe(true);
   });
 
+  describe('the iOS simulator', () => {
+    const on = resolve(BASE, { ios__enabled: true });
+    const none: render.Reads['gpu'] = { render: [], udmabuf: false, nvidiaDevices: [], nvidiaFiles: [] };
+    const svcOf = (cfg: config.Cluster, gpu: render.Reads['gpu']) => {
+      const first = cfg.agents[0];
+      if (!first) throw new Error('no agent');
+      return rec(at(render.agent(cfg, { images: pinned.images, kvm: null, gpu }, first), 'services', 'agent'));
+    };
+    const ASSETS = [
+      '/srv/agentlab/shared/ios/x86sim.AppImage:/opt/ios/x86sim.AppImage:ro',
+      '/srv/agentlab/shared/ios/applesim:/home/agent/.local/share/x86sim/applesim:ro',
+      '/srv/agentlab/shared/ios/devicemodels:/home/agent/.local/share/x86sim/devicemodels:ro',
+      '/srv/agentlab/agents/sara/ios-runtime:/home/agent/.local/share/x86sim/runtimes/ios-27.2-24B8117-arm64',
+    ];
+    const iosDevices = (svc: Rec) => strings(svc['devices']).filter((d) => d !== '/dev/fuse' && d !== '/dev/net/tun');
+
+    test('NVIDIA: its devices, its libraries read-only, and the render node', () => {
+      const svc = svcOf(on, {
+        render: ['/dev/dri/renderD128'],
+        udmabuf: false,
+        nvidiaDevices: ['/dev/nvidia0', '/dev/nvidiactl'],
+        nvidiaFiles: ['/usr/lib/x86_64-linux-gnu/libcuda.so.550.54', '/usr/lib/x86_64-linux-gnu/libnvidia-ml.so'],
+      });
+      expect(iosDevices(svc)).toEqual(['/dev/dri/renderD128', '/dev/nvidia0', '/dev/nvidiactl']);
+      const mounts = [
+        ...ASSETS,
+        '/usr/lib/x86_64-linux-gnu/libcuda.so.550.54:/opt/ios/nvidia/libcuda.so.550.54:ro',
+        '/usr/lib/x86_64-linux-gnu/libnvidia-ml.so:/opt/ios/nvidia/libnvidia-ml.so:ro',
+      ];
+      for (const m of mounts) expect(strings(svc['volumes'])).toContain(m);
+      expect(svc['tmpfs']).toEqual(['/run/user/1000:uid=1000,gid=1000,mode=700']);
+      expect(svc['shm_size']).toBe('2gb');
+      expect(at(svc, 'environment', 'IOS_ENABLED')).toBe('1');
+      expect(at(svc, 'environment', 'IOS_RUNTIME')).toBe('ios-27.2-24B8117-arm64');
+    });
+
+    test('Intel or AMD: the render node and udmabuf', () => {
+      const svc = svcOf(on, { ...none, render: ['/dev/dri/renderD128', '/dev/dri/renderD129'], udmabuf: true });
+      expect(iosDevices(svc)).toEqual(['/dev/dri/renderD128', '/dev/dri/renderD129', '/dev/udmabuf']);
+      expect(strings(svc['volumes']).filter((v) => v.includes('/opt/ios/nvidia'))).toEqual([]);
+      for (const m of ASSETS) expect(strings(svc['volumes'])).toContain(m);
+    });
+
+    test('no GPU: no GPU devices, still the assets, tmpfs and env', () => {
+      const svc = svcOf(on, none);
+      expect(iosDevices(svc)).toEqual([]);
+      for (const m of ASSETS) expect(strings(svc['volumes'])).toContain(m);
+      expect(svc['tmpfs']).toEqual(['/run/user/1000:uid=1000,gid=1000,mode=700']);
+      expect(svc['shm_size']).toBe('2gb');
+      expect(rec(svc['environment'])).toMatchObject({ IOS_ENABLED: '1', IOS_RUNTIME: 'ios-27.2-24B8117-arm64' });
+    });
+
+    test('off: nothing of it, even with a GPU', () => {
+      const svc = svcOf(resolve(), { ...none, render: ['/dev/dri/renderD128'], udmabuf: true });
+      expect(JSON.stringify(svc)).not.toMatch(/ios|x86sim|udmabuf|renderD|run\/user/i);
+      expect(svc['shm_size']).toBe('1gb');
+      expect(svc).not.toHaveProperty('tmpfs');
+    });
+
+    test('the render service reads the GPU only when iOS is on', () => {
+      const live = utilWith();
+      const util = utilWith({
+        list: (dir) => Effect.succeed(dir === '/dev/dri' ? ['card0', 'renderD128', 'renderD129'] : []),
+        exists: (p) => Effect.succeed(['/dev/udmabuf', '/dev/nvidia0', '/dev/nvidiactl'].includes(p)),
+        readText: (p) =>
+          p === '/etc/cdi/nvidia.yaml'
+            ? Effect.succeed('  - hostPath: /usr/lib/libcuda.so.1\n  - hostPath: /dev/nvidia0\n')
+            : live.readText(p),
+      });
+      const rendering = StacksRenderService.make(util, StacksPinsService.make(util));
+      expect(Effect.runSync(rendering.reads(on)).gpu).toEqual({
+        render: ['/dev/dri/renderD128', '/dev/dri/renderD129'],
+        udmabuf: true,
+        nvidiaDevices: ['/dev/nvidia0', '/dev/nvidiactl'],
+        nvidiaFiles: ['/usr/lib/libcuda.so.1'],
+      });
+      expect(Effect.runSync(rendering.reads(resolve())).gpu).toEqual(none);
+    });
+
+    test('the CDI spec yields the libraries to mount, not devices or other files', () => {
+      const spec = [
+        'containerEdits:',
+        '  mounts:',
+        '  - hostPath: /usr/lib/x86_64-linux-gnu/libcuda.so.550.54.14',
+        '    containerPath: /usr/lib/x86_64-linux-gnu/libcuda.so.550.54.14',
+        '  - hostPath: "/usr/lib/x86_64-linux-gnu/libnvidia-ml.so"',
+        "  - hostPath: '/usr/lib/libEGL_nvidia.so.0'",
+        '  - hostPath: /usr/bin/nvidia-smi',
+        '  - hostPath: /lib/firmware/nvidia/550.54.14/gsp_ga10x.bin',
+        '  - hostPath: /usr/lib/libsomething.sock',
+        '  deviceNodes:',
+        '  - hostPath: /dev/nvidia0',
+        '    path: /dev/nvidia0',
+      ].join('\n');
+      expect(render.nvidiaFilesOf(spec)).toEqual([
+        '/usr/lib/x86_64-linux-gnu/libcuda.so.550.54.14',
+        '/usr/lib/x86_64-linux-gnu/libnvidia-ml.so',
+        '/usr/lib/libEGL_nvidia.so.0',
+      ]);
+      expect(render.nvidiaFilesOf(undefined)).toEqual([]);
+    });
+  });
+
   test('tinyauth runs before the gate', () => {
     const c = resolve(
       `${BASE.replace('mode = "cloudflare-access"', 'mode = "tinyauth"')}

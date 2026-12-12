@@ -6,7 +6,7 @@ import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { sizeBytes, Util, type UtilApi } from '@/core/util.ts';
 import { SetupPreflightService, type SetupPreflight } from '@/features/setup/index.ts';
-import type { Checks } from '@/features/stacks/index.ts';
+import { StacksRenderService, type Checks, type StacksRender } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
 import { DoctorWslService, type DoctorWsl } from './wsl.service.ts';
@@ -24,6 +24,8 @@ export interface DoctorHost {
   readonly sysbox: (c: Checks) => Effect.Effect<void, Fails>;
   // /dev/kvm and the Android SDK, when [android] is enabled
   readonly android: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  // the iOS simulator's shared assets and the GPU path agents get, when [ios] is enabled
+  readonly ios: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
 }
 
 export class DoctorHostService extends Context.Service<DoctorHostService, DoctorHost>()(
@@ -35,6 +37,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
     wsl: DoctorWsl,
     storage: DoctorStorage,
     preflight: SetupPreflight,
+    stacksRender: StacksRender,
   ): DoctorHost {
     const hostChecks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* hosting() {
@@ -170,13 +173,40 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
-    return { hostChecks, prerequisites, docker, sysbox, android };
+    const ios = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+      Effect.gen(function* simulating() {
+        if (!cfg.ios.enabled) return;
+        const dir = `${cfg.data}/shared/ios`;
+        const missing: string[] = [];
+        for (const rel of ['x86sim.AppImage', 'applesim', `runtimes/${cfg.ios.runtime}`]) {
+          if (!(yield* util.exists(`${dir}/${rel}`))) missing.push(rel);
+        }
+        c.add(
+          'ios-assets',
+          missing.length === 0,
+          missing.length
+            ? `iOS simulator files missing in ${dir}: ${missing.join(', ')}`
+            : `iOS simulator files in ${dir}`,
+          'agentctl ios install',
+        );
+        const gpu = yield* stacksRender.gpu();
+        const path = gpu.nvidiaDevices.length
+          ? gpu.nvidiaFiles.length
+            ? 'NVIDIA'
+            : 'NVIDIA devices, but no /etc/cdi/nvidia.yaml libraries (nvidia-ctk cdi generate): the agent falls back to its render node or the CPU'
+          : gpu.render.length
+            ? 'DRI render node'
+            : 'CPU (no GPU found)';
+        c.add('ios-gpu', true, `iOS simulator GPU path: ${path}`, '');
+      });
+
+    return { hostChecks, prerequisites, docker, sysbox, android, ios };
   }
 
   static layer: Layer.Layer<
     DoctorHostService,
     never,
-    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService
+    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService | StacksRenderService
   > = Layer.effect(
     DoctorHostService,
     Effect.gen(function* made() {
@@ -187,6 +217,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
           yield* DoctorWslService,
           yield* DoctorStorageService,
           yield* SetupPreflightService,
+          yield* StacksRenderService,
         ),
       );
     }),

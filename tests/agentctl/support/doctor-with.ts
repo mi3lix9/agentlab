@@ -26,6 +26,7 @@ import {
 import type { SetupPreflight } from '#agentctl/src/features/setup/index.ts';
 import {
   StacksPinsService,
+  StacksRenderService,
   type StacksCoolifyService,
   type StacksDeployService,
   type StacksHealthService,
@@ -122,7 +123,14 @@ export function doctorWith(parts: DoctorParts = {}) {
   const probe: DoctorProbe = { ...DoctorProbeService.make(util, wslhost, disks), ...parts.probe };
   const wsl = DoctorWslService.make(util, wslhost);
   const storage = DoctorStorageService.make(util, probe, disks, images, convert, sets);
-  const host = DoctorHostService.make(util, probe, wsl, storage, preflight);
+  const host = DoctorHostService.make(
+    util,
+    probe,
+    wsl,
+    storage,
+    preflight,
+    StacksRenderService.make(util, StacksPinsService.make(util)),
+  );
   const safeguards = DoctorSafeguardsService.make(util, probe, { ...Lock.make(), ...parts.lock }, deps);
   const network = DoctorNetworkService.make(util, probe, deploy, pins, net.api, net.permissions, net.setup, net.checks);
   const stacks = DoctorStacksService.make(

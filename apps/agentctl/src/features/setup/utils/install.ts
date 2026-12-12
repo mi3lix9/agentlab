@@ -33,6 +33,8 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_HUB_PORT: String(cfg.auth.hub_port),
     AGENTLAB_ANDROID: cfg.android.enabled ? '1' : '',
     AGENTLAB_SYSTEM_IMAGE: cfg.android.system_image,
+    AGENTLAB_IOS: cfg.ios.enabled ? '1' : '',
+    AGENTLAB_IOS_RUNTIME: cfg.ios.runtime,
     AGENTLAB_MEMORY_MAX: String(total),
     AGENTLAB_MEMORY_HIGH: String(Math.max(total - 2 * 2 ** 30, Math.floor(total * 0.9))),
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',

@@ -1,5 +1,5 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}: the pure rendering is
-// utils/render.ts; this reads what it needs off the machine (the pinned images, the kvm group) and writes the files.
+// utils/render.ts; this reads what it needs off the machine (the pinned images, the kvm group, the GPU) and writes the files.
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
 import type { AgentCfg, Cluster, CompanionCfg } from '@/core/config.ts';
@@ -7,11 +7,13 @@ import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from 
 import type { Doc } from '@/core/utils/yaml.ts';
 import { StacksPinsService, type StacksPins } from './pins.service.ts';
 import * as render from './utils/render.ts';
-import type { Reads } from './utils/compose.ts';
+import type { Gpu, Reads } from './utils/compose.ts';
 
 export interface StacksRender {
-  // what rendering reads off the machine: the images the stacks run and the kvm group's id
+  // what rendering reads off the machine: the images the stacks run, the kvm group's id and the GPU for iOS
   reads(cfg: Cluster): Effect.Effect<Reads>;
+  // the GPU this host offers an agent: render nodes, udmabuf, NVIDIA's devices and the libraries its CDI spec lists
+  gpu(): Effect.Effect<Gpu>;
   // the group id of kvm, or null without it
   kvmGid(): Effect.Effect<number | null>;
   core(cfg: Cluster): Effect.Effect<Doc & { services: Record<string, Doc> }>;
@@ -31,15 +33,39 @@ export interface StacksRender {
   writeRendered(cfg: Cluster, plan: Plan): Effect.Effect<string[], Failed | TimeoutExpired>;
 }
 
+const NO_GPU: Gpu = { render: [], udmabuf: false, nvidiaDevices: [], nvidiaFiles: [] };
+const NVIDIA_DEVICES = [
+  '/dev/nvidia0',
+  '/dev/nvidiactl',
+  '/dev/nvidia-uvm',
+  '/dev/nvidia-uvm-tools',
+  '/dev/nvidia-modeset',
+];
+
 export class StacksRenderService extends Context.Service<StacksRenderService, StacksRender>()(
   'agentlab/stacks/StacksRenderService',
 ) {
   static make(util: UtilApi, pins: StacksPins): StacksRender {
     const kvmGid = (): Effect.Effect<number | null> => Effect.map(util.readText('/etc/group'), render.kvmGidOf);
 
+    const gpu = (): Effect.Effect<Gpu> =>
+      Effect.gen(function* reading() {
+        const present = yield* Effect.forEach(NVIDIA_DEVICES, (p) => util.exists(p));
+        return {
+          render: (yield* util.list('/dev/dri')).filter((n) => n.startsWith('renderD')).map((n) => `/dev/dri/${n}`),
+          udmabuf: yield* util.exists('/dev/udmabuf'),
+          nvidiaDevices: NVIDIA_DEVICES.filter((_, i) => present[i]),
+          nvidiaFiles: render.nvidiaFilesOf(yield* util.readText('/etc/cdi/nvidia.yaml')),
+        };
+      });
+
     const reads = (cfg: Cluster): Effect.Effect<Reads> =>
       Effect.gen(function* reading() {
-        return { images: yield* pins.images(cfg), kvm: yield* kvmGid() };
+        return {
+          images: yield* pins.images(cfg),
+          kvm: yield* kvmGid(),
+          gpu: cfg.ios.enabled ? yield* gpu() : NO_GPU,
+        };
       });
 
     const allFiles = (cfg: Cluster): Effect.Effect<Map<string, string>> =>
@@ -47,6 +73,7 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
 
     return {
       reads,
+      gpu,
       kvmGid,
       core: (cfg) => Effect.map(reads(cfg), (r) => render.core(cfg, r)),
       edgeService: (cfg) => Effect.map(reads(cfg), (r) => render.edgeService(cfg, r)),
