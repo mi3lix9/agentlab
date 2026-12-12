@@ -8,7 +8,17 @@ import type { Cluster } from '@/core/config.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import { Failed, Plan, REPO, Util, type UtilApi } from '@/core/util.ts';
 import { cloneRuntime } from './utils/clone.ts';
-import { buildOf, cloneOf, goldenOf, MIN_PYTHON, pathsOf, pythonVersion, simboxPin, tooOld } from './utils/ios.ts';
+import {
+  buildOf,
+  cloneOf,
+  goldenOf,
+  MIN_PYTHON,
+  pathsOf,
+  pythonVersion,
+  simboxPin,
+  tooOld,
+  x86simPin,
+} from './utils/ios.ts';
 
 const HOURS = 3600;
 
@@ -35,8 +45,11 @@ export class IosInstallService extends Context.Service<IosInstallService, IosIns
         if (opts.xip !== null && !(yield* util.exists(opts.xip))) {
           return yield* new Failed(`${opts.xip} does not exist`);
         }
-        const sha = simboxPin(yield* util.readText(join(root, 'versions.json')));
-        if (!sha) return yield* new Failed(`${root}/versions.json has no builds.simbox commit`);
+        const versions = yield* util.readText(join(root, 'versions.json'));
+        const sha = simboxPin(versions);
+        const tag = x86simPin(versions);
+        if (!sha || !tag)
+          return yield* new Failed(`${root}/versions.json needs builds.simbox (a commit) and builds.x86sim`);
         yield* Effect.sync(() => {
           mkdirSync(p.root, { recursive: true, mode: 0o755 });
           mkdirSync(p.home, { recursive: true, mode: 0o700 }); // the Apple sign-in lives here
@@ -64,8 +77,8 @@ export class IosInstallService extends Context.Service<IosInstallService, IosIns
 
         // 2. the x86sim engine, as simbox installs it, copied where agents mount it
         if (!(yield* util.isFile(p.appimage))) {
-          yield* util.say('installing the x86sim engine');
-          yield* util.run([join(p.venv, 'bin', 'simbox'), 'engine', 'install', '--backend', 'x86sim'], {
+          yield* util.say(`installing the x86sim engine ${tag}`);
+          yield* util.run([join(p.venv, 'bin', 'simbox'), 'engine', 'install', '--backend', 'x86sim', '--tag', tag], {
             env: { ...process.env, SIMBOX_HOME: p.simbox },
             timeout: 1800,
             capture: false,

@@ -51,15 +51,17 @@ export const pythonVersion = (out: string): [number, number] | undefined => {
 export const tooOld = ([major, minor]: [number, number]): boolean =>
   major < MIN_PYTHON[0] || (major === MIN_PYTHON[0] && minor < MIN_PYTHON[1]);
 
-// The simbox commit versions.json pins under builds (a commit, so a rebuild of the agent image is never needed: the
-// image doesn't read it).
-export const simboxPin = (text: string | undefined): string | undefined => {
+// What versions.json pins under builds: simbox's commit and the x86sim release it installs (the image reads neither, so
+// a change never needs an image rebuild). Undefined when missing or malformed.
+const pin = (text: string | undefined, key: string, shape: RegExp): string | undefined => {
   if (text === undefined) return undefined;
   const got: unknown = JSON.parse(text);
   const builds = typeof got === 'object' && got !== null ? (got as { builds?: Record<string, unknown> }).builds : {};
-  const sha = builds?.['simbox'];
-  return typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
+  const value = builds?.[key];
+  return typeof value === 'string' && shape.test(value) ? value : undefined;
 };
+export const simboxPin = (text: string | undefined): string | undefined => pin(text, 'simbox', /^[0-9a-f]{40}$/);
+export const x86simPin = (text: string | undefined): string | undefined => pin(text, 'x86sim', /^v\d+\.\d+\.\d+$/);
 
 // Filesystems where `cp --reflink` shares the data instead of copying it.
 export const COW = ['btrfs', 'xfs'];

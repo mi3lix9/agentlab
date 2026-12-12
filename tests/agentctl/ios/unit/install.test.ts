@@ -95,7 +95,7 @@ describe('agentctl ios install', () => {
     const got = lines(h);
     expect(got).toContain(`python3 -m venv ${p.venv}`);
     expect(got).toContain(`${p.venv}/bin/pip install --quiet git+https://github.com/anshpay/simbox@${SHA}`);
-    const engine = h.calls.findIndex((c) => c.slice(1).join(' ') === 'engine install --backend x86sim');
+    const engine = h.calls.findIndex((c) => c.slice(1).join(' ') === 'engine install --backend x86sim --tag v0.12.8');
     expect(h.opts[engine]?.env?.['SIMBOX_HOME']).toBe(p.simbox);
     expect(got).toContain(`install -m 0755 ${p.simbox}/engine/x86sim/current/x86sim.AppImage ${p.appimage}`);
     expect(got).toContain(`${p.appimage} ctl xip applesim ${xip}`);
