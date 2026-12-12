@@ -741,6 +741,21 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
 
 Agent links are always `https://<domain>/...`; to open a specific agent, `https://<domain>/_agentlab/view/<id>?next=<path>`.
 
+## iOS Simulator
+
+An agent can run an iOS Simulator the way it runs the Android emulator, driven by [simbox](https://github.com/anshpay/simbox)
+and its x86sim engine (any NVIDIA, Intel or AMD GPU, else the CPU).
+
+1. Set `[ios] enabled = true` in `cluster.toml` (`runtime` defaults to `ios-27.2-24B8117-arm64`), then `agentctl install`
+   (its `ios` step makes `/dev/udmabuf` usable under Sysbox and writes NVIDIA's CDI spec when `nvidia-ctk` is there).
+2. `agentctl ios install [--xip PATH] [--runtime NAME]` installs simbox (pinned in `versions.json`, in a venv on the host),
+   the engine, Apple's simulator parts and the runtime. Pass `--xip` with your own `Xcode.xip`, or leave it out to sign in
+   with an Apple ID at the terminal. It is safe to rerun and skips what is there.
+3. `agentctl apply` gives every agent its clone of the runtime and the mounts.
+
+Agentlab never distributes Apple software: each owner brings their own Xcode or Apple ID, and Apple's licence applies to
+what they download. simbox is licensed for non-commercial use only.
+
 ## Code layout
 
 One workspace (`packages/*`, `apps/*`); a package is code with its own isolated logic that more than one app uses,
@@ -829,6 +844,11 @@ tests/
 <agent dir>                         home/ workspace/ linuxbrew/ — <data>/agents/<id> (shared) or <data>/people/<person>/<id>
                                     (per-person); cluster.json agents[].path is the resolved host path, use it everywhere
 <data>/shared/android-sdk/          one Android SDK + system image, mounted read-only into every agent
+<data>/shared/ios/                  iOS Simulator host files (`agentctl ios install`): x86sim.AppImage, applesim/, devicemodels/ and
+                                    runtimes/<runtime>/ (the golden runtime, never mounted); simbox/ (its venv) and x86sim-home/
+                                    (the Apple sign-in, root only) stay on the host
+<agent dir>/ios-runtime/            the agent's own copy-on-write clone of the golden runtime (`cp -a --reflink=auto`: a full
+                                    ~27 GB copy on a filesystem that can't share data); `agentctl apply` makes it
 <data>/volumes/<name>/              a [volumes.<name>] without its own source, mounted into the agents it names
 <data>/companions/<name>/           a companion's data (companion.db, heartbeat, settings); removed ones in .removed/
 <data>/files/<id>/                  the agent's file manager config and database

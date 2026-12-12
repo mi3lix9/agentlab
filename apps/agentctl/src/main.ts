@@ -13,6 +13,7 @@ import { CodeIndexLayer } from '@/features/code-index/index.ts';
 import { CompanionsCommand } from '@/features/companions/command.ts';
 import { CompanionsLayer } from '@/features/companions/index.ts';
 import { DepsLayer } from '@/features/deps/index.ts';
+import { IosInstallService, IosLayer } from '@/features/ios/index.ts';
 import { DoctorCommand } from '@/features/doctor/command.ts';
 import { DoctorLayer } from '@/features/doctor/index.ts';
 import { HostAgentAccountsService, HostAgentEnsureService, HostAgentLayer } from '@/features/host-agent/index.ts';
@@ -81,7 +82,7 @@ const appLayer = Layer.mergeAll(
   Layer.provideMerge(UpdatesCommand.layer),
   Layer.provideMerge(ApplyLayer),
   Layer.provideMerge(Layer.mergeAll(SafeguardsLayer, StatusLayer, UpdatesLayer)),
-  Layer.provideMerge(Layer.mergeAll(CodeIndexLayer, CompanionsLayer, SetupLayer, StorageLayer)),
+  Layer.provideMerge(Layer.mergeAll(CodeIndexLayer, CompanionsLayer, IosLayer, SetupLayer, StorageLayer)),
   Layer.provideMerge(
     Layer.mergeAll(AgentsLayer, BackupsLayer, DepsLayer, HostAgentLayer, NetworkLayer, PrivilegesLayer, SecretsLayer),
   ),
@@ -272,6 +273,28 @@ export const CLI: Command = {
         },
       },
     },
+    ios: {
+      help: 'the iOS Simulator ([ios] enabled = true): its host files, then `agentctl apply` gives every agent a runtime',
+      sub: {
+        install: {
+          help: "install simbox, x86sim and the iOS runtime (needs your own Xcode.xip or Apple ID; Apple's software is never distributed)",
+          opts: [
+            {
+              flag: '--xip',
+              kind: 'value',
+              metavar: 'PATH',
+              help: 'take the simulator parts from this Xcode.xip (or Xcode.app); default: sign in with an Apple ID',
+            },
+            {
+              flag: '--runtime',
+              kind: 'value',
+              metavar: 'NAME',
+              help: 'the runtime to fetch (default [ios] runtime, e.g. ios-27.2-24B8117-arm64)',
+            },
+          ],
+        },
+      },
+    },
     backup: {
       help: 'backups of T3 chats, companion databases, queues and the config',
       sub: {
@@ -430,6 +453,7 @@ export const CHANGES = new Set([
   'channel',
   'update',
   'install',
+  'ios',
   'backup',
   'cloudflare',
   'host-agent',
@@ -714,6 +738,13 @@ export const dispatch = (args: Args, argv: string[]) =>
         archive,
       );
       return result(removed);
+    }
+    if (cmd === 'ios') {
+      const done = yield* (yield* IosInstallService).install(cfg, {
+        xip: args.value('xip'),
+        runtime: args.value('runtime'),
+      });
+      return result(done);
     }
     if (cmd === 'install') {
       const only = args.list('only');
