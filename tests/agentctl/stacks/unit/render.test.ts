@@ -284,6 +284,63 @@ describe('Rendering', () => {
     expect(strings(svc['volumes']).some((v) => v.endsWith(':/opt/android-sdk:ro'))).toBe(true);
   });
 
+  test('gpu = true gives that agent the NVIDIA driver, the others nothing', () => {
+    const c = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'));
+    const host = new Set(['/dev/nvidia0', '/dev/nvidiactl', '/dev/nvidia-uvm', '/usr/bin/nvidia-smi']);
+    for (const [name] of render.NVIDIA_LIBS) host.add(`/usr/lib/x86_64-linux-gnu/lib${name}.so.610.57.04`);
+    const live = utilWith();
+    const withGpu = utilWith({
+      readText: (path) =>
+        path === '/proc/driver/nvidia/version'
+          ? Effect.succeed('NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  610.57.04  Release Build\n')
+          : live.readText(path),
+      exists: (path) => Effect.succeed(host.has(path)),
+    });
+    const rendering = StacksRenderService.make(withGpu, StacksPinsService.make(withGpu));
+    const [sara, omar] = c.agents;
+    if (!sara || !omar) throw new Error('no agents');
+    const svc = rec(at(Effect.runSync(rendering.agent(c, sara)), 'services', 'agent'));
+    const devices = strings(svc['devices']);
+    for (const d of ['/dev/nvidia0', '/dev/nvidiactl', '/dev/nvidia-uvm']) expect(devices).toContain(d);
+    expect(devices).not.toContain('/dev/nvidia1'); // only the nodes the host has
+    const volumes = strings(svc['volumes']);
+    expect(volumes).toContain('/usr/lib/x86_64-linux-gnu/libcuda.so.610.57.04:/usr/local/nvidia/lib/libcuda.so.1:ro');
+    expect(volumes).toContain(
+      '/usr/lib/x86_64-linux-gnu/libnvidia-nvvm.so.610.57.04:/usr/local/nvidia/lib/libnvidia-nvvm.so.4:ro',
+    );
+    expect(volumes).toContain('/usr/bin/nvidia-smi:/usr/local/bin/nvidia-smi:ro');
+    expect(volumes.filter((v) => v.includes('nvidia')).every((v) => v.endsWith(':ro'))).toBe(true);
+    expect(at(svc, 'environment', 'LD_LIBRARY_PATH')).toBe('/usr/local/nvidia/lib');
+    expect(at(svc, 'environment', 'AGENTLAB_GPU')).toBe('610.57.04');
+    const other = rec(at(Effect.runSync(rendering.agent(c, omar)), 'services', 'agent'));
+    expect(strings(other['devices']).some((d) => d.includes('nvidia'))).toBe(false);
+    expect(strings(other['volumes']).some((v) => v.includes('nvidia'))).toBe(false);
+    expect(at(other, 'environment', 'LD_LIBRARY_PATH')).toBeUndefined();
+  });
+
+  test('gpu = true on a host without an NVIDIA driver renders no GPU', () => {
+    const c = resolve(BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = true'));
+    const live = utilWith();
+    const none = utilWith({
+      readText: (path) => (path === '/proc/driver/nvidia/version' ? Effect.succeed(undefined) : live.readText(path)),
+    });
+    const rendering = StacksRenderService.make(none, StacksPinsService.make(none));
+    const sara = c.agents[0];
+    if (!sara) throw new Error('no agent');
+    const svc = rec(at(Effect.runSync(rendering.agent(c, sara)), 'services', 'agent'));
+    expect(strings(svc['devices']).some((d) => d.includes('nvidia'))).toBe(false);
+    expect(at(svc, 'environment', 'AGENTLAB_GPU')).toBeUndefined();
+  });
+
+  test('gpu must be a boolean', () => {
+    const text = BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\ngpu = "yes"');
+    expect(problems(text)).toContain('gpu must be true or false');
+    expect(render.nvidiaVersionOf(undefined)).toBeNull();
+    expect(render.nvidiaVersionOf('NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.54.14  Thu Feb 22\n')).toBe(
+      '550.54.14',
+    );
+  });
+
   test('tinyauth runs before the gate', () => {
     const c = resolve(
       `${BASE.replace('mode = "cloudflare-access"', 'mode = "tinyauth"')}

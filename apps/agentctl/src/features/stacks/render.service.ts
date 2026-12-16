@@ -7,7 +7,7 @@ import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from 
 import type { Doc } from '@/core/utils/yaml.ts';
 import { StacksPinsService, type StacksPins } from './pins.service.ts';
 import * as render from './utils/render.ts';
-import type { Reads } from './utils/compose.ts';
+import type { Nvidia, Reads } from './utils/compose.ts';
 
 export interface StacksRender {
   // what rendering reads off the machine: the images the stacks run and the kvm group's id
@@ -37,9 +37,30 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
   static make(util: UtilApi, pins: StacksPins): StacksRender {
     const kvmGid = (): Effect.Effect<number | null> => Effect.map(util.readText('/etc/group'), render.kvmGidOf);
 
+    // The host's NVIDIA driver, read only when an agent asks for the GPU.
+    const nvidia = (): Effect.Effect<Nvidia | null> =>
+      Effect.gen(function* readingNvidia() {
+        const version = render.nvidiaVersionOf(yield* util.readText('/proc/driver/nvidia/version'));
+        if (!version) return null;
+        const devices: string[] = [];
+        for (const d of render.NVIDIA_DEVICES) if (yield* util.exists(d)) devices.push(d);
+        const libs: Nvidia['libs'] = [];
+        for (const [name, so] of render.NVIDIA_LIBS) {
+          for (const dir of render.NVIDIA_LIB_DIRS) {
+            const host = `${dir}/lib${name}.so.${version}`;
+            if (!(yield* util.exists(host))) continue;
+            libs.push({ host, soname: `lib${name}.so.${so ?? version}` });
+            break;
+          }
+        }
+        const smi = (yield* util.exists('/usr/bin/nvidia-smi')) ? '/usr/bin/nvidia-smi' : null;
+        return { version, devices, libs, smi };
+      });
+
     const reads = (cfg: Cluster): Effect.Effect<Reads> =>
       Effect.gen(function* reading() {
-        return { images: yield* pins.images(cfg), kvm: yield* kvmGid() };
+        const gpu = cfg.agents.some((a) => a.gpu);
+        return { images: yield* pins.images(cfg), kvm: yield* kvmGid(), nvidia: gpu ? yield* nvidia() : null };
       });
 
     const allFiles = (cfg: Cluster): Effect.Effect<Map<string, string>> =>

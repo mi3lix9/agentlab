@@ -122,6 +122,8 @@ export class AgentSettingsConfigService extends Context.Service<
             'token-efficiency': efficient,
             'no-token-efficiency': !efficient,
             android: opts.android ?? false,
+            gpu: opts.gpu ?? false,
+            'no-gpu': !(opts.gpu ?? false),
             companions: companions.length > 0,
             'code-mode': setting(home, 'code_mode') === true, // the Sign-ins page
             'code-index': setting(home, 'code_index') !== false, // on unless the owner turned it off
@@ -184,6 +186,7 @@ export class AgentSettingsConfigService extends Context.Service<
         if (command === 'notes' && rest.length === 1) {
           yield* writeNotes(rest[0] ?? '', homedir(), {
             android: androidAvailable(),
+            gpu: Boolean(process.env['AGENTLAB_GPU']), // agentctl sets it for an agent with gpu = true
             companions: companions(),
           }).pipe(Effect.orDie);
           return 0;

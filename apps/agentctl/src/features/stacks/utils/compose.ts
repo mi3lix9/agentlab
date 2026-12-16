@@ -7,10 +7,20 @@ import * as release from './layout.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 
 // What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back) and the
-// group id of kvm (null without it).
+// group id of kvm (null without it), and the NVIDIA driver an agent with gpu = true gets (null without one).
 export interface Reads {
   images: Record<PinnedImage, string>;
   kvm: number | null;
+  nvidia?: Nvidia | null;
+}
+
+// The host's NVIDIA driver as a container sees it: its device nodes, its user-space libraries (each mounted at its
+// soname, since a bind mount can't make the .so.1 symlinks) and nvidia-smi. CDI's hooks can't run under Sysbox.
+export interface Nvidia {
+  version: string;
+  devices: string[];
+  libs: { host: string; soname: string }[];
+  smi: string | null;
 }
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped

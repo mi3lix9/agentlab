@@ -91,6 +91,7 @@ id = "sara"
 owner = "sara@example.com"
 memory = "16g" # optional overrides: memory, cpus, hostname, image
 # color = "teal"                   # the hub's colour for this agent: green, pink, violet, amber, sky, red, teal or indigo
+# gpu = true                       # the host's NVIDIA GPU (device nodes and driver libraries); apply again after a driver upgrade
 
 [[agents]]
 id = "sara-mobile" # one person can own several agents; they pick on the menu

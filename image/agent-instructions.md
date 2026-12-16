@@ -25,7 +25,14 @@ see theirs.
   `localhost:5432`.
 - Run the repo's own setup (databases, Redis and similar) as its docs describe.
 - Clean up afterwards: `docker compose down -v`.
+<!-- no-gpu -->
 - No GPU. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+<!-- /no-gpu -->
+<!-- gpu -->
+- You have the host's NVIDIA GPU (`nvidia-smi`): CUDA, NVENC and NVDEC work, the driver's libraries are on
+  `LD_LIBRARY_PATH`. Use it for heavy work: `h264_nvenc`/`hevc_nvenc` instead of `libx264` (with an ffmpeg built with
+  NVENC), CUDA wheels for PyTorch. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+<!-- /gpu -->
   Big installs, builds and test runs may wait a little before they start; that's normal.
 
 <!-- android -->
@@ -158,7 +165,9 @@ alone and read back as a result, and keep your own context for the thinking that
   `worktree`, or `t3 thread start --worktree <base> --branch <name>`. Only without T3 make one by hand
   (`git worktree add /workspace/worktrees/<repo>/<name> <branch>`) and remove it when you are done (`git worktree remove`).
 - Run `git worktree prune` only from inside this container, never with the repository opened from another path.
+<!-- no-gpu -->
 - This machine has no GPU: install PyTorch's CPU build (the default here; never `--index-url` a CUDA wheel index).
+<!-- /no-gpu -->
 - Put a task's scratch files (renders, downloads, clones, QA runs) in `~/work/<task>`, never in a new folder directly in
   your home, which your owner browses. Delete what you no longer need from it when the task ends.
 

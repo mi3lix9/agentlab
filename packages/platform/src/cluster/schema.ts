@@ -20,6 +20,7 @@ export const Agent = z.object({
   subnet: z.string(),
   pair_host: z.string(), // '' = app pairing unavailable
   color: z.string(),
+  gpu: z.boolean().optional(), // true: the host's NVIDIA GPU (its device nodes and driver libraries)
 });
 export type Agent = z.infer<typeof Agent>;
 

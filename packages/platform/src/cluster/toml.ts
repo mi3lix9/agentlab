@@ -158,7 +158,7 @@ export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
-const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color']);
+const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color', 'gpu']);
 const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
 
 const T3_FRONTEND_HTTPS_PORT = 8444; // Tailscale ingress: beside the hub's 8443
@@ -929,6 +929,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     if (color && !(COLORS as readonly string[]).includes(color)) {
       problems.push(`${where} (${aid}): color ${repr(color)} must be one of ${COLORS.join(', ')}`);
     }
+    if (entry['gpu'] !== undefined && typeof entry['gpu'] !== 'boolean') {
+      problems.push(`${where} (${aid}): gpu must be true or false`);
+    }
     let unit: string;
     let path: string;
     if (st['mode'] === 'per-person') {
@@ -952,6 +955,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       subnet: '',
       pair_host: pairHost,
       color,
+      ...(entry['gpu'] === true ? { gpu: true } : {}),
     });
   });
   const hubPublish = isInt(hub['publish']) ? hub['publish'] : 0;
