@@ -119,7 +119,8 @@ export function task(t: TaskBrief): string {
   const priv = inChannel && chat.isGuest(c.channel) ? [toPrivate(who)] : []; // a guest mention may move to a DM
   if (t.guest && t.direct) {
     const inPrivate = inChannel && chat.guestPrivate(c.channel);
-    return p + groupRules(box, t.guest, t.owner, t.channels, { private: priv, inPrivate });
+    const dm = chat.isDm(c.channel);
+    return p + groupRules(box, t.guest, t.owner, t.channels, { private: priv, inPrivate, dm });
   }
   if (t.guest) return p + colleagueRules(box, t.guest, t.owner, t.channels, Boolean(t.approved), priv);
   const then = inChannel ? 'Messages to this channel go at once; anywhere else' : 'Everything';

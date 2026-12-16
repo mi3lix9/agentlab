@@ -176,9 +176,13 @@ export function groupRules(
   guest: string,
   owner: string,
   channels: Channels,
-  opts: { private?: readonly string[]; inPrivate?: boolean } = {},
+  opts: { private?: readonly string[]; inPrivate?: boolean; dm?: boolean } = {},
 ): string {
-  const there = opts.inPrivate ? 'in a private chat with someone' : `in a group ${owner} added you to`;
+  const there = opts.dm
+    ? 'in a direct message to you'
+    : opts.inPrivate
+      ? 'in a private chat with someone'
+      : `in a group ${owner} added you to`;
   return (
     `\n\n## Your reply\n${guest} asked this ${there}. Your reply is posted word for word in this thread, for` +
     ' everyone in it, when you send it with "to": "thread": the answer, readable on its own, not how you' +

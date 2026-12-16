@@ -101,6 +101,35 @@ test("a colleague writing privately opens a case of two topics in the owner's ch
   expect(copyState(task, '60')).toBe('copied');
 });
 
+test("with colleagues' DMs private, a colleague's DM opens no case and nothing reaches the owner's chat", async () => {
+  setSettings({ mode: 'tag', access: ['3003'], colleague_dms_private: true });
+  await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: ALEX, mid: 60 });
+  const task = onlyTask();
+  expect(machine.party(task)).toEqual({ kind: 'colleague', user: '3003' });
+  expect(task.case).toBeUndefined();
+  expect(mirror.follows(task)).toBe(false);
+  expect(topics().filter(([ch]) => ch === Number(OWNER))).toEqual([]);
+  expect(sent(api, Number(OWNER))).toEqual([]);
+  expect(t3log.started[0]?.[2]).toContain('asked this in a direct message to you');
+  // a follow-up in the same thread opens no case late either
+  await feed(
+    message('and per year?', { chat: priv(3003), frm: ALEX, mid: 61, message_thread_id: Number(task.thread_ts) }),
+  );
+  expect(onlyTask().case).toBeUndefined();
+  expect(sent(api, Number(OWNER))).toEqual([]);
+});
+
+test("with colleagues' DMs private, an approval still reaches the owner", async () => {
+  setSettings({ mode: 'tag', access: ['3003'], colleague_dms_private: true });
+  await say('drop the staging table', { chat: priv(3003), frm: ALEX, mid: 60 });
+  const task = onlyTask();
+  api.calls.length = 0;
+  await agentSends(task, [{ type: 'approval', action: 'Drop the staging table', details: 'orders_staging' }]);
+  const cards = sent(api).filter(([, p]) => body(p).includes('Approve?'));
+  expect(cards).toHaveLength(1);
+  expect(cards[0]?.[1]['chat_id']).toBe(Number(OWNER));
+});
+
 test('what is said in the thread afterwards is copied in order and edits follow', async () => {
   await say('Hi, how many trees offset 1 MW?', { chat: priv(3003), frm: ALEX, mid: 60 });
   const task = onlyTask();

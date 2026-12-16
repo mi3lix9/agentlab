@@ -79,7 +79,7 @@ export async function start(
   // the channels it may post in: this conversation's app only (an answer goes back where it was asked)
   const member = chat.channels().filter((c) => c.member && chat.keyOf(c.id) === chat.keyOf(channel));
   const asker = chat.name(guest || owner);
-  const direct = Boolean(guest) && chat.groupDirect(channel);
+  const direct = Boolean(guest) && chat.staysThere(channel, config.colleagueDmsPrivate());
   let prompt = briefs.task({
     ask,
     owner: conversation.owner,
@@ -114,7 +114,7 @@ export async function start(
   task.model = tier;
   machine.beginTurn(task, machine.isColleague(task) ? 'colleague' : 'owner', 'thread', guest || '');
   let opening: z.input<typeof Opening> | null = null;
-  if (machine.isColleague(task) && !chat.groupDirect(channel)) {
+  if (machine.isColleague(task) && !chat.staysThere(channel, config.colleagueDmsPrivate())) {
     const threaded = !elsewhere && threadTs !== triggerTs;
     const before = threaded ? msgs.filter((m) => Number(m.ts) < Number(triggerTs) && !lead.includes(m)) : [];
     const trigger = msgs.find((m) => m.ts === triggerTs);

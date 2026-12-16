@@ -260,6 +260,12 @@ export function groupDirect(channel: string | null | undefined): boolean {
   return (!isDm(channel) && featureOn(keyOf(channel), 'group_direct')) || guestPrivate(channel);
 }
 
+// A colleague's ask that stays where it was asked, with no case in the owner's private chat: groupDirect, or a DM to
+// the bot while the owner keeps colleagues' DMs private (config colleague_dms_private, passed as dmsPrivate).
+export function staysThere(channel: string | null | undefined, dmsPrivate: boolean): boolean {
+  return groupDirect(channel) || (Boolean(channel) && dmsPrivate && isDm(channel ?? ''));
+}
+
 // A chat the app only answers in as a guest (Telegram guest mode); false where the app has none.
 export function isGuest(channel: string): boolean {
   return on(channel).isGuest(channel);

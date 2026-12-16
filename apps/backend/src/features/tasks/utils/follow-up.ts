@@ -114,7 +114,8 @@ export async function followUp(
   if (other && answer === null && !task.case && machine.party(task).kind === 'owner') {
     const startedBy = task.audit?.by;
     // a review a colleague asked for (never in a group whose asks stay in it)
-    if (startedBy && !isOwner(startedBy) && !chat.groupDirect(ch)) await cases.openLate(task, who, text);
+    if (startedBy && !isOwner(startedBy) && !chat.staysThere(ch, config.colleagueDmsPrivate()))
+      await cases.openLate(task, who, text);
   }
   const typed = !decision && !check; // someone wrote it
   if (task.case && (place === 'thread' || place === 'source') && typed && answer === null) {

@@ -184,6 +184,9 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
 
   const autoRetry = (): boolean => api.setting('auto_retry') === true;
 
+  // A colleague's DM to the bot stays there: answered in it, never a case in the owner's private chat (hub setting).
+  const colleagueDmsPrivate = (): boolean => api.setting('colleague_dms_private') === true;
+
   const org = (): string => text('org') || 'the company';
 
   const defaultProject = (): string => text('default_project') || '/workspace';
@@ -289,6 +292,7 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     hasAccess,
     giveAccess,
     autoRetry,
+    colleagueDmsPrivate,
     org,
     defaultProject,
     replaceChannel,

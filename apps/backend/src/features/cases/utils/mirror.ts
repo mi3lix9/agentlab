@@ -78,7 +78,7 @@ const clearing = new Set<string>(); // tasks whose old copies are being deleted 
 // whose asks stay in it (config.FEATURES group_direct).
 export function follows(task: Task): boolean {
   const c = task.case;
-  if (chat.groupDirect(task.channel)) return false; // a group whose asks stay in it, even a case opened before
+  if (chat.staysThere(task.channel, config.colleagueDmsPrivate())) return false; // a group whose asks stay in it, even a case opened before
   return Boolean(c?.copy && (c.copy.ch !== task.channel || c.copy.ts !== task.thread_ts));
 }
 
