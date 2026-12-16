@@ -162,7 +162,7 @@ export function settingsSchema(name: string, ownerModes: boolean): Field[] {
       key: 'colleague_dms_private',
       label: "Keep colleagues' DMs private",
       type: 'bool',
-      default: false,
+      default: true,
       when: { mode: ['tag', 'team'] },
       help: `A colleague's direct message to @${name} is answered right there and never copied to your private chat; only approvals reach you.`,
       group: 'who',

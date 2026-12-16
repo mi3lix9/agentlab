@@ -236,5 +236,6 @@ export function storedTasks(records: Record<string, Json>): void {
 // The settings are exactly `values` (every other setting at its default), as the hub's page would leave them.
 export function setSettings(values: Json): void {
   const defaults = Object.fromEntries(config.SCHEMA.map((f) => [f.key, f.default]));
-  config.setSettings({ ...defaults, ...values });
+  // the suites follow colleagues' cases in the owner's chat; the private-DM tests turn it on themselves
+  config.setSettings({ ...defaults, colleague_dms_private: false, ...values });
 }
