@@ -67,6 +67,7 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
   expect(schema.map((f) => [f['group'], f['key']])).toEqual([
     ['who', 'mode'],
     ['who', 'access'],
+    ['who', 'colleague_dms_private'],
     ['who', 'requests_channel'],
     ['reviews', 'reviews'],
     ['reviews', 'review_requests'],

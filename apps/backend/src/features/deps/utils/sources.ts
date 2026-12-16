@@ -5,6 +5,7 @@
 import {
   FEEDS,
   GRACE_MS,
+  githubHead,
   githubReleases,
   githubTag,
   newer,
@@ -102,6 +103,11 @@ export async function buildCandidate(
   if (name === 'node') return imageCandidate(src, 'node', current, now);
   if (name === 'git') return (await githubTag(src, 'git/git', current, now))?.version;
   if (name === 'ttyd') return pick(await githubReleases(src, 'tsl0922/ttyd'), current, now)?.version;
+  if (name === 'simbox') return githubHead(src, 'anshpay/simbox', current, now);
+  if (name === 'x86sim') {
+    const got = pick(await githubReleases(src, 'x86sim/x86sim'), current.replace(/^v/, ''), now);
+    return got ? `v${got.version}` : undefined;
+  }
   if (name === 'pctx') {
     const [version = ''] = current.split('@');
     const got = pick(await githubReleases(src, 'portofcontext/pctx', { asset: PCTX_ASSET }), version, now);

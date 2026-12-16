@@ -273,6 +273,25 @@ describe('images and build pins', () => {
     expect(await buildCandidate(src, 'rtk-oss', `1.4.0@sha256:${'d'.repeat(64)}`, NOW)).toBeUndefined();
   });
 
+  test('simbox moves to the newest commit past the grace, never back to an older one', async () => {
+    const commits = [
+      { sha: 'c3', commit: { committer: { date: daysAgo(1) } } },
+      { sha: 'c2', commit: { committer: { date: daysAgo(9) } } },
+      { sha: 'c1', commit: { committer: { date: daysAgo(40) } } },
+    ];
+    const src: Sources = {
+      ...sources({}),
+      fetch: (url) =>
+        Promise.resolve(
+          Response.json(url === 'https://gh.test/repos/anshpay/simbox/commits?per_page=100' ? commits : []),
+        ),
+    };
+    expect(await buildCandidate(src, 'simbox', 'c1', NOW)).toBe('c2');
+    expect(await buildCandidate(src, 'simbox', 'c2', NOW)).toBeUndefined();
+    expect(await buildCandidate(src, 'simbox', 'c3', NOW)).toBeUndefined(); // newer than the aged one: kept
+    expect(await buildCandidate(src, 'simbox', 'gone', NOW)).toBe('c2');
+  });
+
   test('every build pin in versions.json has a source that moves it on', async () => {
     const pinned = JSON.parse(readFileSync(join(REPO, 'versions.json'), 'utf8')) as {
       builds: Record<string, string>;

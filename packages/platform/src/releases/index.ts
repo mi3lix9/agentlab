@@ -164,6 +164,22 @@ export async function githubTag(
   return undefined;
 }
 
+const Commits = z.array(z.object({ sha: z.string(), commit: z.object({ committer: z.object({ date: z.string() }) }) }));
+
+// The newest commit of a repo's default branch past the grace period, for a pin by commit (simbox): undefined when
+// `current` is that commit or newer than it.
+export async function githubHead(
+  feeds: Feeds,
+  repo: string,
+  current: string,
+  now = Date.now(),
+): Promise<string | undefined> {
+  const commits = Commits.parse(await getJson(feeds, `${feeds.github}/repos/${repo}/commits?per_page=100`));
+  const aged = commits.findIndex((c) => now - Date.parse(c.commit.committer.date) >= GRACE_MS);
+  const at = commits.findIndex((c) => c.sha === current);
+  return aged >= 0 && (at < 0 || at > aged) ? commits[aged]?.sha : undefined;
+}
+
 const NodeIndex = z.array(z.object({ version: z.string(), date: z.string() }));
 
 // Node.js releases from nodejs.org's index (Docker Hub's push dates move whenever an official image is rebuilt).
