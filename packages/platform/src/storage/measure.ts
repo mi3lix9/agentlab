@@ -141,10 +141,26 @@ export function dockerDf(sh: Run = run): SystemDf | null {
   }
 }
 
+// How old the storage scan's stored bytes may be and still stand in for du over the agents' plain folders (it runs
+// every 3 h): on btrfs, du counts compressed and shared data in full, several times what the disk holds.
+const STORED_MAX_AGE_MS = 6 * 3_600_000;
+
+// The agents' total as the scan stored it (each agent's bytes, the scan's time in epoch ms) while it is fresh enough
+// to stand in for du; undefined without one.
+export function freshStored(bytes: number[], scanAtMs: number, nowMs = Date.now()): number | undefined {
+  return bytes.length && nowMs - scanAtMs <= STORED_MAX_AGE_MS ? bytes.reduce((n, b) => n + b, 0) : undefined;
+}
+
 // The pool holds its agents and the folders kept in it: those count as their own parts, so the agents' part is what
 // the pool's filesystem holds less them. A folder not moved in yet counts where it is; so does the build cache in
-// Docker's own builder, where there is no pool for it.
-export function measureParts(p: Places, sh: Run = run, mounts = MOUNTS): Partial<Record<PartKey, number>> {
+// Docker's own builder, where there is no pool for it. `stored`, when given, is what the agents' plain folders hold
+// as the scan measured it, in place of du over them.
+export function measureParts(
+  p: Places,
+  sh: Run = run,
+  mounts = MOUNTS,
+  stored?: number,
+): Partial<Record<PartKey, number>> {
   const df = dockerDf(sh);
   const pools = new Set(p.pools.map((m) => sourceOf(m, mounts)).filter(Boolean));
   const inPool = (path: string): boolean => Boolean(path) && pools.has(sourceOf(path, mounts));
@@ -163,7 +179,9 @@ export function measureParts(p: Places, sh: Run = run, mounts = MOUNTS): Partial
   out.volumes = (out.volumes ?? 0) + (df ? volumeBytes(df) : 0);
   return {
     ...out,
-    pool: Math.max(0, held - moved) + p.folders.reduce((n, f) => n + du(f, sh), 0),
+    pool:
+      Math.max(0, held - moved) +
+      (p.folders.length && stored !== undefined ? stored : p.folders.reduce((n, f) => n + du(f, sh), 0)),
     images: df ? imageBytes(df) : 0,
     logs: journalBytes(sh) + containerLogBytes(),
   };
@@ -187,6 +205,6 @@ export function diskAt(root: string): Disk | null {
 }
 
 // `at` is in the caller's unit: agentctl keeps epoch seconds (its default), the backend passes epoch ms.
-export function measure(p: Places, sh: Run = run, at = Date.now() / 1000): Budget {
-  return summarize(p.budget, measureParts(p, sh), at, diskAt(p.root));
+export function measure(p: Places, sh: Run = run, at = Date.now() / 1000, stored?: number): Budget {
+  return summarize(p.budget, measureParts(p, sh, MOUNTS, stored), at, diskAt(p.root));
 }

@@ -56,7 +56,10 @@ const docker = (cmd: string[]): Answer => {
 function gcWith(parts: Partial<StoragegcHost> = {}, answer: (cmd: string[]) => Answer = docker) {
   const util = utilWith({ run: fakeRun(answer, calls) });
   const host: StoragegcHost = {
-    ...SafeguardsStoragegcService.host(util, { budget: () => Effect.succeed(null) }),
+    ...SafeguardsStoragegcService.host(util, {
+      budget: () => Effect.succeed(null),
+      stored: () => Effect.succeed([new Map(), 0]),
+    }),
     df: Effect.succeed(df),
     budget: () => Effect.die(new Error('the budget was measured for real')),
     ...parts,
