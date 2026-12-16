@@ -231,7 +231,13 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
   static layer: Layer.Layer<
     DoctorHostService,
     never,
-    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService | SetupReadinessService | StacksRenderService
+    | Util
+    | DoctorProbeService
+    | DoctorWslService
+    | DoctorStorageService
+    | SetupPreflightService
+    | SetupReadinessService
+    | StacksRenderService
   > = Layer.effect(
     DoctorHostService,
     Effect.gen(function* made() {
