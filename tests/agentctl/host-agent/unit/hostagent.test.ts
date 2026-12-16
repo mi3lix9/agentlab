@@ -22,7 +22,16 @@ import * as config from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan, REPO, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { Checks, pins as pinned, render } from '#agentctl/src/features/stacks/index.ts';
-import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
+import {
+  BASE,
+  configOn,
+  ONE,
+  problems,
+  quiet,
+  resolve,
+  type Sections,
+  tempDir,
+} from '#tests/agentctl/support/helpers.ts';
 import { hostAgentWith, stoppedHost, type FakeHost } from '#tests/agentctl/support/hostagent.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -403,7 +412,10 @@ describe('Setup', () => {
         `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings): ` +
           `${theirs} is owned by uid ${uid}, and it takes only folders root owns`,
       );
-      expect(await run(ha.probe.foreignOwner('/var/cache/agentlab/host-agent/codebase-memory-mcp'))).toBeNull();
+      // the live cache: root's, or its user's on a rootless host agent
+      const live = '/var/cache/agentlab/host-agent/codebase-memory-mcp';
+      const owner = existsSync(live) ? statSync(live).uid : 0;
+      expect(await run(ha.probe.foreignOwner(live, owner))).toBeNull();
     } finally {
       done();
     }
@@ -705,6 +717,33 @@ describe('Setup', () => {
     const error = await failure(ha.ensure.setup(resolve(ONE), { dry: true, root: '' }));
     expect(error.message).toContain('the host agent is off');
   });
+
+  test('rootless, its folder and code index cache are handed to the user when anything there is not theirs', async () => {
+    const [d, done] = tempDir();
+    try {
+      const base = fresh(d);
+      const cfg = { ...base, host_agent: { ...base.host_agent, user: 'sara' } };
+      paths.unit = `${d}/unit`;
+      mocks();
+      let foreign = `${d}/hostagent/home/.claude/settings.json\n`;
+      const real = utilWith();
+      ha = make({
+        run: (cmd, opts) => {
+          ran.push(cmd);
+          return cmd[0] === 'find' ? Effect.succeed([0, foreign] as [number, string]) : real.run(cmd, opts);
+        },
+      });
+      await run(ha.ensure.ensure(cfg, plan(true), false));
+      const chown = ['chown', '-R', 'sara:', hostagent.folder(cfg), dirname(paths.codeIndexCache)];
+      expect(OUT.changes.some((c) => Bun.deepEquals(c.command, chown))).toBe(true);
+      quiet();
+      foreign = '';
+      await run(ha.ensure.ensure(cfg, plan(true), false));
+      expect(OUT.changes.some((c) => c.change.includes('to sara'))).toBe(false);
+    } finally {
+      done();
+    }
+  });
 });
 
 describe('Rendering', () => {
@@ -740,6 +779,40 @@ describe('Rendering', () => {
     expect(hostagent.unit(cfg)).toContain(
       'ExecStart=/usr/bin/supervisord -n -c /srv/agentlab/hostagent/supervisord.conf',
     );
+  });
+
+  test("rootless by default: as the person running sudo agentctl, else its folder's owner; root only when set", () => {
+    const asSara = configOn({ hostAgentUser: () => 'sara' });
+    const port = { host_agent__enabled: true, host_agent__port: 7181 };
+    expect(asSara.resolve(ONE, port).host_agent.user).toBe('sara');
+    expect(asSara.resolve(ONE, { ...port, host_agent__user: 'root' }).host_agent.user).toBe('');
+    expect(asSara.resolve(ONE, { ...port, host_agent__user: 'omar' }).host_agent.user).toBe('omar');
+    expect(configOn({ hostAgentUser: () => 'Odd.Name' }).resolve(ONE, port).host_agent.user).toBe(''); // root
+    const [d, done] = tempDir();
+    const sudo = process.env['SUDO_USER'];
+    try {
+      const util = utilWith();
+      const host = config.liveHost(util);
+      process.env['SUDO_USER'] = 'sara';
+      expect(host.hostAgentUser(d)).toBe('sara');
+      process.env['SUDO_USER'] = 'root';
+      expect(host.hostAgentUser('/')).toBe(''); // root's folder, root's apply
+      expect(host.hostAgentUser(`${d}/missing`)).toBe('');
+    } finally {
+      if (sudo === undefined) delete process.env['SUDO_USER'];
+      else process.env['SUDO_USER'] = sudo;
+      done();
+    }
+  });
+
+  test('it runs as root, or rootless as the user set', () => {
+    expect(hostagent.unit(on())).not.toContain('User=');
+    expect(hostagent.unit(on({ host_agent__user: 'root' }))).not.toContain('User=');
+    expect(hostagent.unit(on({ host_agent__user: 'sara' }))).toContain('\nCPUWeight=50\nUser=sara\n');
+    const port = { host_agent__enabled: true, host_agent__port: 7181 };
+    for (const bad of ['Sara', 'a b', 'x\nUser=root', 5]) {
+      expect(problems(ONE, { ...port, host_agent__user: bad })).toContain('user must be a Linux user name');
+    }
   });
 
   test("it runs in the agents' pool at half an agent's CPU weight, or the one set", () => {

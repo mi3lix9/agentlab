@@ -116,12 +116,22 @@ const liveHost = (util: UtilApi, accounts: HostAgentAccounts, pins: StacksPins):
     Effect.gen(function* refusing() {
       if (!(yield* util.exists(bin))) return '';
       const cache = env['CBM_CACHE_DIR'] ?? '';
-      const [rc, out] = yield* util.run([bin, 'config', 'get', 'auto_index'], {
+      // as whoever owns the cache: the host agent's user when it runs rootless
+      const owner = yield* Effect.sync(() => {
+        try {
+          return statSync(cache);
+        } catch {
+          return null;
+        }
+      });
+      const uid = owner?.uid ?? 0;
+      const as = uid ? ['setpriv', `--reuid=${uid}`, `--regid=${owner?.gid ?? uid}`, '--init-groups'] : [];
+      const [rc, out] = yield* util.run([...as, bin, 'config', 'get', 'auto_index'], {
         check: false,
         timeout: 60,
         env: { ...process.env, ...env },
       });
-      return rc ? codeIndexCacheProblem(cache, out, yield* foreignOwner(cache)) : '';
+      return rc ? codeIndexCacheProblem(cache, out, yield* foreignOwner(cache, uid)) : '';
     }).pipe(Effect.catch(() => Effect.succeed(''))), // timed out: the version check says so
   dockerMounts: Effect.gen(function* mounting() {
     const [rc, ids] = yield* util.run(['docker', 'ps', '-aq'], { check: false });

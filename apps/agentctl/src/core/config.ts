@@ -8,7 +8,7 @@ import {
   type CompanionState,
 } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Failed, isObject, stamp, Util, type UtilApi } from './util.ts';
 import { channelsFile, dataOf, DEFAULT_PATH, parseToml, stateFile, type Cluster } from './utils/cluster.ts';
@@ -58,6 +58,9 @@ export interface ConfigHost {
   ramBytes(): number;
   // the first part of a MagicDNS name ('box' for box.tail1234.ts.net) when this machine resolves it to the same address
   tailnetShort(domain: string): string;
+  // who the host agent runs as when [host_agent] sets no user: the person running sudo agentctl, else whoever owns its
+  // folder `folder` (so a root apply, the nightly update's, keeps it), else root ('')
+  hostAgentUser(folder: string): string;
 }
 
 export const liveHost = (util: UtilApi): ConfigHost => {
@@ -71,6 +74,19 @@ export const liveHost = (util: UtilApi): ConfigHost => {
   };
   return {
     ramBytes,
+    hostAgentUser: (folder) => {
+      const sudo = process.env['SUDO_USER'] ?? '';
+      if (sudo && sudo !== 'root') return sudo;
+      let uid = 0;
+      try {
+        uid = statSync(folder).uid;
+      } catch {
+        return '';
+      }
+      if (!uid) return '';
+      const [rc, out] = Effect.runSync(util.run(['id', '-nu', String(uid)], { check: false }));
+      return rc ? '' : out.trim();
+    },
     tailnetShort: (domain) => {
       const name = domain.toLowerCase();
       const short = name.split('.')[0] ?? '';
@@ -143,6 +159,7 @@ export class Config extends Context.Service<Config, ConfigApi>()('agentlab/Confi
             ...(channels ? { channels } : {}),
             ramBytes: () => host.ramBytes(),
             shortHost: (domain) => host.tailnetShort(domain),
+            hostAgentUser: (folder) => host.hostAgentUser(folder),
             warn: (msg) => {
               Effect.runSync(util.warn(msg));
             },

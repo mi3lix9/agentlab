@@ -270,6 +270,7 @@ export function unit(cfg: Cluster): string {
     `ExecStart=/usr/bin/supervisord -n -c ${supervisorConf(cfg)}\n` +
     `Slice=${POOL_SLICE}\n` +
     `CPUWeight=${ha.cpu_weight}\n` +
+    (ha.user ? `User=${ha.user}\n` : '') + // rootless: it and everything it starts run as this user
     'Restart=always\n' +
     'RestartSec=5\n' +
     'Nice=5\n' +

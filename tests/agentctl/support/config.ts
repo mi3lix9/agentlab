@@ -10,7 +10,7 @@ export * from '#agentctl/src/core/config.ts';
 export function plainConfig(host: Partial<ConfigHost> = {}) {
   const util = utilWith();
   // no MagicDNS lookup unless a test names one
-  const api = Config.make(util, { ...liveHost(util), tailnetShort: () => '', ...host });
+  const api = Config.make(util, { ...liveHost(util), tailnetShort: () => '', hostAgentUser: () => '', ...host });
   return {
     load: (...args: Parameters<ConfigApi['load']>) => Effect.runSync(api.load(...args)),
     loads: (...args: Parameters<ConfigApi['loads']>) => Effect.runSync(api.loads(...args)),

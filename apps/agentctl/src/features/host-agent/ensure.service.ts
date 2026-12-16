@@ -239,6 +239,19 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
           0o755,
         );
         yield* files.chmod(plan, shim, 0o755);
+        if (ha.user) {
+          // rootless: its folder and the code index cache's are the user's (files apply just wrote as root included),
+          // and the folder above the cache's is readable: codebase-memory-mcp opens each folder up to its cache
+          const cacheDir = dirname(paths.codeIndexCache);
+          yield* files.chmod(plan, dirname(cacheDir), 0o755);
+          const owned = [folder(cfg), cacheDir];
+          const [, other] = yield* util.run(['find', ...owned, '!', '-user', ha.user, '-print', '-quit'], {
+            check: false,
+          });
+          if (other.trim()) {
+            yield* plan.change(`hand ${owned.join(' and ')} to ${ha.user}`, ['chown', '-R', `${ha.user}:`, ...owned]);
+          }
+        }
         const active = start && (yield* host.active);
         // a running unit changes slice only on a stop and a start, never on a restart
         const moving = active ? !(yield* host.cgroup).startsWith(`/${POOL_SLICE}/`) : false;
