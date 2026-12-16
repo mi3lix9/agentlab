@@ -31,6 +31,7 @@ export interface Flags {
   netbird_users_group?: string | null;
   storage?: string | null;
   android?: boolean | null;
+  ios?: boolean | null;
   deploy?: string | null;
   isolation?: string | null;
   name?: string | null;
@@ -65,6 +66,7 @@ export interface Answers {
   agents: [email: string, id: string][];
   storage: string;
   android: boolean;
+  ios: boolean;
   deploy: string;
   isolation: string;
   name: string;

@@ -4,7 +4,7 @@ import { readJsonLoose, writeFileAtomic } from '@agentlab/platform/files';
 import { asRecord, pyDumps } from '@agentlab/platform/utils/json';
 import { runProgramEffect } from '@agentlab/platform/utils/process';
 import { Context, Effect, Layer } from 'effect';
-import { chmodSync, chownSync, mkdirSync, readFileSync, statSync, type Stats } from 'node:fs';
+import { chmodSync, chownSync, mkdirSync, readdirSync, readFileSync, statSync, type Stats } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { FAILED, Failed, Needs, NEEDS, OK, TimeoutExpired } from './errors.ts';
 import { fixed, g, stamp } from './utils/format.ts';
@@ -130,6 +130,8 @@ export interface UtilApi {
   loadJson(path: string): Effect.Effect<unknown>;
   readText(path: string): Effect.Effect<string | undefined>;
   exists(path: string): Effect.Effect<boolean>;
+  // the names in a folder, sorted; [] when it is missing or unreadable
+  list(path: string): Effect.Effect<string[]>;
   isDir(path: string): Effect.Effect<boolean>;
   isFile(path: string): Effect.Effect<boolean>;
   fileSize(path: string): Effect.Effect<number>;
@@ -291,6 +293,14 @@ export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
           }
         }),
       exists: (path) => Effect.sync(() => stat(path) !== undefined),
+      list: (path) =>
+        Effect.sync(() => {
+          try {
+            return readdirSync(path).sort();
+          } catch {
+            return [];
+          }
+        }),
       isDir: (path) => Effect.sync(() => stat(path)?.isDirectory() === true),
       isFile: (path) => Effect.sync(() => stat(path)?.isFile() === true),
       fileSize: (path) => Effect.sync(() => stat(path)?.size ?? 0),

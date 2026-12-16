@@ -7,11 +7,14 @@ import * as release from './layout.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 
 // What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back) and the
-// group id of kvm (null without it), and the NVIDIA driver an agent with gpu = true gets (null without one).
+// group id of kvm (null without it), the NVIDIA driver an agent with gpu = true gets (null without one), and the GPU
+// the iOS simulator can use (empty unless [ios] is on).
 export interface Reads {
   images: Record<PinnedImage, string>;
   kvm: number | null;
   nvidia?: Nvidia | null;
+  gpu: Gpu;
+  ios: boolean; // agentctl ios install's files are on the host (mounting them missing makes Docker create root folders)
 }
 
 // The host's NVIDIA driver as a container sees it: its device nodes, its user-space libraries (each mounted at its
@@ -21,6 +24,15 @@ export interface Nvidia {
   devices: string[];
   libs: { host: string; soname: string }[];
   smi: string | null;
+}
+
+// What of the host's GPU an agent gets: render nodes (any vendor), /dev/udmabuf (Intel/AMD share frames through it), and
+// NVIDIA's device nodes and driver libraries (from its CDI spec); all empty means the image renders on the CPU.
+export interface Gpu {
+  render: string[];
+  udmabuf: boolean;
+  nvidiaDevices: string[];
+  nvidiaFiles: string[];
 }
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped

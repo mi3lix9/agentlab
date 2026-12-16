@@ -39,7 +39,7 @@ export const IMAGE_FEEDS: Record<string, string> = {
   valkey: 'valkey-io/valkey',
 };
 export const PCTX_ASSET = 'pctx-x86_64-unknown-linux-gnu.tar.gz';
-// the static build: the agent image's glibc (bookworm) is older than the standard build needs
+// the static build: it runs on any glibc, whatever the agent image's base
 export const CBM_ASSET = 'codebase-memory-mcp-linux-amd64-portable.tar.gz';
 export const RTK_ASSET = 'rtk-oss-x86_64-unknown-linux-musl.tar.gz'; // the Apache-2.0 edition, a static build
 

@@ -3,6 +3,7 @@ import { agentsPort, edgeScheme, hubAddress, sharedName, t3FrontendAccess } from
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
+import { basename } from 'node:path';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import {
   agentIp,
@@ -587,6 +588,18 @@ export function kvmGidOf(groups: string | undefined): number | null {
   return line ? Number(line.split(':')[2]) : null;
 }
 
+// The driver libraries NVIDIA's CDI spec (`nvidia-ctk cdi generate`) lists as host paths: the `.so` files, not the
+// device nodes. Mounted directly, since NVIDIA's CDI hook fails under Sysbox.
+export function nvidiaFilesOf(spec: string | undefined): string[] {
+  const paths = [...(spec ?? '').matchAll(/^\s*(?:-\s+)?hostPath:\s*["']?([^"'\s]+)["']?\s*$/gm)].map(
+    (m) => m[1] ?? '',
+  );
+  return [...new Set(paths)].filter((p) => !p.startsWith('/dev/') && /\.so(\.\d+)*$/.test(p));
+}
+
+export const IOS_RUN_DIR = '/run/user/1000'; // x86sim's framebuffer ring and input sockets (the agent user's runtime dir)
+const IOS_SHARE = '/home/agent/.local/share/x86sim';
+
 function g(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(6)));
 }
@@ -673,6 +686,25 @@ export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
     if (reads.nvidia.smi) volumes.push(`${reads.nvidia.smi}:/usr/local/bin/nvidia-smi:ro`);
     env['LD_LIBRARY_PATH'] = NVIDIA_LIB_MOUNT;
     env['AGENTLAB_GPU'] = reads.nvidia.version;
+  }
+  if (cfg.ios.enabled) {
+    env['IOS_ENABLED'] = '1';
+    env['IOS_RUNTIME'] = cfg.ios.runtime;
+  }
+  // mounted once agentctl ios install has run: a missing source would be created by Docker as an empty root folder
+  if (cfg.ios.enabled && reads.ios) {
+    const shared = `${data}/shared/ios`;
+    // the golden runtime is never mounted: each agent gets its own writable clone (agentctl ios install)
+    volumes.push(
+      `${shared}/x86sim.AppImage:/opt/ios/x86sim.AppImage:ro`,
+      `${shared}/applesim:${IOS_SHARE}/applesim:ro`,
+      `${shared}/devicemodels:${IOS_SHARE}/devicemodels:ro`,
+      `${home}/ios-runtime/${cfg.ios.runtime}:${IOS_SHARE}/runtimes/${cfg.ios.runtime}`,
+      ...reads.gpu.nvidiaFiles.map((f) => `${f}:/opt/ios/nvidia/${basename(f)}:ro`),
+    );
+    devices.push(...reads.gpu.render, ...(reads.gpu.udmabuf ? ['/dev/udmabuf'] : []), ...reads.gpu.nvidiaDevices);
+    svc['tmpfs'] = [`${IOS_RUN_DIR}:uid=1000,gid=1000,mode=700`];
+    svc['shm_size'] = '2gb';
   }
   // Bind mounts, not Compose volumes: one name in every agent's stack, and writableMounts (the host agent's trust
   // rule) sees the writable ones.
