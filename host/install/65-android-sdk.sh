@@ -9,7 +9,7 @@ if [ -x "${sdk}/emulator/emulator" ] && [ -d "${image_dir}" ]; then
   ok "Android SDK in ${sdk}"
   exit 0
 fi
-# Java 17+, newest LTS first; keep in the same order as apps/agentctl/src/preflight.ts.
+# Java 17+, newest LTS first; keep in the same order as apps/agentctl/src/features/setup/utils/preflight.ts.
 jre=$(pick_package openjdk-21-jre-headless openjdk-25-jre-headless openjdk-17-jre-headless) ||
   { echo "unsupported host: apt has no Java 17+ (openjdk-21/25/17-jre-headless)"; exit 1; }
 apt_install "${jre}" unzip

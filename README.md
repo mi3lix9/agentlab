@@ -34,7 +34,8 @@
 
 ## 🤝 Share it safely
 
-- 🔐 Sign in through **Tailscale**, **Cloudflare** (only devices on your Cloudflare One client, over HTTPS with a real
+- 🔐 Sign in through **Tailscale** or **NetBird** (the network is the sign-in, and each person is their user there),
+  **Cloudflare** (only devices on your Cloudflare One client, over HTTPS with a real
   certificate and nothing to install on devices, or a sign-in page with Google, Microsoft or an email code) or a
   **Google login**.
 - 🚪 Everyone gets their own sealed-off agents: no peeking at each other's files, chats or logins.
@@ -45,7 +46,7 @@
 
 **Easiest:** give Claude Code or Codex access to the machine and say:
 
-> *Set up agentlab from https://github.com/Radwan-Albahrani/agentlab using its skill.*
+> _Set up agentlab from https://github.com/Radwan-Albahrani/agentlab using its skill._
 
 **Yourself:**
 
@@ -63,7 +64,7 @@ Ways to reach it from anywhere: [access guide](skills/agentlab/references/access
 
 - 🐧 Linux with Docker (or Windows with WSL)
 - 💾 About 12 GB RAM and 30–60 GB disk per busy agent
-- 🌐 Tailscale, Cloudflare, or a domain pointing at the machine
+- 🌐 Tailscale, NetBird, Cloudflare, or a domain pointing at the machine
 
 > 🧪 **Beta:** in daily use with Tailscale and Cloudflare. Please report what breaks.
 

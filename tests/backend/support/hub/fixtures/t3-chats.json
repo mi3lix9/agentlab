@@ -1,0 +1,120 @@
+{
+  "admin": [
+    {
+      "thread": "t1",
+      "title": "Migrate billing to the new API",
+      "project": "platform",
+      "payload": {
+        "creationSource": "user",
+        "createdBy": "user",
+        "lineage": {}
+      },
+      "runs": [["running", 1260, null]],
+      "request": ""
+    },
+    {
+      "thread": "t1a",
+      "title": "Trace the webhook retries",
+      "project": "platform",
+      "payload": {
+        "creationSource": "mcp",
+        "createdBy": "mcp",
+        "lineage": {
+          "relationshipToParent": "subagent",
+          "parentThreadId": "t1"
+        }
+      },
+      "runs": [["running", 600, null]],
+      "request": ""
+    },
+    {
+      "thread": "t1b",
+      "title": "Write the migration tests",
+      "project": "platform",
+      "payload": {
+        "creationSource": "mcp",
+        "createdBy": "mcp",
+        "lineage": {
+          "relationshipToParent": "subagent",
+          "parentThreadId": "t1"
+        }
+      },
+      "runs": [["running", 420, null]],
+      "request": ""
+    },
+    {
+      "thread": "t2",
+      "title": "Review app#11: refactor(general)",
+      "project": "platform",
+      "payload": {
+        "creationSource": "mcp",
+        "createdBy": "mcp",
+        "lineage": {}
+      },
+      "runs": [["running", 300, null]],
+      "request": ""
+    },
+    {
+      "thread": "t3",
+      "title": "Which region should staging use?",
+      "project": "infra",
+      "payload": {
+        "creationSource": "user",
+        "createdBy": "user",
+        "lineage": {}
+      },
+      "runs": [["completed", 900, 840]],
+      "request": "user_input"
+    },
+    {
+      "thread": "t4",
+      "title": "Fix the flaky login test",
+      "project": "web",
+      "payload": {
+        "creationSource": "user",
+        "createdBy": "user",
+        "lineage": {}
+      },
+      "runs": [["completed", 4000, 3100]],
+      "request": ""
+    },
+    {
+      "thread": "t5",
+      "title": "Bump dependencies",
+      "project": "web",
+      "payload": {
+        "creationSource": "user",
+        "createdBy": "user",
+        "lineage": {}
+      },
+      "runs": [["failed", 8000, 7600]],
+      "request": ""
+    }
+  ],
+  "sara": [
+    {
+      "thread": "s1",
+      "title": "Draft the quarterly report",
+      "project": "reports",
+      "payload": {
+        "creationSource": "user",
+        "createdBy": "user",
+        "lineage": {}
+      },
+      "runs": [["running", 3000, null]],
+      "request": ""
+    },
+    {
+      "thread": "s2",
+      "title": "Summarise the incident thread",
+      "project": "ops",
+      "payload": {
+        "creationSource": "mcp",
+        "createdBy": "mcp",
+        "lineage": {}
+      },
+      "runs": [["completed", 2500, 1900]],
+      "request": ""
+    }
+  ]
+}

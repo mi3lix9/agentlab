@@ -1,0 +1,109 @@
+#!/bin/bash
+# iOS Simulator on demand (x86sim: the host's AppImage, applesim and runtime clone), reaped after IOS_IDLE_MINUTES.
+#   ios-simulator start | stop | status | screenshot [OUT] | wipe | available | x86sim <args> | reap (supervisord)
+set -u
+APP=${IOS_X86SIM:-/opt/ios/x86sim.AppImage}
+X86_HOME=${IOS_X86SIM_HOME:-${HOME}/.local/share/x86sim}
+RUNTIME=${IOS_RUNTIME:-ios-27.2-24B8117-arm64}
+DEVICE=iphone
+MODEL=${IOS_MODEL:-iPhone 18 Pro}
+NVIDIA=${IOS_NVIDIA_DIR:-/opt/ios/nvidia}
+GPU_DIR=${HOME}/.cache/ios-gpu
+USED=${HOME}/.local/state/ios-used              # touched on every call
+IDLE_MINUTES=${IOS_IDLE_MINUTES:-30}
+BOOT_TIMEOUT_S=${IOS_BOOT_TIMEOUT:-900}         # the first boot builds the translation cache: minutes on a CPU
+
+why_unavailable() {
+  [[ "${IOS_ENABLED:-0}" == 1 ]] || { echo "iOS is turned off for this cluster"; return; }
+  [[ -x "${APP}" ]] || { echo "x86sim is not installed on the host yet (agentctl ios install)"; return; }
+  [[ -d "${X86_HOME}/runtimes/${RUNTIME}" ]] || { echo "the iOS runtime ${RUNTIME} is missing"; return; }
+  [[ -d "${X86_HOME}/applesim" ]] || echo "applesim is missing from the host's x86sim data"
+}
+
+available() { [[ -z "$(why_unavailable)" ]]; }
+
+# NVIDIA's userspace comes from the host as versioned files: Vulkan needs the soname links and an ICD json around them,
+# and its init finds the card through glvnd's EGL, which needs an EGL vendor json too (else only Mesa's is known).
+nvidia_env() {
+  local glx egl
+  glx=$(compgen -G "${NVIDIA}/libGLX_nvidia.so.*" | head -n1)
+  [[ -n "${glx}" ]] || return 0
+  egl=$(compgen -G "${NVIDIA}/libEGL_nvidia.so.*" | head -n1)
+  mkdir -p "${GPU_DIR}"
+  ln -sf "${glx}" "${GPU_DIR}/libGLX_nvidia.so.0"
+  [[ -z "${egl}" ]] || ln -sf "${egl}" "${GPU_DIR}/libEGL_nvidia.so.0"
+  printf '{"file_format_version":"1.0.1","ICD":{"library_path":"%s/libGLX_nvidia.so.0","api_version":"1.4.0"}}\n' \
+    "${GPU_DIR}" >"${GPU_DIR}/nvidia_icd.json"
+  [[ -z "${egl}" ]] || printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/libEGL_nvidia.so.0"}}\n' \
+    "${GPU_DIR}" >"${GPU_DIR}/10_nvidia.json"
+  local icds=${GPU_DIR}/nvidia_icd.json mesa
+  for mesa in /usr/share/vulkan/icd.d/*.json; do [[ -e "${mesa}" ]] && icds+=:${mesa}; done
+  export __EGL_VENDOR_LIBRARY_FILENAMES=${GPU_DIR}/10_nvidia.json:/usr/share/glvnd/egl_vendor.d/50_mesa.json
+  export VK_ICD_FILENAMES=${icds} VK_DRIVER_FILES=${icds} LD_LIBRARY_PATH=${GPU_DIR}:${NVIDIA}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
+}
+
+x86() (
+  mkdir -p "${HOME}/.cache/x86sim-tmp" "$(dirname "${USED}")"
+  touch "${USED}"
+  export APPIMAGE_EXTRACT_AND_RUN=1 TMPDIR=${HOME}/.cache/x86sim-tmp XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/1000}
+  unset DISPLAY   # no X server here: with one set, NVIDIA's Vulkan tries to reach it
+  nvidia_env
+  exec "${APP}" "$@"
+)
+
+# x86sim's `ps` says "not running" until launchd_sim is up, minutes into the first boot: its GPU process is the sign.
+running() { kill -0 "$(cat "${X86_HOME}/var/run-a64-${DEVICE}/mtlvk.pid" 2>/dev/null)" 2>/dev/null; }
+home() { x86 --phone "${DEVICE}" wait home "${1:-2}" >/dev/null 2>&1; }
+
+start() {
+  local reason
+  reason=$(why_unavailable)
+  [[ -z "${reason}" ]] || { echo "iOS simulator unavailable: ${reason}" >&2; exit 1; }
+  x86 device list 2>/dev/null | grep -q "^[^ ]*${DEVICE}\b" || x86 device create --model "${MODEL}" "${DEVICE}" >/dev/null \
+    || { echo "could not create the device" >&2; exit 1; }
+  if ! running; then
+    echo "booting the iPhone (the first boot builds its translation cache: a few minutes)..."
+    x86 start "${DEVICE}" --wait 60 || { echo "the phone did not start" >&2; exit 1; }
+  fi
+  local deadline=$((SECONDS + BOOT_TIMEOUT_S))
+  until home 5; do
+    ((SECONDS > deadline)) && { echo "no home screen after ${BOOT_TIMEOUT_S} s" >&2; exit 1; }
+    running || { echo "the phone stopped (see: ios-simulator x86sim logs)" >&2; exit 1; }
+    sleep 5
+  done
+  echo "ready: ${DEVICE} (${MODEL})"
+}
+
+stop() { x86 stop "${DEVICE}" >/dev/null 2>&1; echo "stopped"; }
+
+status() {
+  local reason
+  reason=$(why_unavailable)
+  if [[ -n "${reason}" ]]; then echo "unavailable: ${reason}"
+  elif ! running; then echo "off"
+  elif home 2; then echo "running: ${DEVICE}"
+  else echo "booting"
+  fi
+}
+
+reap() {
+  while sleep 60; do
+    [[ -n "$(find "${USED}" -mmin -"${IDLE_MINUTES}" 2>/dev/null)" ]] && continue
+    available || continue
+    running || continue
+    echo "$(date +%T) no ios-simulator use for ${IDLE_MINUTES} min, stopping the phone"
+    stop >/dev/null
+  done
+}
+
+case "${1:-status}" in
+  start) start ;;
+  stop) stop ;;
+  status) status ;;
+  screenshot) x86 --phone "${DEVICE}" screenshot "${2:-./ios-$(date +%H%M%S).png}" ;;
+  wipe) x86 stop "${DEVICE}" >/dev/null 2>&1; x86 device delete "${DEVICE}" --stop >/dev/null 2>&1; echo "wiped; start it again" ;;
+  available) available ;;
+  x86sim) shift; x86 --phone "${DEVICE}" "$@" ;;
+  reap) reap ;;
+  *) sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

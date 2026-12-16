@@ -1,0 +1,9 @@
+{
+  "name": "@agentlab/t3-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "test": "cd ../.. && bun test ./tests/t3-frontend"
+  }
+}

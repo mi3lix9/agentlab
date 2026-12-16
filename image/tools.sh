@@ -164,7 +164,7 @@ install_missing_tools() {
   fi
 }
 
-# Before agent-worker's updater moves each tool to its version (apps/agent-tools/src/tools.ts): what the image no longer
+# Before agent-worker's updater moves each tool to its version (apps/backend/src/features/toolbox/utils/tools.ts): what the image no longer
 # ships goes. A running T3 keeps its version until the updater restarts it.
 tidy_tools() {
   missing_bun_tools || drop_old_npm_copies

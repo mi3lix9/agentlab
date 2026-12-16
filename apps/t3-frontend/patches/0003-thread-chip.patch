@@ -1,0 +1,20 @@
+diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+index 321a0fc2..0c99e975 100644
+--- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
++++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+@@ -46,6 +46,7 @@ import { filesystemEnvironment } from "../../state/filesystem";
+ import { useEnvironmentQuery } from "../../state/query";
+ import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
+ import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
++import { AgentlabThreadChip } from "../../agentlab/AgentlabThreadChip";
+ import { cn } from "../../lib/utils";
+ import { SlidersHorizontalIcon } from "lucide-react";
+ import { ThreadDetailsControl } from "./ThreadDetailsControl";
+@@ -330,6 +331,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+           <>
+             <div className="group/details-items">
+               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
++              {props.isServerThread ? <AgentlabThreadChip threadId={props.threadId} /> : null}
+ 
+               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
+               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">

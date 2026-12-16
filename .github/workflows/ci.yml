@@ -1,107 +1,510 @@
-# Every check on each pull request, on main and on the dependency job's deps/* branches (the host pushes each upgrade
-# there and takes it only when this passes). scripts/check.sh runs them in pinned containers, so the runner only needs
-# Docker. `ci-ok` is the one verdict: green only when every other job passed.
+# Every check, side by side. A pull request runs what its diff can reach (scripts/ci/affected.ts); the merge queue and
+# main run everything. Each check has a time
+# budget (scripts/ci/budget.sh) and warns past it (never fails). `ci-ok` is the one verdict: green only when every other job passed
+# or was not reached by the diff.
+# Runners: vars.RUNNER (small jobs) and vars.RUNNER_BIG (tests, browser, images) name them; GitHub's own until set.
 name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
-    branches: [main, 'deps/**']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
+# a new commit cancels its branch's run in progress (a merge group's ref is its own)
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
+# A full run on main, or one started by hand, measures the times later runs deal their shards by (the timings job); a
+# run started by hand keeps them to its own branch (Actions caches are per branch), so a branch can try the measuring.
+env:
+  MEASURE: ${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
+
+# bash -eo pipefail in every step: a command failing inside a pipe (a test run piped through tee) fails the step
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  check:
-    name: check (${{ matrix.part }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  # The type-aware lint, over shards (scripts/ci/deal.ts: every path lands in one shard, new ones too): the workspace's
+  # members over twenty (a folder over 20 files in pieces), dealt by main's measured lint times (the timings job), and the web app's folders (each screen
+  # its own) with its tests over eight (a folder over 12 files in pieces), dealt by their files. A pull request lints only what its diff reaches (the
+  # members it changes and their dependents; the web app when it or its tests change). oxlint is started once in setup:
+  # its first start reads it from the restored cache, up to 4 s on a cold runner, and that is setup's time, not the
+  # lint's. Agentlab's own rules (scripts/lint, a JS plugin: its runtime starts in every oxlint run, 0.5-1 s) are not the
+  # shards': they run once over the whole repo in the types job (lint (layout)).
+  lint:
+    name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 3
     strategy:
       fail-fast: false
       matrix:
-        part: [types, shell, hub]
+        include:
+          - { part: workspace, shard: 1, of: 20 }
+          - { part: workspace, shard: 2, of: 20 }
+          - { part: workspace, shard: 3, of: 20 }
+          - { part: workspace, shard: 4, of: 20 }
+          - { part: workspace, shard: 5, of: 20 }
+          - { part: workspace, shard: 6, of: 20 }
+          - { part: workspace, shard: 7, of: 20 }
+          - { part: workspace, shard: 8, of: 20 }
+          - { part: workspace, shard: 9, of: 20 }
+          - { part: workspace, shard: 10, of: 20 }
+          - { part: workspace, shard: 11, of: 20 }
+          - { part: workspace, shard: 12, of: 20 }
+          - { part: workspace, shard: 13, of: 20 }
+          - { part: workspace, shard: 14, of: 20 }
+          - { part: workspace, shard: 15, of: 20 }
+          - { part: workspace, shard: 16, of: 20 }
+          - { part: workspace, shard: 17, of: 20 }
+          - { part: workspace, shard: 18, of: 20 }
+          - { part: workspace, shard: 19, of: 20 }
+          - { part: workspace, shard: 20, of: 20 }
+          - { part: web, shard: 1, of: 8 }
+          - { part: web, shard: 2, of: 8 }
+          - { part: web, shard: 3, of: 8 }
+          - { part: web, shard: 4, of: 8 }
+          - { part: web, shard: 5, of: 8 }
+          - { part: web, shard: 6, of: 8 }
+          - { part: web, shard: 7, of: 8 }
+          - { part: web, shard: 8, of: 8 }
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: scripts/check.sh ${{ matrix.part }}
-
-  # every app and package of the workspace, and the scripts, each tested in a job of its own
-  folders:
-    runs-on: ubuntu-24.04
-    outputs:
-      tests: ${{ steps.list.outputs.tests }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - id: list
-        run: echo "tests=$(ls -d apps/*/ packages/*/ scripts/ | sed 's|/$||' | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
-
-  tests:
-    name: tests (${{ matrix.folder }})
-    needs: folders
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        folder: ${{ fromJSON(needs.folders.outputs.tests) }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - run: scripts/check.sh tests
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with:
+          when: "${{ matrix.part == 'web' && 'web' || 'lint' }}"
+          start: node_modules/.bin/oxlint
+      - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .lint-timings.json
+          key: lint-timings-${{ github.sha }}
+          restore-keys: lint-timings-
+      - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'
         env:
-          TESTS: ${{ matrix.folder }}
-          CHECK_MEMORY: 4g # the folder's container; the test guard stops a bun test at 1.5 GB before that
-          AGENTLAB_TEST_RSS_MB: 1536
+          SHARD: ${{ matrix.shard }}/${{ matrix.of }}
+          LINT: ${{ steps.setup.outputs.lint }}
+        run: |
+          # the web app and its design system are the web part's, with their own config
+          [ "$LINT" = all ] && LINT=$(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/(web|ui)/')
+          # shellcheck disable=SC2086  # a space-separated list of folders
+          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 20 --times .lint-timings.json $LINT)
+          [ ${#mine[@]} -gt 0 ] || { echo "nothing the diff reaches falls to this shard"; exit 0; }
+          echo "members: ${mine[*]}"
+          # the type-aware lint's first run in a job reads tsgolint and the TypeScript libraries off a cold disk (3 s and
+          # more, the same shard then takes 2-3 s): started once on one small file, outside the budget, as setup does oxlint
+          jq '.jsPlugins |= map(select(.name != "agentlab")) | .rules |= with_entries(select(.key | startswith("agentlab/") | not))' .oxlintrc.json \
+            >.oxlintrc.ci.json
+          s=$(date +%s%N)
+          bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --disable-nested-config --type-aware scripts/ci/budget.sh scripts/ci/deal.ts >/dev/null
+          echo "started the type-aware lint once: $((($(date +%s%N) - s) / 1000000)) ms"
+          scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- \
+            bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
+          # each unit alone again, on its own runner with the other shards (the timings job merges them), after the
+          # lint's own result is in
+          if [ "$MEASURE" = true ]; then
+            # shellcheck disable=SC2086
+            mapfile -t units < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 20 --times .lint-timings.json --units $LINT)
+            bun scripts/ci/deal.ts measure --config .oxlintrc.ci.json --units "${units[@]}" >.lint-measured.json
+          fi
+      - if: env.MEASURE == 'true' && matrix.part == 'workspace' && steps.setup.outputs.needed == 'true' && hashFiles('.lint-measured.json') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: lint-timings-${{ matrix.shard }}
+          path: .lint-measured.json
+          include-hidden-files: true # a dotfile, which upload-artifact leaves out otherwise
+          retention-days: 1
+      - if: matrix.part == 'web' && steps.setup.outputs.needed == 'true'
+        env:
+          SHARD: ${{ matrix.shard }}/${{ matrix.of }}
+        run: |
+          paths=(apps/web/src/features/*/ apps/web/src/app apps/web/src/shared packages/ui/src apps/web/vite.config.ts
+            tests/web/*/ tests/web/playwright.config.ts tests/ui)
+          mapfile -t mine < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 12 "${paths[@]}")
+          echo "paths: ${mine[*]}"
+          # every rule but the JS plugins' (StyleX's, in the build job; agentlab's, in the types job): they are slow to
+          # start; the config stays beside the web one, as its overrides' paths are the repo's
+          jq '.jsPlugins |= map(select(.name != "stylex" and .name != "agentlab")) | .rules |= with_entries(select(.key | startswith("stylex/") or startswith("agentlab/") | not))' .oxlintrc.web.json \
+            >.oxlintrc.web.ci.json
+          # the type-aware lint's cold start (tsgolint and the TypeScript libraries off the disk) is outside the budget,
+          # as in the workspace shards
+          s=$(date +%s%N)
+          bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware apps/web/vite.config.ts >/dev/null
+          echo "started the type-aware lint once: $((($(date +%s%N) - s) / 1000000)) ms"
+          scripts/ci/budget.sh 5 "lint (web $SHARD)" -- bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --type-aware --deny-warnings "${mine[@]}"
 
-  # The hub built as its image and clicked through in a browser (Playwright) over the example data, each hub beside a
-  # real Docket of its own built from its image and seeded.
-  browser:
-    name: hub browser
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  # types, format, the workspace's import rules and shellcheck: each a few seconds
+  types:
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: hub/test.sh browser
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+      - run: scripts/ci/budget.sh 5 'typecheck (workspace)' -- bun check --no-script
+      # each app is its own program: its @/ alias is its own src (tsconfig.json), its tests in it
+      - run: |
+          for app in backend agentctl local; do
+            scripts/ci/budget.sh 5 "typecheck ($app)" -- bun check --no-script -p "apps/$app"
+          done
+      - working-directory: packages/ui
+        run: ../../scripts/ci/budget.sh 3 'typecheck (ui)' -- bun check --no-script
+      - working-directory: apps/web
+        run: ../../scripts/ci/budget.sh 5 'typecheck (web)' -- bun check --no-script
+      # the web app's tests (tests/web: unit and browser) and the design system's (tests/ui)
+      - working-directory: tests/web
+        run: ../../scripts/ci/budget.sh 3 'typecheck (web tests)' -- bun check --no-script
+      - working-directory: tests/ui
+        run: ../../scripts/ci/budget.sh 2 'typecheck (ui tests)' -- bun check --no-script
+      - run: scripts/ci/budget.sh 2 format -- bun run format:check
+      - run: scripts/ci/budget.sh 2 boundaries -- bun run boundaries
+      - run: scripts/ci/budget.sh 2 arch-check -- bun run arch-check
+      # agentlab's own lint rules alone (the plugin's), over the whole repo: the workspace's config and the web app's
+      - run: |
+          for c in .oxlintrc.json .oxlintrc.web.json; do
+            jq '{"$schema", jsPlugins: (.jsPlugins | map(select(.name == "agentlab"))), plugins: [], categories: {}, rules: (.rules | with_entries(select(.key | startswith("agentlab/"))))}' \
+              $c >.oxlintrc.layout.${c#.oxlintrc.}
+          done
+          scripts/ci/budget.sh 4 'lint (layout)' -- \
+            bun ./node_modules/.bin/oxlint -c .oxlintrc.layout.json --disable-nested-config --deny-warnings packages apps scripts tests
+          scripts/ci/budget.sh 4 'lint (layout web)' -- \
+            bun ./node_modules/.bin/oxlint -c .oxlintrc.layout.web.json --deny-warnings packages/ui/src apps/web/src apps/web/vite.config.ts tests/web tests/ui
+      - if: steps.setup.outputs.shell == 'true'
+        run: scripts/ci/budget.sh 15 shellcheck -- scripts/check.sh shell
 
-  # Base image bumps only show their breakage when the images are built (from the repo root, as agentctl builds them).
-  images:
-    name: build (${{ matrix.image }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+  # The workspace's tests: files spread over the shards by their measured time (bun's --timings, kept from main's last
+  # run), a worker per core in each, every worker with a Valkey of its own; files run in random order in workers that
+  # keep one global (tests/support/guard.ts resets what a file changes).
+  tests:
+    name: tests (${{ matrix.shard }}/2)
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 4
     strategy:
       fail-fast: false
       matrix:
-        image: [image, apps/gate, apps/hub, apps/docket, apps/companion]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: build
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: root, when: tests }
+      - if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .test-timings.json
+          key: test-timings-${{ github.sha }}
+          restore-keys: test-timings-
+      - if: steps.setup.outputs.needed == 'true'
+        # a pull request's moved test files, or main's last merge's, keep the times measured at their old paths
+        run: bun scripts/ci/timings-moved.ts .test-timings.json "${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD~1' }}"
+      - if: steps.setup.outputs.needed == 'true'
+        name: test
+        env:
+          TESTS: ${{ steps.setup.outputs.tests }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          AGENTLAB_TEST_RSS_MB: 1536
         run: |
-          bun="oven/bun:$(cat .bun-version)"
-          case "${{ matrix.image }}" in
+          workers=$(nproc)
+          valkey=$(sed -n 's/^ *"valkey": *"\([^"]*\)",\{0,1\}$/\1/p' versions.json)
+          mkdir -p /tmp/queue && chmod 777 /tmp/queue
+          for w in $(seq 1 "$workers"); do
+            docker run -d --rm --network none -v /tmp/queue:/q "$valkey" valkey-server --port 0 \
+              --unixsocket "/q/$w.sock" --unixsocketperm 777 --save '' --appendonly no >/dev/null
+          done
+          for w in $(seq 1 "$workers"); do
+            for _ in $(seq 100); do [ -S "/tmp/queue/$w.sock" ] && break; sleep 0.1; done
+          done
+          # the folders under tests/, as paths (bunfig.toml leaves out the web app's, Vitest's and Playwright's, and the
+          # e2e folders, which run against built images)
+          [ "$TESTS" = all ] && TESTS=$(printf '%s\n' tests/*/ | grep -vxE 'tests/(web|ui|support)/')
+          # shellcheck disable=SC2086  # a space-separated list of folders
+          TESTS=$(printf './%s ' $TESTS)
+          update=() && [ "$MEASURE" = true ] && update=(--update-timings)
+          seed=$RANDOM$RANDOM
+          echo "seed $seed (bun test --seed=$seed reruns this order)"
+          # as root, as on a host (the tests chown and write root-only files); the folders are words; the channels
+          # image's live test needs that image, so the images job runs it where it is built
+          # shellcheck disable=SC2086
+          sudo -E env "PATH=$PATH" AGENTLAB_TEST_QUEUE='/tmp/queue/{worker}.sock' scripts/ci/budget.sh 60 "tests $SHARD" -- \
+            bun test --parallel="$workers" --no-isolate --randomize --seed="$seed" --shard="$SHARD" \
+              --timeout 30000 --timings=.test-timings.json "${update[@]}" $TESTS 2>&1 | tee /tmp/tests.log
+          # a test skipped for what CI lacks (a Valkey, gcc, git) would pass unseen: CI has them all
+          if grep -qE '^ *[1-9][0-9]* skip$' /tmp/tests.log; then
+            echo "::error::tests were skipped; CI has everything they need, so something is missing"
+            exit 1
+          fi
+      - if: env.MEASURE == 'true' && steps.setup.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: test-timings-${{ matrix.shard }}
+          path: .test-timings.json
+          include-hidden-files: true # a dotfile, which upload-artifact leaves out otherwise
+          if-no-files-found: error
+          retention-days: 1
+
+  # The measured times the next runs deal their shards by: the test files' (from the test shards), the browser tests'
+  # (from the browser shards' reports) and each workspace member's lint alone (oxlint's own time, measured by the lint
+  # shards, each its own units, in parallel: this job only merges, it lints nothing). What
+  # this run measured is merged over the last times kept, so a shard that failed, was cancelled or ran nothing leaves
+  # its tests' last times as they were; a part with no times at all keeps none.
+  timings:
+    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    needs: [lint, tests, browser]
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none' }
+      - uses: ./.github/actions/setup
+        with: { modules: root }
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: .test-timings.json
+          key: test-timings-${{ github.sha }}
+          restore-keys: test-timings-
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: .e2e-timings.json
+          key: e2e-timings-${{ github.sha }}
+          restore-keys: e2e-timings-
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: .lint-timings.json
+          key: lint-timings-${{ github.sha }}
+          restore-keys: lint-timings-
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: test-timings-*, path: timings }
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: lint-timings-*, path: lint }
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: e2e-report-*, path: reports }
+      - name: merge
+        run: |
+          shopt -s nullglob
+          tests=(timings/*/.test-timings.json) reports=(reports/*/.report.json)
+          echo "measured here: ${#tests[@]} test shard(s), ${#reports[@]} browser shard(s)"
+          was=() && [ -f .test-timings.json ] && was=(.test-timings.json)
+          if [ $((${#was[@]} + ${#tests[@]})) -gt 0 ]; then
+            jq -s '{version: 1, files: (map(.files) | add)}' "${was[@]}" "${tests[@]}" > /tmp/tests.json
+            mv /tmp/tests.json .test-timings.json
+          fi
+          if [ ${#reports[@]} -gt 0 ]; then
+            bun scripts/ci/e2e-shard.ts timings "${reports[@]}" > /tmp/e2e-new.json
+            [ -f .e2e-timings.json ] || echo '{}' > .e2e-timings.json
+            jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
+          fi
+          lints=(lint/*/.lint-measured.json)
+          echo "measured here: ${#lints[@]} lint shard(s)"
+          was=() && [ -f .lint-timings.json ] && was=(.lint-timings.json)
+          if [ $((${#was[@]} + ${#lints[@]})) -gt 0 ]; then
+            jq -s '{version: 1, ms: (map(.ms) | add)}' "${was[@]}" "${lints[@]}" > /tmp/lint.json
+            mv /tmp/lint.json .lint-timings.json
+            jq -c . .lint-timings.json
+          fi
+      - if: hashFiles('.test-timings.json') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .test-timings.json
+          key: test-timings-${{ github.sha }}
+      - if: hashFiles('.e2e-timings.json') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .e2e-timings.json
+          key: e2e-timings-${{ github.sha }}
+      - if: hashFiles('.lint-timings.json') != ''
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .lint-timings.json
+          key: lint-timings-${{ github.sha }}
+
+  # the web app's unit tests (Vitest, tests/web/<feature>/unit and tests/ui), in random order, files sharing a
+  # worker's module graph (tests/web/support/setup.ts resets what a file changes)
+  web:
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { when: web }
+      - if: steps.setup.outputs.needed == 'true'
+        working-directory: apps/web
+        run: ../../scripts/ci/budget.sh 60 'tests (web)' -- bun --bun vitest run --reporter=dot
+
+  build:
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { when: web, start: node_modules/.bin/oxlint }
+      - if: steps.setup.outputs.needed == 'true'
+        # StyleX's rules alone, over the whole app and its design system (the lint shards run every other rule)
+        run: |
+          jq '{"$schema", jsPlugins, env, ignorePatterns, plugins: [], categories: {}, rules: (.rules | with_entries(select(.key | startswith("stylex/"))))}' \
+            .oxlintrc.web.json >.oxlintrc.web.ci.json
+          scripts/ci/budget.sh 5 'lint (web StyleX)' -- bun ./node_modules/.bin/oxlint -c .oxlintrc.web.ci.json --deny-warnings apps/web packages/ui
+      - if: steps.setup.outputs.needed == 'true'
+        working-directory: apps/web
+        run: ../../scripts/ci/budget.sh 30 'build (web)' -- bun --bun vite build --logLevel warn
+
+  # The images as agentctl builds them (from the repo root), from main's layer cache: base image bumps only show their
+  # breakage here.
+  images:
+    name: image (${{ matrix.image }})
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [image, gate, hub, docket, companion, channels]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { modules: root, when: images }
+      - id: pick
+        env:
+          IMAGES: ${{ steps.setup.outputs.images }}
+          IMAGE: ${{ matrix.image }}
+        run: echo "build=$(jq -r --arg i "$IMAGE" 'index($i) != null' <<<"$IMAGES")" >> "$GITHUB_OUTPUT"
+      - if: steps.pick.outputs.build == 'true'
+        uses: docker/setup-buildx-action@v4.4.1
+      # the Actions cache's URL and token for BuildKit's type=gha cache, which run steps don't get
+      - if: steps.pick.outputs.build == 'true'
+        uses: crazy-max/ghaction-github-runtime@v4.0.0
+      - if: steps.pick.outputs.build == 'true'
+        name: build
+        env:
+          IMAGE: ${{ matrix.image }}
+          SCOPE: ${{ github.ref == 'refs/heads/main' && 'write' || 'read' }}
+        run: |
+          cache() {  # main writes the layer cache, everything else reads it
+            local out=(--cache-from "type=gha,scope=$1")
+            [ "$SCOPE" = write ] && out+=(--cache-to "type=gha,scope=$1,mode=max")
+            printf '%s\n' "${out[@]}"
+          }
+          mapfile -t own < <(cache "${IMAGE//\//-}")
+          case "$IMAGE" in
             image)  # the agent image takes the Valkey built from host/valkey, as agentctl builds it
               valkey=$(image/build-args valkey)
-              docker build -q -t "agentlab/valkey:$valkey" --build-arg "VALKEY_VERSION=$valkey" host/valkey
+              mapfile -t vc < <(cache valkey)
+              docker buildx build "${vc[@]}" --output "type=oci,dest=/tmp/valkey.tar" \
+                --build-arg "VALKEY_VERSION=$valkey" host/valkey
+              mkdir /tmp/valkey && tar -C /tmp/valkey -xf /tmp/valkey.tar
               mapfile -t args < <(image/build-args)
-              docker build -t agentlab/agent:ci "${args[@]}" -f image/Dockerfile . ;;
-            apps/companion)  # from the companion template as a release builds it (dist/companion-template)
-              docker run --rm -v "$PWD:/repo" -w /repo "$bun" sh -c \
-                'bun install --frozen-lockfile --silent && bun apps/agentctl/src/prebuild.ts'
-              docker build -t agentlab/companion:ci -f apps/companion/Dockerfile . ;;
+              docker buildx build "${own[@]}" --build-context "agentlab/valkey:$valkey=oci-layout:///tmp/valkey" \
+                "${args[@]}" -f image/Dockerfile . ;;
+            companion)  # from the companion template as a release builds it (dist/companion-template)
+              bun apps/agentctl/src/features/companions/prebuild.cli.ts
+              docker buildx build "${own[@]}" -f apps/backend/docker/companion.Dockerfile . ;;
             *)
-              docker build -t "agentlab/${{ matrix.image }}:ci" -f "${{ matrix.image }}/Dockerfile" . ;;
+              docker buildx build "${own[@]}" -f "apps/backend/docker/$IMAGE.Dockerfile" . ;;
           esac
+      # the channels image on a container network with its real transports against their far ends (fakes.ts)
+      - if: steps.pick.outputs.build == 'true' && matrix.image == 'channels'
+        name: live
+        run: |
+          docker buildx build --load -t agentlab/channels:ci -f apps/backend/docker/channels.Dockerfile .
+          # the image holds only the runtime: the code is a release folder of this checkout, mounted into it
+          scripts/ci/release.sh "$RUNNER_TEMP/release"
+          # every program's entry file loads from that release (a missing module crashes a service at start)
+          scripts/ci/budget.sh 30 'entries load' -- bun scripts/ci/entries.ts "$RUNNER_TEMP/release"
+          # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
+          AGENTLAB_CHANNELS_IMAGE=agentlab/channels:ci AGENTLAB_CHANNELS_RELEASE="$RUNNER_TEMP/release" \
+            scripts/ci/budget.sh 60 'channels live' -- \
+            bun test --path-ignore-patterns='tests/web/**' --timeout 180000 ./tests/backend/channels/e2e
 
-  # The run's one verdict (the dependency job reads it; branch protection can require it): every job above passed,
-  # none failed, was cancelled or skipped.
-  ci-ok:
-    name: ci-ok
-    if: always()
-    needs: [check, folders, tests, browser, images]
-    runs-on: ubuntu-24.04
+  # The hub's and Docket's images over the example data, clicked through in Playwright, the specs split over shards,
+  # each shard with hubs of its own. The images build with Docker's own builder: a diff that reaches them changes the
+  # layers a cache would keep, and setting up a cache costs more than it saves.
+  browser:
+    name: browser (${{ matrix.shard }}/12)
+    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    env:
+      HUBS: 4 # a shard's hubs, one per Playwright worker
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { filter: 'blob:none', fetch-depth: 0 }
+      - id: setup
+        uses: ./.github/actions/setup
+        with: { when: e2e }
+      - if: steps.setup.outputs.needed == 'true'
+        name: images
+        # the images hold only the runtime: the hub's and Docket's code and the web app are this checkout's release
+        run: scripts/ci/images.sh "$RUNNER_TEMP/release"
+      - if: steps.setup.outputs.needed == 'true'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .e2e-timings.json
+          key: e2e-timings-${{ github.sha }}
+          restore-keys: e2e-timings-
+      # this shard's tests, dealt by main's measured times (scripts/ci/e2e-shard.ts): every test lands in one shard
+      - if: steps.setup.outputs.needed == 'true'
+        name: deal
+        run: |
+          playwright=$(sed -n 's/^PLAYWRIGHT=\([^ ]*\).*/\1/p' apps/web/test.sh)
+          docker run --rm -v "$PWD:/repo" -w /repo/tests/web "$playwright" /repo/node_modules/.bin/playwright test --list \
+            > /tmp/e2e-all.txt
+          bun scripts/ci/e2e-shard.ts deal /tmp/e2e-all.txt .e2e-timings.json \
+            ${{ strategy.job-total }} ${{ matrix.shard }} "$HUBS" > tests/web/.shard.txt
+          echo "$(wc -l < tests/web/.shard.txt) of $(grep -c '^ *\[' /tmp/e2e-all.txt) tests"
+      - if: steps.setup.outputs.needed == 'true'
+        name: browser
+        env:
+          IMAGE: agentlab/hub:ci
+          DOCKET_IMAGE: agentlab/docket:ci
+          RELEASE: ${{ runner.temp }}/release
+          E2E_MODULES: host
+          TEST_LIST: .shard.txt
+          REPORT: ${{ env.MEASURE == 'true' && '.report.json' || '' }}
+          SHARD_NAME: ${{ matrix.shard }}/${{ strategy.job-total }}
+          RESULTS: ${{ runner.temp }}/e2e-results
+        run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- apps/web/test.sh browser
+      # a flaky failure is found from what the page showed: each failed test's page snapshot and screenshot
+      - if: failure() && steps.setup.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: e2e-failures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-results
+          if-no-files-found: ignore
+          retention-days: 7
+      - if: env.MEASURE == 'true' && steps.setup.outputs.needed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: e2e-report-${{ matrix.shard }}
+          path: tests/web/.report.json
+          include-hidden-files: true # a dotfile, which upload-artifact leaves out otherwise
+          if-no-files-found: error
+          retention-days: 1
+
+  # The run's one verdict (the dependency job reads it; the merge queue requires it): every job above passed (a job
+  # the diff does not reach passes having run nothing), none failed or was cancelled.
+  ci-ok:
+    if: always()
+    needs: [lint, types, tests, web, build, images, browser]
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 1
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}

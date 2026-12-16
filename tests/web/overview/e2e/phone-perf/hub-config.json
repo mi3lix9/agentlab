@@ -1,0 +1,72 @@
+{
+  "name": "hub",
+  "ready": { "waitFor": "[data-perf=tab]" },
+  "settleMs": 2500,
+  "routes": [
+    {
+      "path": "/",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "sheet open/close",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" }
+        },
+        { "type": "tabs", "name": "tab bar switch", "tabs": "[data-perf=tab]", "dwellMs": 1000 },
+        { "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 },
+        {
+          "type": "tap",
+          "name": "tap target 80 ms into sheet closing",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" },
+          "during": "close",
+          "delayMs": 80,
+          "target": "[data-perf=tap-target]",
+          "effect": [{ "selected": true }, { "url": "/agents" }]
+        }
+      ]
+    },
+    {
+      "path": "/agents",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "sheet open/close",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" }
+        }
+      ]
+    },
+    {
+      "path": "/agents/admin",
+      "gestures": [{ "type": "scroll", "name": "scroll list", "scroller": "window", "distance": 1500 }]
+    },
+    {
+      "path": "/docket/ENG",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "sheet open/close",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" }
+        },
+        {
+          "type": "tap",
+          "name": "tap target 80 ms into sheet closing",
+          "trigger": "[data-perf=open-sheet]",
+          "sheet": "[data-perf=sheet]",
+          "close": { "selector": "[data-perf=close-sheet]" },
+          "during": "close",
+          "delayMs": 80,
+          "target": "[data-perf=tap-target]",
+          "effect": [{ "selected": true }, { "url": "/agents" }]
+        }
+      ]
+    },
+    { "path": "/system", "gestures": [] }
+  ]
+}

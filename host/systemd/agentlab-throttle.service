@@ -6,11 +6,15 @@ After=docker.service agentlab-disks.service
 
 [Service]
 Environment=AGENTLAB_CLUSTER=@CLUSTER@ AGENTLAB_CONFIG=@CONFIG@
-ExecStart=@BUN@ @RELEASE@/apps/host/src/main.ts throttle
+ExecStart=@BUN@ @RELEASE@/apps/backend/src/entry/host.ts throttle
 Restart=always
 RestartSec=3
 Nice=-5
-MemoryMax=256M
+# Bun's ~75 MB, plus page cache the unit is charged for: the broker rewrites small files in every agent's spool twice a
+# second, and the pages of an agent whose disk hangs stay dirty. MemoryHigh makes the kernel reclaim and slow the unit
+# before MemoryMax, where an OOM kill would stop admission for every agent.
+MemoryHigh=256M
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

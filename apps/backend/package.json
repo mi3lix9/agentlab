@@ -1,0 +1,37 @@
+{
+  "name": "@agentlab/backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:agent-tools": "bun ../../scripts/build-agent-tools.ts",
+    "db:generate:hub": "drizzle-kit generate --config drizzle/hub.config.ts",
+    "db:generate:docket": "drizzle-kit generate --config drizzle/docket.config.ts",
+    "db:generate:accounts": "drizzle-kit generate --config drizzle/accounts.config.ts",
+    "db:generate:channels": "drizzle-kit generate --config drizzle/channels.config.ts"
+  },
+  "dependencies": {
+    "@agentlab/core": "workspace:*",
+    "@agentlab/platform": "workspace:*",
+    "@agentlab/t3": "workspace:*",
+    "@fastify/websocket": "11.3.7",
+    "@linear/sdk": "104.0.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@slack/bolt": "5.1.0",
+    "@slack/web-api": "8.5.0",
+    "bullmq": "6.7.10",
+    "discord.js": "14.28.1",
+    "drizzle-orm": "1.0.0-rc.6",
+    "effect": "4.1.7",
+    "evlog": "2.39.0",
+    "fastify": "5.12.8",
+    "fastify-type-provider-zod": "7.0.0",
+    "jose": "6.2.18",
+    "tldts": "7.6.3",
+    "xstate": "5.33.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2",
+    "drizzle-kit": "1.0.0-rc.6"
+  }
+}

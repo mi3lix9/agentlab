@@ -1,4 +1,0 @@
-// The WhatsApp suite's apps, set before ../harness.ts (and config.ts) load: imports run in order, so harness.ts
-// imports this first.
-process.env['COMPANION_APPS'] = 'whatsapp';
-process.env['COMPANION_NAME'] = 'Leafy';

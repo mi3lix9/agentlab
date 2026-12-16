@@ -1,4 +1,5 @@
-# Must run before Docker, or agents start on empty folders and write to the host's disk instead of their image.
+# Must run before Docker, or agents start on empty folders and write to the host's disk instead of their image. A shell
+# script, not Bun: Bun and agentctl's releases live in the agents' pool it mounts.
 [Unit]
 Description=agentlab: mount agent storage images
 Before=docker.service
@@ -7,8 +8,7 @@ After=local-fs.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-Environment=AGENTLAB_CLUSTER=@CLUSTER@
-ExecStart=@BUN@ @RELEASE@/apps/host/src/main.ts mount-storage
+ExecStart=/usr/local/lib/agentlab/agentlab-disks @DATA@/rendered/mounts
 
 [Install]
 WantedBy=multi-user.target

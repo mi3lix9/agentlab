@@ -32,5 +32,6 @@ install_missing_tools
 register_browser_tool
 agent-config notes "${AGENT_ID:?set by the compose file}"
 agent-config skills
+agent-config rtk
 clear_stale_state
 exec supervisord -n -c /etc/agent-supervisord.conf

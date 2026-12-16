@@ -1,0 +1,30 @@
+{
+  "name": "@agentlab/ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./hub.css": "./src/hub.css",
+    "./chrome": "./src/chrome.tsx",
+    "./embed": "./src/embed.ts",
+    "./gallery": "./src/gallery.tsx",
+    "./mode": "./src/mode.ts",
+    "./motion": "./src/motion.tsx",
+    "./page.stylex": "./src/page.stylex.ts",
+    "./Screen": "./src/Screen.tsx",
+    "./theme": "./src/theme.ts",
+    "./WindowRows": "./src/WindowRows.tsx"
+  },
+  "dependencies": {
+    "@agentlab/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@stylexjs/stylex": "*",
+    "@tanstack/react-virtual": "*",
+    "liquid-glass-ui-sdk": "*",
+    "qrcode": "*",
+    "react": "*",
+    "react-dom": "*",
+    "react-router": "*"
+  }
+}

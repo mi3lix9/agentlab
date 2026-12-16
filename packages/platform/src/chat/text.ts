@@ -1,0 +1,193 @@
+import { createHash } from 'node:crypto';
+import { extname } from 'node:path';
+import { EMOJI } from '@agentlab/core/emoji';
+
+// Small text helpers with no chat app or T3 access: emoji shortcodes, splitting long text for the transports that
+// render Markdown themselves (Telegram, WhatsApp), Slack's mrkdwn.
+
+// Slack-style shortcodes -> Unicode (core's table); in chat, one not listed is dropped.
+export { EMOJI };
+
+const SHORTCODE = /(?<![\w:]):([a-z+-][a-z_0-9+-]*):(?![\w:])( ?)/g;
+export const MESSAGE_MAX = 12_000; // characters of one message the agent sends: the apps split it, or send the rest as a file
+export const PIECE_MAX = 10_000; // characters of markdown Slack takes in one message (its block holds about 12000); a longer text is sent as several
+export const CAPTION_MAX = 3900; // characters of a text a file's caption can carry; longer goes as messages of its own
+export const PARTLY = /^only \d+ of \d+ messages were sent/;
+// A text sent as several messages that stopped partway: the first is out, and lastError() says how far it got.
+export function partly(sent: number, total: number, why: string): string {
+  return `only ${sent} of ${total} messages were sent${why ? `: ${why}` : ''}`;
+}
+export const CODE_SPANS = /(```[\s\S]*?```|`[^`\n]*`)/; // split by it: odd parts are code spans and fences
+
+export function firstSentence(text: string | null | undefined, limit = 180): string {
+  const t = (text ?? '')
+    .replace(/[*_`#>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const m = /^(.+?[.!?])(\s|$)/.exec(t);
+  const one = m?.[1] ?? t;
+  if (chars(one) <= limit) return one;
+  const cut = head(one, limit - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${space >= 0 ? cut.slice(0, space) : cut}…`;
+}
+
+// Length and head in characters (code points), as Python counts: an emoji is one and is never cut in half.
+export function chars(s: string): number {
+  let n = 0;
+  for (const _ of s) n++;
+  return n;
+}
+
+export function head(s: string, n: number): string {
+  if (n <= 0) return '';
+  let out = '';
+  let i = 0;
+  for (const c of s) {
+    if (i++ >= n) break;
+    out += c;
+  }
+  return out;
+}
+
+// Python's f'{x:.0f}' rounds half to even; Math.round would read 2.5 min as 3.
+function roundHalfEven(x: number): number {
+  const r = Math.round(x);
+  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+// A duration in ms as "45 s" or, from 90 s on, "3 min".
+export function mins(ms: number): string {
+  const sec = ms / 1000;
+  return sec >= 90 ? `${roundHalfEven(sec / 60)} min` : `${roundHalfEven(Math.max(sec, 1))} s`;
+}
+
+export function quote(text: unknown): string {
+  return `> ${splitLines(String(text)).join('\n> ')}`;
+}
+
+// Python's str.splitlines(): every line break it knows, and no empty line after a final one.
+export function splitLines(s: string): string[] {
+  // oxlint-disable-next-line no-control-regex -- \x1c-\x1e are line breaks to Python
+  const lines = s.split(/\r\n|[\n\r\v\f\u001C\u001D\u001E\u0085\u2029]/);
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+}
+
+// ':seedling: thinking' -> 'thinking'.
+export function noEmoji(text: string | null | undefined): string {
+  return (text ?? '').replace(/:[a-z0-9_+-]+:\s*/g, '');
+}
+
+// ':white_check_mark: Done' -> '✅ Done'; unknown shortcodes are dropped. Code spans are left alone.
+export function emoji(text: string | null | undefined): string {
+  const parts = (text ?? '').split(CODE_SPANS);
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = (parts[i] ?? '').replace(SHORTCODE, (_m, code: string, space: string) => {
+      const e = EMOJI[code];
+      return e === undefined ? '' : e + space;
+    });
+  }
+  return parts.join('');
+}
+
+// Cut text into pieces of at most `limit` characters at line breaks, closing and reopening code fences.
+export function split(text: string, limit: number): string[] {
+  if (chars(text) <= limit) return [text];
+  const room = limit - 8; // for a closing fence
+  const lines: string[] = [];
+  for (const raw of text.split('\n')) {
+    let line = raw;
+    while (chars(line) > room) {
+      const piece = head(line, room);
+      lines.push(piece);
+      line = line.slice(piece.length);
+    }
+    lines.push(line);
+  }
+  const chunks: string[] = [];
+  let cur: string[] = [];
+  let size = 0;
+  let fence: string | null = null;
+  for (const line of lines) {
+    if (cur.length && size + chars(line) + 1 > room) {
+      chunks.push(cur.join('\n') + (fence ? '\n```' : ''));
+      cur = fence ? [fence] : [];
+      size = fence ? chars(fence) + 1 : 0;
+    }
+    cur.push(line);
+    size += chars(line) + 1;
+    if (line.trimStart().startsWith('```')) fence = fence ? null : line.trim();
+  }
+  if (cur.length) chunks.push(cur.join('\n'));
+  return chunks.map((c) => c.replace(/^\n+|\n+$/g, '')).filter((c) => c.trim());
+}
+
+// Drop a leading @-mention of the companion (an id in `addressed`); any other mention is part of the ask.
+export function withoutMention(text: string | null | undefined, addressed: ReadonlySet<string>): string {
+  const t = text ?? '';
+  const m = /^\s*<@([A-Z0-9]+)>\s*/.exec(t);
+  return m?.[1] !== undefined && addressed.has(m[1]) ? t.slice(m[0].length) : t;
+}
+
+// Agent Markdown -> Slack mrkdwn.
+export function toSlack(md: string | null | undefined, limit = 3500): string {
+  let t = md ?? '';
+  t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<$2|$1>');
+  t = t.replace(/^#{1,6}\s*(.+)$/gm, '*$1*');
+  t = t.replace(/\*\*(.+?)\*\*/g, '*$1*');
+  t = t.replace(/^(\s*)[-*]\s+/gm, '$1• ');
+  if (chars(t) <= limit) return t;
+  const cut = head(t, limit);
+  const nl = cut.lastIndexOf('\n');
+  return `${nl >= 0 ? cut.slice(0, nl) : cut}\n…_(the rest is in the T3 chat)_`;
+}
+
+// The Python str.split() of whitespace: words, no empties.
+export function words(text: string): string[] {
+  return text.split(/\s+/).filter(Boolean);
+}
+
+// Drop the oldest entries of a map (it keeps insertion order) down to `limit`.
+export function cap(m: Map<string, unknown>, limit: number): void {
+  for (const k of m.keys()) {
+    if (m.size <= limit) break;
+    m.delete(k);
+  }
+}
+
+// A button's data: 'action|value' when `fits` accepts it, else '#id' for the (action, value) kept in `values` (the
+// oldest dropped past `max`, `dirty` told so the store saves them).
+export function buttonData(
+  values: Map<string, [string, string]>,
+  dirty: Set<string>,
+  max: number,
+  action: string,
+  value: string,
+  fits: (raw: string) => boolean,
+): string {
+  const raw = `${action}|${value}`;
+  if (fits(raw) && !raw.startsWith('#')) return raw;
+  const key = `#${createHash('sha256').update(raw).digest('base64url').slice(0, 11)}`;
+  values.delete(key);
+  values.set(key, [action, value]);
+  cap(values, max);
+  dirty.add('values');
+  return key;
+}
+
+// `kept` (the head of a longer text) cut at its last line break, at or after `from`, and `tail` put after it.
+export function cutAtLine(kept: string, from: number, tail: string): string {
+  const cut = kept.lastIndexOf('\n');
+  return `${cut >= from ? kept.slice(0, cut) : kept}${tail}`;
+}
+
+// fname, or fname_2, fname_3... when this name is taken (files must not overwrite each other); the name is then taken.
+export function freeName(fname: string, taken: Set<string>): string {
+  const ext = extname(fname);
+  const stem = fname.slice(0, fname.length - ext.length);
+  let name = fname;
+  for (let n = 2; taken.has(name); n++) name = `${stem}_${n}${ext}`;
+  taken.add(name);
+  return name;
+}

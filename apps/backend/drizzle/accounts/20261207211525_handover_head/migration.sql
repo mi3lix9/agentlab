@@ -1,0 +1,1 @@
+ALTER TABLE `handovers` ADD `head` text DEFAULT '' NOT NULL;

@@ -19,5 +19,15 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["packages/*/src", "apps/*/src", "scripts/*.ts"]
+  "include": [
+    "packages/*/src",
+    "scripts/*.ts",
+    "scripts/ci/*.ts",
+    "scripts/lint/*.ts",
+    "tests/arch",
+    "tests/core",
+    "tests/platform",
+    "tests/t3"
+  ],
+  "exclude": ["packages/ui"]
 }

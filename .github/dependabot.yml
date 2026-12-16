@@ -1,22 +1,37 @@
-# Weekly, grouped so updates arrive as a few pull requests instead of dozens.
+# Weekly, grouped so updates arrive as a few pull requests instead of dozens; a release is taken once it is 7 days
+# old, like bunfig.toml's minimumReleaseAge.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
     commit-message: { prefix: ci }
-    groups: { actions: { patterns: ["*"] } }
+    groups: { actions: { patterns: ['*'] } }
 
+  # the web app's pins (a member of the one workspace and its bun.lock); the host's deps-upgrade job moves the rest
   - package-ecosystem: bun
-    directory: /hub/web
+    directory: /apps/web
     schedule: { interval: weekly }
-    commit-message: { prefix: "chore(deps)" }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'chore(deps)' }
+    # ui-sdk moves with liquid-glass-ui, which pins it: a kit release brings it, never the hub alone
+    ignore: [{ dependency-name: '@ui-sdk/*' }]
     # majors (React, the router, TypeScript, Vite…) change code, so each comes as its own pull request instead of
     # failing the whole weekly group
-    groups: { web: { patterns: ["*"], update-types: [minor, patch] } }
+    groups: { web: { patterns: ['*'], update-types: [minor, patch] } }
 
   - package-ecosystem: docker
-    directories: [/image, /apps/gate, /apps/hub, /apps/docket, /apps/companion, /host/valkey]
+    directories: [/image, /apps/backend/docker]
     schedule: { interval: weekly }
-    commit-message: { prefix: "chore(deps)" }
-    groups: { images: { patterns: ["*"] } }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'chore(deps)' }
+    groups: { images: { patterns: ['*'] } }
+
+  # Valkey is built on the oldest glibc agentlab supports, so one binary runs on every host: ubuntu stays 22.04
+  - package-ecosystem: docker
+    directory: /host/valkey
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: 'chore(deps)' }
+    ignore: [{ dependency-name: ubuntu }]

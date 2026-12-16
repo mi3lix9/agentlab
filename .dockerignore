@@ -1,6 +1,6 @@
 # Every image builds with the repo root (a release folder or the checkout) as its context: never its installs or git.
 **/node_modules
 .git
-hub/web/dist
-hub/web/test-results
-hub/web/playwright-report
+apps/web/dist
+tests/web/test-results
+tests/web/playwright-report

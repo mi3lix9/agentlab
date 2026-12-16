@@ -7,26 +7,15 @@ ARG NODE_IMAGE
 FROM oven/bun:${BUN_VERSION} AS bun
 FROM ${VALKEY_IMAGE} AS valkey
 
-# Our programs: the Accounts app (run from its source, with its dependencies) and one bundle per agent command.
-FROM oven/bun:${BUN_VERSION}-slim AS tools
-WORKDIR /app
-COPY package.json bun.lock bunfig.toml ./
-COPY packages/ packages/
-COPY apps/ apps/
-RUN bun install --frozen-lockfile --production --silent --filter @agentlab/accounts --filter @agentlab/agent-tools \
- && bun apps/agent-tools/src/build.ts /out/bin >/dev/null \
- && mkdir -p /out/app/apps \
- && cp -a package.json node_modules packages /out/app/ \
- && cp -a apps/accounts /out/app/apps/ \
- && rm -rf /out/app/apps/accounts/test
-
-# A current git, built here: Debian ships 2.39 and the git project publishes source only. 2.48+ links worktrees by
+# A current git, built here: Debian ships 2.47 and the git project publishes source only. 2.48+ links worktrees by
 # relative paths, so git run on a repository from another path (the host's) never takes its worktrees for gone.
 # NO_RUST: 2.55+ builds its Rust parts by default and needs cargo; they are optional until git 3.0. The build's
 # output goes to a log whose tail is printed when it fails.
 FROM ${NODE_IMAGE} AS git
 ARG GIT_VERSION
-RUN test -n "${GIT_VERSION}" && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
+# Debian's mirrors over https, here and below: a network that lets only 443 out builds this image (the node image has the CA list).
+RUN test -n "${GIT_VERSION}" && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
  && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
  && { make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 \
       DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
@@ -39,8 +28,9 @@ ARG TTYD_VERSION
 # The ISO week agentctl builds in: a new week fetches the system packages below afresh (gh, Chrome, Docker, fixes).
 ARG REFRESH
 
-# Base and dev tools, gh, the browser stack, and the Android emulator's runtime libraries (SDK comes from the host).
+# Base and dev tools, gh, the browser stack, the Android emulator's runtime libraries (SDK comes from the host) and the iOS simulator's (x86sim comes from the host).
 RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}" \
+ && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git tmux jq ripgrep curl ca-certificates gnupg python3 python3-venv supervisor \
@@ -49,7 +39,8 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
       iputils-ping dnsutils netcat-openbsd postgresql-client redis-tools sqlite3 \
       xvfb x11vnc novnc websockify fonts-liberation fonts-noto-color-emoji fonts-noto-cjk \
       libpulse0 libgl1 libegl1 libgbm1 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxdamage1 libxrandr2 \
-      libxkbfile1 libasound2 libdbus-1-3 libbsd0 \
+      libxkbfile1 libasound2t64 libdbus-1-3 libbsd0 \
+      libvulkan1 mesa-vulkan-drivers libglvnd0 libxext6 libx11-6 openssl iproute2 \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
       -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
@@ -62,7 +53,7 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
  && chmod 755 /usr/local/bin/ttyd
 
-# pctx: code mode's MCP server (apps/accounts/src/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
+# pctx: code mode's MCP server (apps/backend/src/features/connectors/utils/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
 ARG PCTX_VERSION
 ARG PCTX_SHA256
 RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/pctx.tar.gz \
@@ -72,9 +63,31 @@ RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/
  && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /usr/local/bin/pctx \
  && rm -rf /tmp/pctx.tar.gz /tmp/pctx-x86_64-unknown-linux-gnu && pctx --version
 
+# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/backend/src/features/code-index/utils/codeindex.ts), one static
+# binary pinned by version and checksum. The portable build: it runs on any glibc.
+ARG CBM_VERSION
+ARG CBM_SHA256
+RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cbm.tar.gz \
+      "https://github.com/DeusData/codebase-memory-mcp/releases/download/v${CBM_VERSION}/codebase-memory-mcp-linux-amd64-portable.tar.gz" \
+ && echo "${CBM_SHA256}  /tmp/cbm.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/cbm.tar.gz -C /tmp codebase-memory-mcp \
+ && install -m 755 /tmp/codebase-memory-mcp /usr/local/bin/codebase-memory-mcp \
+ && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
+
+# rtk-oss: compresses shell output before the model reads it (wrappers: image/rtk-shims). The Apache-2.0 edition (same
+# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum.
+ARG RTK_VERSION
+ARG RTK_SHA256
+RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rtk.tar.gz \
+      "https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-oss-x86_64-unknown-linux-musl.tar.gz" \
+ && echo "${RTK_SHA256}  /tmp/rtk.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/rtk.tar.gz -C /tmp rtk \
+ && install -m 755 /tmp/rtk /usr/local/bin/rtk \
+ && rm -f /tmp/rtk.tar.gz /tmp/rtk && rtk --version
+
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
- && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian bookworm stable" \
+ && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/docker.gpg] https://download.docker.com/linux/debian trixie stable" \
       > /etc/apt/sources.list.d/docker.list \
  && apt-get update && apt-get install -y --no-install-recommends \
       docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras \
@@ -92,8 +105,9 @@ RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
 
 # Agent user, rootless-Docker id ranges, docker group, sudo rule, runtime dir; interactive bash loads load-env.sh.
 RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
- && install -d -o agent -g agent /workspace /home/linuxbrew /usr/local/lib/agent-shims \
- && install -d -m 755 /etc/agent /etc/claude-code /opt/android-sdk \
+ && install -d -o agent -g agent /workspace /home/linuxbrew /home/agent/.local/share/x86sim /usr/local/lib/agent-shims \
+ && chown agent:agent /home/agent/.local /home/agent/.local/share \
+ && install -d -m 755 /etc/agent /etc/claude-code /opt/android-sdk /opt/ios \
  && install -d -o agent -g agent -m 700 /run/user/1000 /run/agent \
  && echo 'agent:100000:65536' > /etc/subuid && echo 'agent:100000:65536' > /etc/subgid \
  && usermod -aG docker agent \
@@ -104,25 +118,28 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && printf '%s\n' '<!doctype html><meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&resize=scale&path=_agentlab/browser/websockify">' \
       > /usr/share/novnc/index.html
 
-# Our programs run on Bun of their own (root-owned; the agent's ~/.bun is for its CLIs): the Accounts app from its
-# source, each command a bundle (agent-t3, agent-config, companion, docket-mcp, agent-worker, ...); the agent's queue
-# (Valkey, supervisord's `queue`).
+# Our programs run on Bun of their own (root-owned; the agent's ~/.bun is for its CLIs); the agent's queue (Valkey,
+# supervisord's `queue`). Their code is not in the image: it is the current release (apps/agentctl/src/features/stacks/utils/release.ts), which
+# the agent's container mounts read-only (see the end of this file).
 COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
-COPY --from=tools /out/app/ /opt/agentlab/app/
-COPY --from=tools /out/bin/ /usr/local/bin/
 COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
 COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
-     image/android-emulator image/adb image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
+     image/android-emulator image/adb image/ios-simulator image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
-# T3 chats delegate to T3 child threads (tracked and shown in T3), not built-in subagents
+# helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
+# one RTK wrapper per command rtk filters, first on PATH in the agents' own tool shells only (image/load-env.sh)
+COPY --chmod=755 image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/
+RUN cd /usr/local/lib/agent-rtk && while read -r c; do ln -s rtk-shim "$c"; done < commands && rm commands
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
 COPY --from=git /out/usr/local/ /usr/local/
 RUN git config --system worktree.useRelativePaths true && git --version
 COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
+COPY --chmod=644 image/codex-requirements.toml /etc/codex/requirements.toml
+COPY --chmod=644 image/codex-config.toml /etc/codex/config.toml
 COPY --chmod=644 image/profile.sh /etc/profile.d/zz-agent.sh
 COPY --chmod=644 image/playwright-mcp.json image/agent-instructions.md image/load-env.sh image/tools.sh /etc/agent/
 COPY --chmod=644 image/supervisord.conf /etc/agent-supervisord.conf
@@ -131,11 +148,21 @@ COPY --chmod=755 image/throttle/shim /usr/local/lib/agent-throttle/shim
 COPY image/nodump.c /tmp/
 RUN gcc -shared -fPIC -O2 -o /usr/local/lib/agent-nodump.so /tmp/nodump.c && rm /tmp/nodump.c
 # The build context may be on a Windows drive (everything 777).
-RUN chmod -R u=rwX,go=rX /opt/agentlab /etc/agent/skills \
+RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills \
  && /opt/agentlab/bun/bun --version >/dev/null && valkey-server --version >/dev/null
+
+# The release the container mounts at /opt/agentlab/releases: the Accounts app is /opt/agentlab/app (run from its source),
+# and each agent command (COMMANDS, from apps/backend/src/entry/agent-tools) a bundle in its bin/, linked into /usr/local/bin where
+# the agents' configs and the supervisor name them. The links dangle until the mount is there.
+ARG COMMANDS
+RUN test -n "${COMMANDS}" && ln -s /opt/agentlab/releases/current /opt/agentlab/app \
+ && for c in ${COMMANDS}; do ln -s "/opt/agentlab/app/bin/${c}" "/usr/local/bin/${c}"; done
 
 USER agent
 ENV HOME=/home/agent \
+    # rtk sends nothing anywhere and has no hook to nag about
+    RTK_SUPPRESS_HOOK_WARNING=1 \
+    RTK_TELEMETRY_DISABLED=1 \
     DISPLAY=:99 \
     BASH_ENV=/etc/agent/load-env.sh \
     EDITOR=nano \

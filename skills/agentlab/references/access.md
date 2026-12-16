@@ -72,6 +72,54 @@ Use people's tailnet login names as owners and admins, exactly as `tailscale sta
 The desktop and phone apps just work here: they connect over the tailnet, and the person's tailnet identity picks
 their agent.
 
+## A group on one NetBird network
+
+Everyone is on the same [NetBird](https://netbird.io) network (cloud or self-hosted), and each person is their NetBird
+user: the server asks NetBird's management API which user owns the device a request came from, so a person with
+several devices is one person, and a device they add is them at once. Nothing is public: the edge listens only on this
+machine's NetBird address, over plain http (WireGuard encrypts the tunnel; there are no certificates on a NetBird
+name). Choose it with `agentctl setup --reach netbird`; by hand:
+
+```toml
+[cluster]
+domain = "box.netbird.cloud"            # this machine's name on the NetBird network (the daemon's own)
+
+[auth]
+mode = "netbird"
+admins = ["you@example.com"]            # owners and admins are the people allowed in, by NetBird user email
+
+[auth.netbird]
+address = "100.64.0.5"                  # this machine's NetBird address (agentctl setup finds it)
+users_group = ""                        # optional NetBird group: its peers may sign in without being listed
+admins_group = ""                       # optional NetBird group: its peers are admins
+
+[auth.netbird.users]                    # optional: pin a person to their NetBird user id (survives an email change)
+"you@example.com" = "<NetBird user id>"
+```
+
+What is yours in NetBird (the dashboard, Team and Access Control):
+
+- **The server is a peer.** agentctl installs NetBird and signs the machine in with a setup key you saved
+  (`agentctl secret set netbird-setup-key`) or gives you a login link. People are users who sign in on their devices
+  (never setup-key peers: those have no user and are refused).
+- **A token for the gate.** Create a **service user with the Auditor role** (Team → Service Users), make a token for
+  it, and run `agentctl secret set netbird-token`. It is never written to `cluster.toml`. A personal access token also
+  works but expires and belongs to a person. Self-hosted: set `management_url = "https://<management-domain>"` (a
+  trailing `/api` is accepted and dropped when the config loads).
+- **A policy that lets only your people in.** Put the server in a group (say `agentlab-server`) and the people's peers
+  in another (`agentlab-users`), allow `agentlab-users` → `agentlab-server` on TCP `[auth.netbird] port` (80) and
+  `hub_port` (8443, plus 8444 for the T3 desktop frontend), and turn the default **All** policy off. `agentctl doctor`
+  warns about a policy that reaches this machine from `All` or on every port.
+- **DNS.** Peers resolve each other as `<peer>.netbird.cloud` (or your account's DNS domain), which is `domain`.
+- **Who is who.** A person is the NetBird user whose email matches an owner or admin, or the one pinned under
+  `[auth.netbird.users]` (`agentctl doctor` prints the line). A NetBird user nobody listed sees a "not set up, ask your
+  admin" page. Lookups are cached for 30 s, so removing a user or device takes up to that long; if NetBird's API can't
+  be reached nobody new gets in.
+
+On Windows with WSL, install NetBird for Windows and set `interface = ""` (the firewall rule that limits the edge to the
+NetBird interface can't name the Windows one). The desktop T3 app may only load `*.ts.net`, private and `.lan`
+addresses, so it may refuse a NetBird name; the browser and phone apps work.
+
 ## Cloudflare
 
 A Cloudflare tunnel brings the traffic in, so the server opens no ports, and Cloudflare Access decides who gets in.

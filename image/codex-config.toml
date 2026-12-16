@@ -1,0 +1,4 @@
+# Codex's system config (installed as /etc/codex/config.toml): only the shell tool's commands get AGENT_TOOL_SHELL, which
+# /etc/agent/load-env.sh turns into the RTK wrappers first on PATH (image/rtk-shims); MCP servers and T3 never see it.
+[shell_environment_policy]
+set = { AGENT_TOOL_SHELL = "1" }

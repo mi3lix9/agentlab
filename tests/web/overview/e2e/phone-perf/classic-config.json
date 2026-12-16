@@ -1,0 +1,74 @@
+{
+  "name": "classic hub",
+  "ready": { "waitFor": "[role=tablist][aria-label=Sections]", "waitGone": "[aria-busy=true][aria-label=Loading]" },
+  "settleMs": 2500,
+  "routes": [
+    {
+      "path": "/",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "site search open/close",
+          "trigger": "button[aria-label=Search]",
+          "sheet": "[data-slot=command-list]",
+          "close": { "selector": "button[aria-label='Close search']" }
+        },
+        {
+          "type": "tabs",
+          "name": "tab bar switch",
+          "tabs": "[role=tablist][aria-label=Sections] [role=tab]",
+          "dwellMs": 1000
+        },
+        { "type": "scroll", "name": "scroll Needs you", "scroller": "window", "distance": 1500 },
+        {
+          "type": "tap",
+          "name": "tap Agents tab 80 ms into search closing",
+          "trigger": "button[aria-label=Search]",
+          "sheet": "[data-slot=command-list]",
+          "close": { "selector": "button[aria-label='Close search']" },
+          "during": "close",
+          "delayMs": 80,
+          "target": "[role=tablist][aria-label=Sections] [role=tab][id$=-tab-agents]",
+          "effect": [{ "url": "/agents" }]
+        }
+      ]
+    },
+    {
+      "path": "/agents",
+      "gestures": [{ "type": "scroll", "name": "scroll agents list", "scroller": "window", "distance": 1500 }]
+    },
+    {
+      "path": "/agents/admin",
+      "gestures": [{ "type": "scroll", "name": "scroll agent page", "scroller": "window", "distance": 1500 }]
+    },
+    {
+      "path": "/agents/admin/scout",
+      "gestures": [{ "type": "scroll", "name": "scroll companion page", "scroller": "window", "distance": 1500 }]
+    },
+    {
+      "path": "/docket",
+      "gestures": [
+        {
+          "type": "sheet",
+          "name": "filter drawer open/close",
+          "trigger": "button[aria-label^=Filter]",
+          "sheet": "[role=dialog][data-slot=drawer-content]",
+          "close": { "key": "Escape" }
+        },
+        {
+          "type": "tap",
+          "name": "tap Agents tab 80 ms into drawer closing",
+          "trigger": "button[aria-label^=Filter]",
+          "sheet": "[role=dialog][data-slot=drawer-content]",
+          "close": { "key": "Escape" },
+          "during": "close",
+          "delayMs": 80,
+          "target": "[role=tablist][aria-label=Sections] [role=tab][id$=-tab-agents]",
+          "effect": [{ "url": "/agents" }]
+        }
+      ]
+    },
+    { "path": "/system", "gestures": [] },
+    { "path": "/companions", "gestures": [] }
+  ]
+}

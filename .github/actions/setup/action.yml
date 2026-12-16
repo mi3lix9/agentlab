@@ -1,0 +1,90 @@
+# A job's setup after its checkout: Bun, what the diff reaches (scripts/ci/affected.ts: a pull request's diff,
+# everything otherwise) and the workspace's installed node_modules (one root, one bun.lock: the web app and its tests
+# too). node_modules are cached whole, keyed by the lockfile and the manifests; main saves them, so a pull request
+# restores main's and installs only when it changes one.
+name: setup
+description: Bun, the diff's selection and cached node_modules
+inputs:
+  modules:
+    description: "the node_modules to restore: 'root' or 'none'"
+    default: root
+  when:
+    description: "skip the install unless this selection output is true or non-empty (tests, lint, web, e2e, images), or 'always'"
+    default: always
+  start:
+    description: "a tool the job's checks run under Bun, started once (with --version) before setup's time is taken, or ''"
+    default: ''
+outputs:
+  tests:
+    value: ${{ steps.affected.outputs.tests }}
+  lint:
+    value: ${{ steps.affected.outputs.lint }}
+  web:
+    value: ${{ steps.affected.outputs.web }}
+  e2e:
+    value: ${{ steps.affected.outputs.e2e }}
+  shell:
+    value: ${{ steps.affected.outputs.shell }}
+  images:
+    value: ${{ steps.affected.outputs.images }}
+  needed:
+    value: ${{ steps.needed.outputs.needed }}
+runs:
+  using: composite
+  steps:
+    # Bun straight from its release, checked against the release's sums: a cached copy (48 MB) took 2.7 s to restore
+    # and its download stalled now and then for 5 s more.
+    - shell: bash
+      run: |
+        s=$(date +%s%N)
+        case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=aarch64 ;; *) echo "no Bun for $(uname -m)"; exit 1 ;; esac
+        url=https://github.com/oven-sh/bun/releases/download/bun-v$(cat .bun-version)
+        cd "$RUNNER_TEMP"
+        curl -fsSLZ --remote-name-all "$url/bun-linux-$arch.zip" "$url/SHASUMS256.txt"
+        grep " bun-linux-$arch.zip\$" SHASUMS256.txt | sha256sum -c --quiet
+        unzip -q -o "bun-linux-$arch.zip"
+        mkdir -p ~/.bun/bin && mv "bun-linux-$arch/bun" ~/.bun/bin/bun
+        echo "$HOME/.bun/bin" >>"$GITHUB_PATH"
+        echo "Bun $(~/.bun/bin/bun --version): $((($(date +%s%N) - s) / 1000000)) ms"
+    - id: affected
+      shell: bash
+      run: bun scripts/ci/affected.ts ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
+    - id: needed
+      shell: bash
+      env:
+        WHEN: ${{ inputs.when }}
+        PICKED: ${{ inputs.when == 'always' && 'always' || steps.affected.outputs[inputs.when] }}
+      run: |
+        case "$PICKED" in '' | false | '[]') echo "needed=false" ;; *) echo "needed=true" ;; esac >> "$GITHUB_OUTPUT"
+        [ "$WHEN" = always ] || echo "selection: $WHEN=$PICKED"
+
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root')
+      id: root
+      uses: actions/cache/restore@v6.1.0
+      with:
+        path: node_modules
+        key: modules-root-${{ runner.os }}-${{ hashFiles('.bun-version', 'bun.lock', 'package.json', 'apps/*/package.json', 'packages/*/package.json') }}
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root') && steps.root.outputs.cache-hit != 'true'
+      shell: bash
+      run: bun install --frozen-lockfile
+    - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root') && steps.root.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v6.1.0
+      with:
+        path: node_modules
+        key: ${{ steps.root.outputs.cache-primary-key }}
+
+    # a tool's first start reads it from the just-restored cache (up to 4 s on a cold runner): setup's time, not a check's
+    - if: steps.needed.outputs.needed == 'true' && inputs.start != ''
+      shell: bash
+      env:
+        START: ${{ inputs.start }}
+      run: |
+        s=$(date +%s%N)
+        bun "$START" --version >/dev/null
+        echo "started $START once: $((($(date +%s%N) - s) / 1000000)) ms"
+
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        JOB_ID: ${{ job.check_run_id }}
+      run: scripts/ci/budget.sh setup

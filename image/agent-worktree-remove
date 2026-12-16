@@ -3,7 +3,7 @@
 # no remote) is kept as refs/agentlab/removed/<name> in the main repository first, once untouched NOTICE_DAYS (0: at
 # once); a worktree without a commit has nothing to keep; one its repository forgot (a lost .git/worktrees entry) has
 # its files saved there as a commit, then goes. DISCARD=1 keeps nothing (a finished PR review's checkouts: they only
-# read the code). DRY=1 only lists. Used by the host's janitor and the companion bridge's release (apps/accounts/src/bridge.ts).
+# read the code). DRY=1 only lists. Used by the host's janitor and the companion bridge's release (apps/backend/src/features/agent-link).
 NOTICE_DAYS=${NOTICE_DAYS:-3}
 WORKTREES=${WORKTREES:-/workspace/worktrees}  # a broken worktree's folder is deleted only under here
 removed="" kept="" n=0 now=$(date +%s)

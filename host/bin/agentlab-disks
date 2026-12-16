@@ -1,0 +1,49 @@
+#!/bin/bash
+# agentlab-disks.service, at boot before Docker: mounts the storage images agentctl apply listed (<data>/rendered/mounts),
+# then binds each folder kept in the agents' pool where it belongs. Shell, not Bun: Bun and agentctl's releases live in
+# the pool. Lines: "image<TAB><file><TAB><mount point>" and "bind<TAB><subvolume><TAB><path>". Exits 1 when any image
+# could not be mounted or any folder bound.
+set -u
+list=${1:?usage: agentlab-disks <mounts list>}
+if [ ! -f "$list" ]; then
+  echo "no $list; nothing to mount"
+  exit 0
+fi
+failed=0
+while IFS=$'\t' read -r kind from to; do
+  case "$kind" in
+    image)
+      mountpoint -q "$to" && continue
+      if [ -e "$from.shrink-undo" ]; then
+        echo "$from was mid-shrink: run agentctl apply, which checks it and rolls it back if needed" >&2
+        failed=1
+        continue
+      fi
+      if [ ! -e "$from" ]; then
+        echo "$from missing: run agentctl apply" >&2
+        failed=1
+        continue
+      fi
+      mkdir -p "$to"
+      opts=loop,noatime
+      if [ "$(blkid -o value -s TYPE "$from")" = btrfs ]; then
+        modprobe btrfs # WSL's kernel has it as a module
+        opts=loop,noatime,compress=zstd:1
+      fi
+      if out=$(mount -o "$opts" "$from" "$to" 2>&1); then echo "mounted $from at $to"; else
+        echo "$from: $out"
+        failed=1
+      fi
+      ;;
+    bind)
+      [ -d "$from" ] || continue # not moved into the pool yet
+      mountpoint -q "$to" && continue
+      mkdir -p "$to"
+      if out=$(mount --bind "$from" "$to" 2>&1); then echo "bound $from at $to"; else
+        echo "$from: $out"
+        failed=1
+      fi
+      ;;
+  esac
+done <"$list"
+exit "$failed"

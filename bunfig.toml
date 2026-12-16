@@ -1,4 +1,4 @@
-# Bun for every TypeScript part (apps/, packages/, scripts/*.ts); hub/web keeps its own until the hub moves here.
+# Bun for every TypeScript part (apps/, packages/, tests/, scripts/*.ts), the web app among them.
 [install]
 # a version is installed only once it has been published for 7 days (the supply-chain grace period)
 minimumReleaseAge = 604800
@@ -11,5 +11,9 @@ singleQuote = true
 trailingComma = "all"
 
 [test]
-# a run that passes its memory limit or leaves a queue open fails loudly, never the machine (scripts/test-guard.ts)
-preload = ["./scripts/test-guard.ts"]
+# every test lives in tests/<app or package>/<feature>/{unit,integration,e2e}, the shared harness in tests/support
+root = "tests"
+# a run that passes its memory limit or leaves a queue open fails loudly, never the machine (tests/support/guard.ts)
+preload = ["./tests/support/guard.ts", "./tests/agentctl/support/preload.ts"]
+# the web app's tests are Vitest's and Playwright's; an e2e folder runs against built images (scripts/check.sh)
+pathIgnorePatterns = ["tests/web/**", "tests/ui/**", "tests/*/*/e2e/**"]

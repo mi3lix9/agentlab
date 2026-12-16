@@ -1,0 +1,29 @@
+# Before a push: format, lint and types over what the push changes, in a few seconds. CI runs everything again.
+# `bun install` installs it (package.json's prepare points core.hooksPath at scripts/hooks, whose pre-push runs this and
+# fails the push when lefthook is not installed); `git push --no-verify` skips it. Each command runs only when
+# files it covers changed; the workspace and the web app (apps/web, packages/ui, tests/web, tests/ui) are checked
+# apart, the web app with its own lint config and a type check per tsconfig.
+pre-push:
+  parallel: true
+  commands:
+    workspace-format:
+      glob: '{apps,packages,tests,scripts}/**/*.{ts,tsx,json}'
+      exclude: ['apps/web/**', 'packages/ui/**', 'tests/web/**', 'tests/ui/**']
+      run: bun fmt --no-script --check {push_files}
+    workspace-lint:
+      glob: '{apps,packages,tests,scripts}/**/*.{ts,tsx}'
+      exclude: ['apps/web/**', 'packages/ui/**', 'tests/web/**', 'tests/ui/**']
+      run: bun ./node_modules/.bin/oxlint --disable-nested-config --type-aware --deny-warnings --quiet {push_files}
+    workspace-types:
+      glob: '{apps,packages,tests,scripts}/**/*.{ts,tsx,json}'
+      exclude: ['apps/web/**', 'packages/ui/**', 'tests/web/**', 'tests/ui/**']
+      run: bun run typecheck
+    web-format:
+      glob: '{apps/web,packages/ui,tests/web,tests/ui}/**/*.{ts,tsx,json}'
+      run: bun fmt --no-script --check {push_files}
+    web-lint:
+      glob: '{apps/web,packages/ui,tests/web,tests/ui}/**/*.{ts,tsx}'
+      run: bun ./node_modules/.bin/oxlint -c .oxlintrc.web.json --type-aware --deny-warnings --quiet {push_files}
+    web-types:
+      glob: '{apps/web,packages/ui,tests/web,tests/ui}/**/*.{ts,tsx,json}'
+      run: bun run typecheck:web

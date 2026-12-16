@@ -1,10 +1,19 @@
 #!/bin/sh
-# PreToolUse hook (Agent/Task): in T3 chats, send helpers to T3 child threads, where T3 tracks and shows them.
-[ -n "$T3CODE_THREAD_ID" ] || exit 0
-cat >&2 <<'MSG'
+# PreToolUse hook (Claude Code Agent/Task/TeamCreate, Codex spawn_agent and friends): helpers go through T3, where T3
+# tracks and shows them. Exit 2 blocks the call and sends stderr back to the model.
+if [ -n "$T3CODE_THREAD_ID" ]; then
+  cat >&2 <<'MSG'
 Built-in subagents are blocked here: use a T3 child thread instead. Start this same work with
 mcp__t3-code__delegate_task, passing the same instructions (one call per helper; calls made together run in
 parallel). Each child thread's report arrives in this chat as a message when it finishes, and T3 shows it to the
-user meanwhile. Then carry on exactly as you planned.
+user meanwhile. Or start a new thread with mcp__t3-code__t3_thread_launch. Then carry on exactly as you planned.
 MSG
+else
+  cat >&2 <<'MSG'
+Built-in subagents are blocked here: start a T3 thread from the shell instead, one per helper. Run
+`t3 thread start . "<the same instructions>" --wait` (the first argument is the project id or a path inside it; `--wait`
+prints the thread's reply, so run several in the background to work in parallel). For a checkout of its own add
+`--worktree <base-branch> --branch <name>`. Then carry on exactly as you planned.
+MSG
+fi
 exit 2

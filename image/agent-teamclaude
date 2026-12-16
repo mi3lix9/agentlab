@@ -1,5 +1,5 @@
 #!/bin/bash
-# TeamClaude for the account pool (apps/accounts/src/pool.ts, the `pool` program). Its own calls must reach Anthropic and OpenAI
+# TeamClaude for the account pool (apps/accounts/src/features/sign-ins/utils/pool.ts, the `pool` program). Its own calls must reach Anthropic and OpenAI
 # directly: through a proxy variable pointing back at the pool, every profile lookup would carry the active pool
 # account's token, all accounts would read as one person and TeamClaude would merge them as duplicates.
 exec env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u ALL_PROXY -u all_proxy \

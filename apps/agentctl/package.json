@@ -3,15 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test"
+    "test": "cd ../.. && bun test ./tests/agentctl"
   },
   "dependencies": {
-    "@agentlab/cluster": "workspace:*",
-    "@agentlab/contracts": "workspace:*",
-    "@agentlab/files": "workspace:*",
-    "@agentlab/queue": "workspace:*",
-    "@agentlab/releases": "workspace:*",
-    "@agentlab/t3db": "workspace:*",
+    "@agentlab/core": "workspace:*",
+    "@agentlab/platform": "workspace:*",
+    "effect": "4.1.7",
     "xstate": "5.33.4",
     "zod": "4.6.7"
   }

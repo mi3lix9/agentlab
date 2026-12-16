@@ -9,6 +9,16 @@ units=(agentlab.slice agentlab-disks.service agentlab-queue.service agentlab-thr
 # private names run cloudflared as a container in the core stack instead
 [ "${AGENTLAB_INGRESS}" = cloudflared ] && [ "${AGENTLAB_CF_NETWORK:-}" != private ] && units+=(cloudflared.service)
 any="" tunnel=""
+# agentlab-disks' script, outside the pool it mounts
+disks=/usr/local/lib/agentlab/agentlab-disks
+if ! cmp -s "${AGENTLAB_REPO}/host/bin/agentlab-disks" "${disks}"; then
+  if [ -n "${AGENTLAB_DRY:-}" ]; then
+    echo "would write ${disks}"
+  else
+    install -D -m 0755 "${AGENTLAB_REPO}/host/bin/agentlab-disks" "${disks}"
+    changed "${disks}"
+  fi
+fi
 for u in "${units[@]}"; do
   new=$(sed -e "s|@REPO@|${AGENTLAB_REPO}|g" -e "s|@DATA@|${AGENTLAB_DATA}|g" -e "s|@CONFIG@|${AGENTLAB_CONFIG}|g" \
     -e "s|@CHECKOUT@|${AGENTLAB_CHECKOUT}|g" -e "s|@BUN@|${AGENTLAB_BUN}|g" -e "s|@RELEASE@|${AGENTLAB_RELEASE}|g" \

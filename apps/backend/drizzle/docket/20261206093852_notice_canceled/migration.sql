@@ -1,0 +1,1 @@
+ALTER TABLE `notices` ADD `canceled` integer DEFAULT false NOT NULL;

@@ -1,0 +1,76 @@
+{
+  "name": "@agentlab/platform",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./auth": "./src/auth/index.ts",
+    "./auth/approval": "./src/auth/approval.ts",
+    "./changes": "./src/changes/index.ts",
+    "./chat": "./src/chat/contract.ts",
+    "./chat/discord": "./src/chat/discord/index.ts",
+    "./chat/remote": "./src/chat/remote/transport.ts",
+    "./chat/slack": "./src/chat/slack/index.ts",
+    "./chat/slack/manifest.yml": "./src/chat/slack/manifest.yml",
+    "./chat/telegram": "./src/chat/telegram/index.ts",
+    "./chat/whatsapp": "./src/chat/whatsapp/index.ts",
+    "./chat/*": "./src/chat/*.ts",
+    "./cluster": "./src/cluster/index.ts",
+    "./cluster/testing": "./src/cluster/testing.ts",
+    "./db": "./src/db/index.ts",
+    "./companion": "./src/companion/index.ts",
+    "./companion/*": "./src/companion/*.ts",
+    "./files": "./src/files/index.ts",
+    "./files/fs": "./src/files/fs.ts",
+    "./files/safe": "./src/files/safe.ts",
+    "./imports": "./src/imports.ts",
+    "./io/*": "./src/io/*.ts",
+    "./log": "./src/log/index.ts",
+    "./netbird": "./src/netbird/index.ts",
+    "./log/wide": "./src/log/wide.ts",
+    "./queue": "./src/queue/index.ts",
+    "./queue/fastify": "./src/queue/fastify.ts",
+    "./queue/flow": "./src/queue/flow.ts",
+    "./releases": "./src/releases/index.ts",
+    "./releases/held": "./src/releases/held.ts",
+    "./requests": "./src/requests/index.ts",
+    "./requests/spool": "./src/requests/spool.ts",
+    "./review/*": "./src/review/*.ts",
+    "./rpc/curl": "./src/rpc/curl.ts",
+    "./rpc/fastify": "./src/rpc/fastify.ts",
+    "./rpc/link": "./src/rpc/link.ts",
+    "./storage/docker": "./src/storage/docker.ts",
+    "./storage/measure": "./src/storage/measure.ts",
+    "./storage/wsl": "./src/storage/wsl.ts",
+    "./utils/*": "./src/utils/*.ts",
+    "./workspace": "./src/workspace.ts"
+  },
+  "dependencies": {
+    "@agentlab/core": "workspace:*",
+    "@effect/platform-bun": "4.1.7",
+    "bullmq": "6.7.10",
+    "drizzle-orm": "1.0.0-rc.6",
+    "effect": "4.1.7",
+    "evlog": "2.39.0",
+    "fastify": "5.12.8",
+    "fastify-type-provider-zod": "7.0.0",
+    "ioredis": "6.1.0",
+    "xstate": "5.33.4",
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@slack/bolt": "*",
+    "@slack/web-api": "*",
+    "discord.js": "*"
+  },
+  "peerDependenciesMeta": {
+    "@slack/bolt": {
+      "optional": true
+    },
+    "@slack/web-api": {
+      "optional": true
+    },
+    "discord.js": {
+      "optional": true
+    }
+  }
+}

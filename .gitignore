@@ -11,5 +11,13 @@ test-results/
 playwright-report/
 .ruff_cache/
 .pytest_cache/
-# genie-react's dev-server discovery files (hub/web)
+# genie-react's dev-server discovery files (apps/web)
 .genie/
+# CI: test and browser timings, a browser shard's list and report, the web lint's config without its slow plugin
+.test-timings.json
+.e2e-timings.json
+tests/web/.shard.txt
+tests/web/.report.json
+.oxlintrc.web.ci.json
+.oxlintrc.ci.json
+.oxlintrc.layout*.json

@@ -1,0 +1,35 @@
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 41d7914b..8fa2f5ff 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -44,6 +44,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
+ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
+ import { observeResize } from "~/lib/observeResize";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
++import { AgentlabSidebarGroup } from "../../agentlab/AgentlabSidebarGroup";
+ 
+ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
+   isElectron,
+@@ -326,6 +327,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+         <SidebarProviderUpdatePill />
+         <SidebarUpdateArchitectureWarning />
+       </div>
++      <AgentlabSidebarGroup />
+       <SidebarUtilityMenu />
+     </SidebarFooter>
+   );
+diff --git a/apps/web/src/components/sidebar/mainAppLocation.ts b/apps/web/src/components/sidebar/mainAppLocation.ts
+index f5309e68..9bc82a89 100644
+--- a/apps/web/src/components/sidebar/mainAppLocation.ts
++++ b/apps/web/src/components/sidebar/mainAppLocation.ts
+@@ -16,7 +16,9 @@ export function isAppModalPage(pathname: string) {
+ 
+ export function isSidebarUtilityPage(pathname: string) {
+   return (
+-    pathname.startsWith("/projects/") || /^\/(pull-requests|issues|workflows)\/?$/.test(pathname)
++    pathname.startsWith("/projects/") ||
++    /^\/(pull-requests|issues|workflows)\/?$/.test(pathname) ||
++    /^\/agentlab(\/|$)/.test(pathname)
+   );
+ }
+ 

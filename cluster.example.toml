@@ -4,77 +4,97 @@
 
 [cluster]
 name = "example"
-domain = "agents.example.com"      # everyone's own agent, chosen by who signed in (first-level: free certificate)
-hub_domain = "agents-hub.example.com"   # the hub: everyone sees their own agents, admins see everything
-coolify_domain = ""                # optional, e.g. "agents-coolify.example.com" (admins)
-pair_domain = ""                   # e.g. "{id}-t3.example.com": where the T3 apps connect (Cloudflare public, or
-                                   # private with https)
-short_host = ""                    # tailnet only: the short name links use in place of a MagicDNS domain (e.g.
-                                   # "box" for box.tail1234.ts.net); "" finds it when this machine resolves it
+domain = "agents.example.com" # everyone's own agent, chosen by who signed in (first-level: free certificate)
+hub_domain = "agents-hub.example.com" # the hub: everyone sees their own agents, admins see everything
+coolify_domain = "" # optional, e.g. "agents-coolify.example.com" (admins)
+hooks_domain = "" # optional, e.g. "agents-hooks.example.com": where GitHub and Linear webhooks and agentlab-local's relay arrive; "" keeps them off
+publish_via_gate = false # true: the published port's requests pass the gate too
+pair_domain = "" # e.g. "{id}-t3.example.com": where the T3 apps connect (Cloudflare public, or
+# private with https)
+short_host = "" # tailnet only: the short name links use in place of a MagicDNS domain (e.g.
+# "box" for box.tail1234.ts.net); "" finds it when this machine resolves it
 timezone = "UTC"
 data = "/srv/agentlab"
-deploy = "compose"                 # plain Docker Compose; "coolify" if you'd like Coolify's UI for the stacks
-isolation = "sysbox"               # "sysbox" (multi-person servers) or "unconfined" (WSL, one person)
-publish_address = "127.0.0.1"      # where [agents.publish] / [hub] publish ports listen (one-person setups only)
-wsl_autostart = true               # on WSL: Windows tasks start the distro at boot, again whenever it stops (a
-                                   # crash, Windows killing WSL when RAM runs out), and restart it when it freezes ([wsl])
+deploy = "compose" # plain Docker Compose; "coolify" if you'd like Coolify's UI for the stacks
+isolation = "sysbox" # "sysbox" (multi-person servers) or "unconfined" (WSL, one person)
+publish_address = "127.0.0.1" # where [agents.publish] / [hub] publish ports listen (one-person setups only)
+wsl_autostart = true # on WSL: Windows tasks start the distro at boot, again whenever it stops (a
+# crash, Windows killing WSL when RAM runs out), and restart it when it freezes ([wsl])
 
 [auth]
-mode = "cloudflare-access"         # "cloudflare-access", "tailscale", "tinyauth" or "none" (local testing only)
-ingress = ""                       # "" = the mode's default: cloudflared / tailscale / public (tinyauth) / loopback
-admins = ["admin@example.com"]     # can open every agent and the hub
-allow_domains = []                 # optional, e.g. ["example.com"]: anyone with an email there may sign in (Cloudflare
-                                   # Access / tinyauth); only agent owners get an agent, admins only from `admins`
-hub_port = 8443                    # tailscale mode: the hub's port on the machine's MagicDNS name
+mode = "cloudflare-access" # "cloudflare-access", "tailscale", "netbird", "tinyauth" or "none" (local testing only)
+ingress = "" # "" = the mode's default: cloudflared / tailscale / netbird / public (tinyauth) / loopback
+admins = ["admin@example.com"] # can open every agent and the hub
+allow_domains = [] # optional, e.g. ["example.com"]: anyone with an email there may sign in (Cloudflare
+# Access / tinyauth); only agent owners get an agent, admins only from `admins`
+hub_port = 8443 # tailscale and netbird modes: the hub's port on the machine's one name
 
-[auth.cloudflare]                  # mode = "cloudflare-access"
-team = ""                          # your Zero Trust team (<team>.cloudflareaccess.com); setup finds it if the token
-                                   # may read the Access organization, else set it here
-audience = ""                      # the Access application's id for the gate; filled in by setup too
-login_method = ""                  # "" = every Zero Trust login method is offered (the one-time PIN by email needs no
-                                   # setup); or pin one, e.g. "One-time PIN" or "Google Workspace" (one-click)
-network = "private"                # "private": only devices on your Cloudflare One (WARP) client reach the agents,
-                                   # over the tunnel, with no public DNS; "public": a public sign-in page instead
-require_warp = false               # public only: just devices on the client get past the sign-in page
-client_session = "24h"             # client sign-in length, set on your account only if it has none
-https = false                      # private only: a Let's Encrypt certificate and the gate's own sign-in through
-                                   # Access (nothing on devices); `agentctl setup` writes true for new installs
+[auth.cloudflare] # mode = "cloudflare-access"
+team = "" # your Zero Trust team (<team>.cloudflareaccess.com); setup finds it if the token
+# may read the Access organization, else set it here
+audience = "" # the Access application's id for the gate; filled in by setup too
+login_method = "" # "" = every Zero Trust login method is offered (the one-time PIN by email needs no
+# setup); or pin one, e.g. "One-time PIN" or "Google Workspace" (one-click)
+network = "private" # "private": only devices on your Cloudflare One (WARP) client reach the agents,
+# over the tunnel, with no public DNS; "public": a public sign-in page instead
+require_warp = false # public only: just devices on the client get past the sign-in page
+client_session = "24h" # client sign-in length, set on your account only if it has none
+tunnel_idp = false # private or require_warp: true also puts the login provider (e.g. accounts.google.com) in
+# Include-mode split tunnels, which sends every sign-in with it on enrolled devices through WARP
+https = false # private only: a Let's Encrypt certificate and the gate's own sign-in through
+# Access (nothing on devices); `agentctl setup` writes true for new installs
 
-[auth.tinyauth]                    # mode = "tinyauth"
-domain = ""                        # its login page, e.g. "login.example.com"
-google_client_id_file = ""         # "" = <data>/secrets/tinyauth-google-id (agentctl secret set tinyauth-google-id)
-google_client_secret_file = ""     # "" = <data>/secrets/tinyauth-google-secret
+[auth.netbird] # mode = "netbird": the people are the NetBird network's users; plain http over the tunnel
+management_url = "https://api.netbird.io" # NetBird cloud; self-hosted: "https://<management-domain>" (a trailing /api is fine)
+address = "" # this machine's NetBird address (`agentctl setup` finds it): the edge's ports bind to it, so
+# only the tunnel reaches them; required with mode = "netbird"
+port = 80 # the edge's port for `domain` (the hub is on hub_port)
+interface = "wt0" # the NetBird interface: the firewall admits new connections to the edge from it alone;
+# "" for none (WSL, where NetBird is Windows')
+users_group = "" # peers in this NetBird group may sign in as themselves without being listed (no agent)
+admins_group = "" # peers in this NetBird group are admins, beside [auth] admins
+# The API token is a secret, never here: `agentctl secret set netbird-token` (a service user with the Auditor role).
+# [auth.netbird.users]               # pin a person to their NetBird user id: it survives an email change
+# "admin@example.com" = "<NetBird user id>"   # `agentctl doctor` prints the line to add
+
+[auth.tinyauth] # mode = "tinyauth"
+domain = "" # its login page, e.g. "login.example.com"
+google_client_id_file = "" # "" = <data>/secrets/tinyauth-google-id (agentctl secret set tinyauth-google-id)
+google_client_secret_file = "" # "" = <data>/secrets/tinyauth-google-secret
 # image = ""                       # "" = agentlab's pin (versions.json, kept current); your own: >= v5.1.3
 
-[defaults]                         # per-agent limits unless the agent overrides them
-memory = "12g"                     # or "auto": all of [limits] total_memory (limits cap, they don't reserve)
+[defaults] # per-agent limits unless the agent overrides them
+memory = "12g" # or "auto": all of [limits] total_memory (limits cap, they don't reserve)
 cpus = 4
 
 [storage]
-mode = "shared"                    # "shared": one pool for all agents; "per-person": a capped disk per owner
-pool_size = ""                     # shared: "" = plain directory, or e.g. "100G" for a fixed-size pool image
-pool_image = ""                    # shared with pool_size: the image file ("" = <data>/disks/pool.img)
-person_size = "80G"                # per-person: each owner's disk (all their agents share it); "auto" splits the host disk evenly
+budget = "100G" # the one disk budget: the agents' pool is this size and holds everything agentlab writes but its images
+mode = "shared" # "shared": one pool for all agents; "per-person": a capped disk per owner
+pool_size = "" # shared: "" = plain directory; any size turns on a pool image, which is always the budget's size
+pool_image = "" # shared with pool_size: the image file ("" = <data>/disks/pool.img)
+person_size = "80G" # per-person: each owner's disk (all their agents share it); "auto" splits the host disk evenly
 # host_reserve = "15%"             # per-person with "auto": kept for the host (a size or a share of the disk)
 # person_sizes = { "sara@example.com" = "120G" }   # per-person: bigger (or smaller) disks for some owners
 
 [limits]
-total_memory = "96g"               # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
+total_memory = "96g" # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
 # host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
-throttle_io_psi_max = 25           # heavy jobs wait while disk pressure is above this (%)
+service_memory = "2g" # each agentlab service container's own ceiling (hub, gate, edge, Docket, companions, queues...): a guard against a runaway, never a reservation
+throttle_io_psi_max = 25 # heavy jobs wait while disk pressure is above this (%)
 
 [[agents]]
-id = "admin"                       # lowercase letters, digits, dashes; becomes container and network names
+id = "admin" # lowercase letters, digits, dashes; becomes container and network names
 owner = "admin@example.com"
 
 [[agents]]
 id = "sara"
 owner = "sara@example.com"
-memory = "16g"                     # optional overrides: memory, cpus, hostname, image
+memory = "16g" # optional overrides: memory, cpus, hostname, image
 # color = "teal"                   # the hub's colour for this agent: green, pink, violet, amber, sky, red, teal or indigo
+# gpu = true                       # the host's NVIDIA GPU (device nodes and driver libraries); apply again after a driver upgrade
 
 [[agents]]
-id = "sara-mobile"                 # one person can own several agents; they pick on the menu
+id = "sara-mobile" # one person can own several agents; they pick on the menu
 owner = "sara@example.com"
 
 # One-person setups (auth.mode "tailscale" or "none", a single owner) may also publish an agent's tools on host
@@ -86,8 +106,33 @@ owner = "sara@example.com"
 # terminal = 7104
 # files = 7105
 
+# Optional: folders on this host mounted into agents, like a Docker volume several containers share. The table name
+# is the volume's name. Read-only unless read_only = false; every agent gets it unless owners or agents narrow it.
+# [volumes.skills]
+# target = "~/.agents"              # where agents see it: "~/..." (the agent's home), or in /mnt, /srv, /data, /shared
+# source = "/mnt/nas/skills"        # the host folder (default: <data>/volumes/skills, which apply creates)
+# read_only = true
+#
+# [volumes.sara-notes]
+# target = "~/notes"
+# read_only = false
+# owners = ["sara@example.com"]     # only these people's agents (or agents = ["sara", "sara-mobile"])
+# A writable volume may only go to one person's agents (one person's agents never reach into another's); share
+# with several people read-only. agentctl never creates a source you name (an unmounted disk would turn into an
+# empty folder); doctor flags one that is missing.
+
 # [hub]
 # publish = 7190                   # one-person setups only, like [agents.publish]
+# t3_frontend_port = 7193          # the T3 desktop's custom frontend (default 7193; 0 = off): the host port it is published on
+#                                  # beside a published hub (plain http, tailnet or LAN only, like the hub's). With
+#                                  # Tailscale ingress it opens no host port and is served on the HTTPS port below.
+#                                  # Cloudflare and tinyauth names can't serve it (the desktop loads private addresses only).
+# t3_frontend_https_port = 8444    # its tailnet HTTPS port (default 8444 with Tailscale ingress, 0 = none otherwise). With
+#                                  # Tailscale ingress it goes through the edge and the gate like the hub. With published
+#                                  # ports, setting it has agentctl run `tailscale serve` (tailnet only) for it and for the
+#                                  # hub's hub_port, which the desktop's page needs. Give the app the address the hub's
+#                                  # System page shows (View > Use Custom Frontend...)
+# t3_frontend_version = "0.1.16"   # build it for this T3 version (default: the newest one an agent runs)
 # extra_stacks = ["media"]         # other stacks on this host the hub should show (status, restart, logs): Compose
 #                                  # project names, or Coolify project names (all of that project's services)
 # bark_port = 7192                                # optional phone pushes: agentlab runs a Bark server on this port
@@ -101,41 +146,45 @@ owner = "sara@example.com"
 # extra_secrets_label = "Homelab"                  # may restart allowed containers or copy into an agent's home
 
 [android]
-enabled = true                     # Android emulator on demand (needs /dev/kvm: bare metal or nested virt)
+enabled = true # Android emulator on demand (needs /dev/kvm: bare metal or nested virt)
 system_image = "system-images;android-35;google_apis;x86_64"
 
+[ios]
+enabled = false # iOS Simulator per agent (x86sim; about 35 GB, needs an Xcode.xip: `agentctl ios install`); uses an NVIDIA, Intel or AMD GPU when there is one, else the CPU
+runtime = "ios-27.2-24B8117-arm64" # its folder under <data>/shared/ios/runtimes
+
 [backups]
-enabled = true                     # nightly backups of chats and companion data; `agentctl backup run` works either way
+enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way
 keep_days = 14
 time = "03:30"
 
 [alerts]
-watchdog_log = ""                  # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default
+watchdog_log = "" # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default
 
 [updates]
-agentlab = "off"                   # "daily": `agentctl update` every night (git pull, images, apply)
+agentlab = "off" # "daily": `agentctl update` every night (git pull, images, apply)
 time = "04:30"
 branch = "main"
-agent_tools_hours = 6              # each agent refreshes T3, Claude Code, Codex... this often (0 = never)
-wait_hours = 4                     # a busy agent (a T3 turn running) is waited for this long, checked every 5 min
-on_busy = "defer"                  # still busy then: "defer" (next run) or "resume" (restart it, tell its chats to continue)
-deps_git_home = ""                 # a home whose git config signs commits and whose gh is signed in (repo, workflow):
-                                   # the daily dependency job pushes each upgrade there as a deps/* branch and takes it
-                                   # only when CI passes; "" = it can't push, so it takes no upgrades
+agent_tools_hours = 6 # each agent refreshes T3, Claude Code, Codex... this often (0 = never)
+wait_hours = 4 # a busy agent (a T3 turn running) is waited for this long, checked every 5 min
+on_busy = "defer" # still busy then: "defer" (next run) or "resume" (restart it, tell its chats to continue)
+git_auth = "none" # "host-agent": a private GitHub checkout (a fork) is fetched with the host agent's own GitHub sign-in,
+# so the machine keeps no deploy key or token of its own; needs [host_agent] on and signed in to GitHub (an admin does
+# that on the hub: Agents → host → Sign-ins) with read access to the repo
 
-[cloudflare]                       # only the API token is needed (agentctl secret set cloudflare-api); its five
-                                   # permissions are listed in skills/agentlab/references/access.md
-account_id = ""                    # found from the token and the domain when empty
-zone = ""                          # found the same way
-api_token_file = ""                # "" = <data>/secrets/cloudflare-api.token
-acme_token_file = ""               # private https: the edge's certificate token (Zone · DNS → Edit is enough);
-                                   # "" = api_token_file
-protocol = "http2"                 # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works through any
-                                   # firewall), "quic" (needs outbound UDP 7844) or "auto" (cloudflared's pick)
+[cloudflare] # only the API token is needed (agentctl secret set cloudflare-api); its five
+# permissions are listed in skills/agentlab/references/access.md
+account_id = "" # found from the token and the domain when empty
+zone = "" # found the same way
+api_token_file = "" # "" = <data>/secrets/cloudflare-api.token
+acme_token_file = "" # private https: the edge's certificate token (Zone · DNS → Edit is enough);
+# "" = api_token_file
+protocol = "http2" # how the tunnel reaches Cloudflare: "http2" (TCP 7844, works through any
+# firewall), "quic" (needs outbound UDP 7844) or "auto" (cloudflared's pick)
 
-[coolify]                          # only with deploy = "coolify"
+[coolify] # only with deploy = "coolify"
 url = "http://127.0.0.1:8000"
-token_file = ""                    # "" = <data>/secrets/coolify.token (agentctl secret set coolify)
+token_file = "" # "" = <data>/secrets/coolify.token (agentctl secret set coolify)
 project = "agentlab"
 
 # Optional: seed a companion under an agent on the first apply (afterwards it is that agent's to change or remove).
@@ -143,26 +192,10 @@ project = "agentlab"
 # name = "helper"
 # display_name = "Helper"           # what the bot calls itself in its chat app
 # agent = "admin"
-# app = "slack"                     # or "telegram", "whatsapp", "discord": the chat app it lives in (fixed once created; `kind` is the old name)
 
-[companion_policy]                 # each agent creates and controls its own companions
+[companion_policy] # each agent creates and controls its own companions
 self_service = true
-max_per_agent = 0                  # 0 = no cap
-
-[auto_reply] # a decision model decides when a companion answers an untagged message
-apps = [] # chat apps where auto-reply starts on, e.g. ["slack", "discord"] (not "whatsapp"); the hub's
-# switch per channel overrides
-provider = "typesafe" # "typesafe": TypeSafe Jev, native API (TypeSafe key)
-# "openrouter": Jev through OpenRouter (OpenRouter key)
-# "openai": OpenAI (OpenAI key)
-# "gemini": Google Gemini (Gemini key)
-# "ollaya": a local Ollaya server (no key; set base_url)
-model = "" # "" = typesafe jev-latest, openrouter ~typesafe/jev-latest, openai gpt-6-luna,
-# gemini gemini-decision-1, ollaya laya:latest
-threshold = 0.6 # probability (0-1) it must reach before the companion answers
-key_file = "" # "" = <data>/secrets/auto-reply.key (agentctl secret set auto-reply): the key for the provider above
-base_url = "" # optional endpoint override; ollaya needs one a container can reach, e.g. "http://host.docker.internal:11435"
-# (its default 127.0.0.1:11435 is the container itself)
+max_per_agent = 0 # 0 = no cap
 
 # Optional, on WSL with wsl_autostart: what agentlab's Windows tasks do (scripts in C:\ProgramData\agentlab).
 # `agentctl wsl setup --dry-run` shows the scripts, the tasks and what they replace.
@@ -172,6 +205,12 @@ base_url = "" # optional endpoint override; ollaya needs one a container can rea
 # mounts = ["/srv/data"]            # mount points (in /etc/fstab) mounted and checked once the distro is up
 # retire_tasks = ['\Homelab\Boot']  # your own Windows tasks these replace: removed once agentlab's boot task runs
 # retire_files = ['D:\scripts\x.sh'] # your own scripts kept as <name>.retired (a retired task's -File script goes too)
+# compact_time = "auto"             # HH:MM the boot task may compact the distro's disk (weekly, or after a big cleanup);
+#                                   # "auto": an hour before [backups] time or [updates] time, whichever is first
+# disk_headroom = "20G"             # the boot task caps the distro's disk (its ext4.vhdx) at [storage] budget + this
+#                                   # (the OS and Docker's shared store: images, logs, a media stack)
+# disk_type = "dynamic"             # "fixed": the distro's disk is a fixed-size VHDX at that cap (like a media .vhd),
+#                                   # never resized or compacted; "dynamic" grows up to the cap and is compacted
 
 # Optional: the host agent, T3 Code with Claude Code and Codex running as ROOT on this host (outside the containers)
 # for the admins: it comes back after reboots on its own, and the hub lists it (admins only) with its own Sign-ins
@@ -190,6 +229,8 @@ base_url = "" # optional endpoint override; ollaya needs one a container can rea
 # thread_mode = "local"             # new chats run in the project folder (default), or "worktree" for a worktree of it
 # context = "/opt/homelab/hostagent/CONTEXT.md"   # read by its Claude Code and Codex at every session start (optional)
 # cpu_weight = 50                   # its share of CPU in the pool against the agents' 100 (1 to 10000)
+# user = "owner"                    # the Linux user it runs as, who owns its folder; unset: whoever runs sudo agentctl
+#                                   # apply (then its folder's owner), "root" for root. Docker needs the docker group.
 #
 # T3 projects it starts with; a git repository root doesn't own gets a safe.directory entry. One removed in T3 stays
 # removed, and T3 defaults changed in T3 stay as changed.

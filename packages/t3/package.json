@@ -1,0 +1,21 @@
+{
+  "name": "@agentlab/t3",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./auth": "./src/auth.ts",
+    "./ended": "./src/ended.ts",
+    "./db": "./src/db/index.ts",
+    "./db/*": "./src/db/*.ts"
+  },
+  "dependencies": {
+    "@agentlab/core": "workspace:*",
+    "@agentlab/platform": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "drizzle-orm": "1.0.0-rc.6",
+    "effect": "4.1.7",
+    "evlog": "2.39.0",
+    "zod": "4.6.7"
+  }
+}

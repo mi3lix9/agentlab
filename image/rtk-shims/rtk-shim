@@ -1,0 +1,63 @@
+#!/bin/sh
+# One RTK wrapper, linked once per command rtk filters (/usr/local/lib/agent-rtk/<command>). The agents' own tool
+# shells put that folder first on PATH (image/load-env.sh), so `git status` reaches the model compressed with no hook
+# rewriting the command. The folder is taken off PATH before anything runs, so rtk's real tool never loops back here
+# and neither does anything the command starts (git hooks, test runners, scripts).
+# Runs the real command untouched while token_efficiency is false in the owner's settings (the single switch), when
+# rtk is missing, when input is piped in, for subcommands rtk has no filter for, and for machine output (--porcelain,
+# -z, --format, --json, ...) that a script may parse: compressing is only for the model reading a human listing.
+tool=${0##*/} dir=${0%/*}
+
+path=''
+oldifs=$IFS IFS=:
+for entry in $PATH; do [ "$entry" = "$dir" ] || path="${path:+$path:}$entry"; done
+IFS=$oldifs
+PATH=$path
+export PATH
+unset AGENT_TOOL_SHELL # a bash the command starts must not put the folder back (BASH_ENV, load-env.sh)
+
+raw() { exec "$tool" "$@"; }
+
+settings="${HOME:-/nonexistent}/.config/agent/settings.json"
+if [ -r "$settings" ]; then
+  case $(tr -d ' \t\r\n' <"$settings") in *'"token_efficiency":false'*) raw "$@" ;; *) ;; esac
+fi
+command -v rtk >/dev/null 2>&1 || raw "$@"
+[ -p /dev/stdin ] && raw "$@"
+
+# the first word that is not an option (git's -C <dir> and -c <k=v> take a value)
+sub=''
+skip=0
+for arg in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case $arg in
+    -C | -c) [ "$tool" = git ] && skip=1 ;;
+    -*) ;;
+    *) sub=$arg; break ;;
+  esac
+done
+
+# only the subcommands whose output a model reads and rtk filters
+case $tool in
+  git) case $sub in status | diff | log | show | add | commit | push | pull | fetch | stash | branch | tag) ;; *) raw "$@" ;; esac ;;
+  docker) case $sub in ps | images | logs | build | compose) ;; *) raw "$@" ;; esac ;;
+  cargo) case $sub in build | test | check | clippy) ;; *) raw "$@" ;; esac ;;
+  go) case $sub in build | test | vet) ;; *) raw "$@" ;; esac ;;
+  bun | npm | pnpm) [ "$sub" = test ] || raw "$@" ;;
+  *) ;;
+esac
+
+# machine output: formats, NUL separators, name lists, quiet and exit-code modes
+for arg in "$@"; do
+  case $arg in
+    --porcelain | --porcelain=* | -z | --null | -Z | -0 | -print0 | -printf | -fprintf | -exec | -execdir | -ok | -delete) raw "$@" ;;
+    --format | --format=* | --pretty | --pretty=* | --json | --json=* | --quiet | -q | --count | --exit-code | --check) raw "$@" ;;
+    --name-only | --name-status | --numstat | --shortstat | --raw | --show-current) raw "$@" ;;
+    -s | --short | -sb) [ "$tool" = git ] && raw "$@" ;;
+    -c | -l | -L | -o | -h | --files | --files-with-matches | --files-without-match) case $tool in grep | rg) raw "$@" ;; *) ;; esac ;;
+    *) ;;
+  esac
+done
+
+[ "$tool" = eslint ] && exec rtk lint "$@"
+exec rtk "$tool" "$@"

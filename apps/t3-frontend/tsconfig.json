@@ -1,0 +1,4 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["build.ts", "overlay/apps/web/src/agentlab/bridge.logic.ts", "../../tests/t3-frontend"]
+}

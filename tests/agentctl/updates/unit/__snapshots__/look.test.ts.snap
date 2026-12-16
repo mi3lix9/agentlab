@@ -1,0 +1,239 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`frames success at 80 columns, color 1`] = `
+"⎋[32m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[32m✓⎋[0m ⎋[39mbuild images⎋[0m                                                    ⎋[1;32m6/6 built⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39mapply⎋[0m                                                   ⎋[1;32m5 stacks deployed⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39mcompanion templates⎋[0m                                              ⎋[1;32m1 merged⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39magents⎋[0m                                                        ⎋[1;32m4/4 healthy⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39mdependencies⎋[0m                                                  ⎋[1;32m38 upgraded⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m╭──────────────────────────────────────────────────────────────────────────────╮⎋[0m
+⎋[32m│⎋[0m                      ⎋[1;32mrolled out in 41s · rollback armed⎋[0m                      ⎋[32m│⎋[0m
+⎋[32m╰──────────────────────────────────────────────────────────────────────────────╯⎋[0m
+"
+`;
+
+exports[`frames success at 80 columns, 24-bit 1`] = `
+"⎋[38;2;94;211;141m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mbuild images⎋[0m                                                    ⎋[1;38;2;126;226;160m6/6 built⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mapply⎋[0m                                                   ⎋[1;38;2;126;226;160m5 stacks deployed⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mcompanion templates⎋[0m                                              ⎋[1;38;2;126;226;160m1 merged⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189magents⎋[0m                                                        ⎋[1;38;2;126;226;160m4/4 healthy⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mdependencies⎋[0m                                                  ⎋[1;38;2;126;226;160m38 upgraded⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;61;122;86m╭──────────────────────────────────────────────────────────────────────────────╮⎋[0m
+⎋[38;2;61;122;86m│⎋[0m⎋[48;2;18;40;28m                      ⎋[1;38;2;126;226;160mrolled out in 41s · rollback armed⎋[0;48;2;18;40;28m                      ⎋[0m⎋[38;2;61;122;86m│⎋[0m
+⎋[38;2;61;122;86m╰──────────────────────────────────────────────────────────────────────────────╯⎋[0m
+"
+`;
+
+exports[`frames success at 80 columns, NO_COLOR 1`] = `
+"$ agentctl update
+✓ build images                                                    6/6 built · 1s
+✓ apply                                                   5 stacks deployed · 1s
+✓ companion templates                                              1 merged · 1s
+✓ agents                                                        4/4 healthy · 1s
+✓ dependencies                                                  38 upgraded · 1s
+╭──────────────────────────────────────────────────────────────────────────────╮
+│                      rolled out in 41s · rollback armed                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+"
+`;
+
+exports[`frames warnings and what to do next at 80 columns 1`] = `
+"$ agentctl update
+✓ apply                                                   5 stacks deployed · 1s
+  ! the sara disk conversion did not start: btrfs-progs is missing
+✓ companion templates                                         1 agent asked · 1s
+  ! pepper: template conflict: apps/companion/src/main.ts; its agent was asked
+    to merge it (sara)
+✓ agents                                        3/4 healthy, 1 waits (busy) · 1s
+  ! omar is busy (a T3 turn runs): its update waits for the next run
+╭──────────────────────────────────────────────────────────────────────────────╮
+│                      rolled out in 47s · rollback armed                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+Next
+→ sara was asked to merge its new template for pepper: check it went in
+  https://hub.example.com/companions/pepper
+→ omar still busy: the update waits for the next run, or restart now
+  agentctl update --resume
+"
+`;
+
+exports[`frames warnings and what to do next at 80 columns 2`] = `
+"⎋[32m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[32m✓⎋[0m ⎋[39mapply⎋[0m                                                   ⎋[1;32m5 stacks deployed⎋[0m⎋[2m · 1s⎋[0m
+  ⎋[33m!⎋[0m ⎋[33mthe sara disk conversion did not start: btrfs-progs is missing⎋[0m
+⎋[32m✓⎋[0m ⎋[39mcompanion templates⎋[0m                                         ⎋[1;32m1 agent asked⎋[0m⎋[2m · 1s⎋[0m
+  ⎋[33m!⎋[0m ⎋[33mpepper: template conflict: apps/companion/src/main.ts; its agent was asked⎋[0m
+    ⎋[33mto merge it (sara)⎋[0m
+⎋[32m✓⎋[0m ⎋[39magents⎋[0m                                        ⎋[1;32m3/4 healthy, 1 waits (busy)⎋[0m⎋[2m · 1s⎋[0m
+  ⎋[33m!⎋[0m ⎋[33momar is busy (a T3 turn runs): its update waits for the next run⎋[0m
+⎋[32m╭──────────────────────────────────────────────────────────────────────────────╮⎋[0m
+⎋[32m│⎋[0m                      ⎋[1;32mrolled out in 47s · rollback armed⎋[0m                      ⎋[32m│⎋[0m
+⎋[32m╰──────────────────────────────────────────────────────────────────────────────╯⎋[0m
+
+⎋[1mNext⎋[0m
+⎋[32m→⎋[0m sara was asked to merge its new template for pepper: check it went in
+  ⎋[1;32mhttps://hub.example.com/companions/pepper⎋[0m
+⎋[32m→⎋[0m omar still busy: the update waits for the next run, or restart now
+  ⎋[1;32magentctl update --resume⎋[0m
+"
+`;
+
+exports[`frames a failure at 80 columns: its panel, and the error not printed again 1`] = `
+"$ agentctl update
+✓ pull code                                               bf25bcc → bc4e007 · 1s
+✗ build images                                                       failed · 1s
+╭─ build images failed ────────────────────────────────────────────────────────╮
+│ docker build failed (exit 1)                                                 │
+│                                                                              │
+│ #14 [build 5/9] RUN bun install                                              │
+│ #14 2.118 error: lockfile had changes, but lockfile is frozen                │
+│ ERROR: failed to solve: process "/bin/sh -c bun install --frozen-lockfile…   │
+│                                                                              │
+│ log    /var/lib/agentlab/state/update.log                                    │
+│ retry  agentctl update --resume                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+"
+`;
+
+exports[`frames a failure at 80 columns: its panel, and the error not printed again 2`] = `
+"⎋[38;2;94;211;141m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mpull code⎋[0m                                               ⎋[1;38;2;126;226;160mbf25bcc → bc4e007⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;255;107;107m✗⎋[0m ⎋[38;2;170;177;189mbuild images⎋[0m                                                       ⎋[1;38;2;255;120;120mfailed⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;150;62;62m╭─⎋[0m⎋[1;38;2;255;120;120m build images failed ⎋[0m⎋[38;2;150;62;62m────────────────────────────────────────────────────────╮⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[1mdocker build failed (exit 1)⎋[0;48;2;32;16;18m                                                 ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m                                                                              ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139m#14 [build 5/9] RUN bun install⎋[0;48;2;32;16;18m                                              ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139m#14 2.118 error: lockfile had changes, but lockfile is frozen⎋[0;48;2;32;16;18m                ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139mERROR: failed to solve: process "/bin/sh -c bun install --frozen-lockfile…⎋[0;48;2;32;16;18m   ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m                                                                              ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139mlog    ⎋[0;48;2;32;16;18m/var/lib/agentlab/state/update.log                                    ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139mretry  ⎋[0;48;2;32;16;18m⎋[1;38;2;126;226;160magentctl update --resume⎋[0;48;2;32;16;18m                                              ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m╰──────────────────────────────────────────────────────────────────────────────╯⎋[0m
+"
+`;
+
+exports[`frames success at 60 columns, color 1`] = `
+"⎋[32m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[32m✓⎋[0m ⎋[39mbuild images⎋[0m                                ⎋[1;32m6/6 built⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39mapply⎋[0m                               ⎋[1;32m5 stacks deployed⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39mcompanion templates⎋[0m                          ⎋[1;32m1 merged⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39magents⎋[0m                                    ⎋[1;32m4/4 healthy⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m✓⎋[0m ⎋[39mdependencies⎋[0m                              ⎋[1;32m38 upgraded⎋[0m⎋[2m · 1s⎋[0m
+⎋[32m╭──────────────────────────────────────────────────────────╮⎋[0m
+⎋[32m│⎋[0m            ⎋[1;32mrolled out in 41s · rollback armed⎋[0m            ⎋[32m│⎋[0m
+⎋[32m╰──────────────────────────────────────────────────────────╯⎋[0m
+"
+`;
+
+exports[`frames success at 60 columns, 24-bit 1`] = `
+"⎋[38;2;94;211;141m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mbuild images⎋[0m                                ⎋[1;38;2;126;226;160m6/6 built⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mapply⎋[0m                               ⎋[1;38;2;126;226;160m5 stacks deployed⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mcompanion templates⎋[0m                          ⎋[1;38;2;126;226;160m1 merged⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189magents⎋[0m                                    ⎋[1;38;2;126;226;160m4/4 healthy⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mdependencies⎋[0m                              ⎋[1;38;2;126;226;160m38 upgraded⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;61;122;86m╭──────────────────────────────────────────────────────────╮⎋[0m
+⎋[38;2;61;122;86m│⎋[0m⎋[48;2;18;40;28m            ⎋[1;38;2;126;226;160mrolled out in 41s · rollback armed⎋[0;48;2;18;40;28m            ⎋[0m⎋[38;2;61;122;86m│⎋[0m
+⎋[38;2;61;122;86m╰──────────────────────────────────────────────────────────╯⎋[0m
+"
+`;
+
+exports[`frames success at 60 columns, NO_COLOR 1`] = `
+"$ agentctl update
+✓ build images                                6/6 built · 1s
+✓ apply                               5 stacks deployed · 1s
+✓ companion templates                          1 merged · 1s
+✓ agents                                    4/4 healthy · 1s
+✓ dependencies                              38 upgraded · 1s
+╭──────────────────────────────────────────────────────────╮
+│            rolled out in 41s · rollback armed            │
+╰──────────────────────────────────────────────────────────╯
+"
+`;
+
+exports[`frames warnings and what to do next at 60 columns 1`] = `
+"$ agentctl update
+✓ apply                               5 stacks deployed · 1s
+  ! the sara disk conversion did not start: btrfs-progs is
+    missing
+✓ companion templates                     1 agent asked · 1s
+  ! pepper: template conflict: apps/companion/src/main.ts;
+    its agent was asked to merge it (sara)
+✓ agents                    3/4 healthy, 1 waits (busy) · 1s
+  ! omar is busy (a T3 turn runs): its update waits for the
+    next run
+╭──────────────────────────────────────────────────────────╮
+│            rolled out in 47s · rollback armed            │
+╰──────────────────────────────────────────────────────────╯
+
+Next
+→ sara was asked to merge its new template for pepper:
+  check it went in
+  https://hub.example.com/companions/pepper
+→ omar still busy: the update waits for the next run, or
+  restart now
+  agentctl update --resume
+"
+`;
+
+exports[`frames warnings and what to do next at 60 columns 2`] = `
+"⎋[32m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[32m✓⎋[0m ⎋[39mapply⎋[0m                               ⎋[1;32m5 stacks deployed⎋[0m⎋[2m · 1s⎋[0m
+  ⎋[33m!⎋[0m ⎋[33mthe sara disk conversion did not start: btrfs-progs is⎋[0m
+    ⎋[33mmissing⎋[0m
+⎋[32m✓⎋[0m ⎋[39mcompanion templates⎋[0m                     ⎋[1;32m1 agent asked⎋[0m⎋[2m · 1s⎋[0m
+  ⎋[33m!⎋[0m ⎋[33mpepper: template conflict: apps/companion/src/main.ts;⎋[0m
+    ⎋[33mits agent was asked to merge it (sara)⎋[0m
+⎋[32m✓⎋[0m ⎋[39magents⎋[0m                    ⎋[1;32m3/4 healthy, 1 waits (busy)⎋[0m⎋[2m · 1s⎋[0m
+  ⎋[33m!⎋[0m ⎋[33momar is busy (a T3 turn runs): its update waits for the⎋[0m
+    ⎋[33mnext run⎋[0m
+⎋[32m╭──────────────────────────────────────────────────────────╮⎋[0m
+⎋[32m│⎋[0m            ⎋[1;32mrolled out in 47s · rollback armed⎋[0m            ⎋[32m│⎋[0m
+⎋[32m╰──────────────────────────────────────────────────────────╯⎋[0m
+
+⎋[1mNext⎋[0m
+⎋[32m→⎋[0m sara was asked to merge its new template for pepper:
+  check it went in
+  ⎋[1;32mhttps://hub.example.com/companions/pepper⎋[0m
+⎋[32m→⎋[0m omar still busy: the update waits for the next run, or
+  restart now
+  ⎋[1;32magentctl update --resume⎋[0m
+"
+`;
+
+exports[`frames a failure at 60 columns: its panel, and the error not printed again 1`] = `
+"$ agentctl update
+✓ pull code                           bf25bcc → bc4e007 · 1s
+✗ build images                                   failed · 1s
+╭─ build images failed ────────────────────────────────────╮
+│ docker build failed (exit 1)                             │
+│                                                          │
+│ #14 [build 5/9] RUN bun install                          │
+│ #14 2.118 error: lockfile had changes, but lockfile i…   │
+│ ERROR: failed to solve: process "/bin/sh -c bun insta…   │
+│                                                          │
+│ log    /var/lib/agentlab/state/update.log                │
+│ retry  agentctl update --resume                          │
+╰──────────────────────────────────────────────────────────╯
+"
+`;
+
+exports[`frames a failure at 60 columns: its panel, and the error not printed again 2`] = `
+"⎋[38;2;94;211;141m$⎋[0m ⎋[1magentctl update⎋[0m
+⎋[38;2;94;211;141m✓⎋[0m ⎋[38;2;170;177;189mpull code⎋[0m                           ⎋[1;38;2;126;226;160mbf25bcc → bc4e007⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;255;107;107m✗⎋[0m ⎋[38;2;170;177;189mbuild images⎋[0m                                   ⎋[1;38;2;255;120;120mfailed⎋[0m⎋[38;2;120;127;139m · 1s⎋[0m
+⎋[38;2;150;62;62m╭─⎋[0m⎋[1;38;2;255;120;120m build images failed ⎋[0m⎋[38;2;150;62;62m────────────────────────────────────╮⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[1mdocker build failed (exit 1)⎋[0;48;2;32;16;18m                             ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m                                                          ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139m#14 [build 5/9] RUN bun install⎋[0;48;2;32;16;18m                          ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139m#14 2.118 error: lockfile had changes, but lockfile i…⎋[0;48;2;32;16;18m   ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139mERROR: failed to solve: process "/bin/sh -c bun insta…⎋[0;48;2;32;16;18m   ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m                                                          ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139mlog    ⎋[0;48;2;32;16;18m/var/lib/agentlab/state/update.log                ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m│⎋[0m⎋[48;2;32;16;18m ⎋[38;2;120;127;139mretry  ⎋[0;48;2;32;16;18m⎋[1;38;2;126;226;160magentctl update --resume⎋[0;48;2;32;16;18m                          ⎋[0m⎋[38;2;150;62;62m│⎋[0m
+⎋[38;2;150;62;62m╰──────────────────────────────────────────────────────────╯⎋[0m
+"
+`;

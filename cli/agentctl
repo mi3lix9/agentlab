@@ -6,6 +6,10 @@
 # `agentctl update`, which runs this file with python3, carries on in sh.
 set -eu
 
+# When this run began, in seconds: `agentctl update` counts its time from here, so the build of a release is in it.
+AGENTLAB_LAUNCHED=$(date +%s.%N)
+export AGENTLAB_LAUNCHED
+
 BUN_ROOT=${AGENTLAB_BUN_ROOT:-/opt/agentlab/bun}
 RELEASES=${AGENTLAB_RELEASES:-/opt/agentlab/releases}
 CONFIG=${AGENTLAB_CONFIG:-/etc/agentlab/cluster.toml}
@@ -105,6 +109,7 @@ install_bun() {
 use_bun() {
   [ -x "$BUN_ROOT/$1/bun" ] || install_bun "$1"
   [ "$(readlink "$BUN_ROOT/current" 2>/dev/null || true)" = "$1" ] && return 0
+  touch "$BUN_ROOT/$1" # when it was last switched to: the launcher keeps the newest other Bun
   ln -sfn "$1" "$BUN_ROOT/current.new"
   mv -T "$BUN_ROOT/current.new" "$BUN_ROOT/current"
 }
@@ -118,7 +123,7 @@ data_dir() {
   printf '%s\n' "${d:-/srv/agentlab}"
 }
 
-# The accepted overlay (the dependency upgrades', apps/host deps); made against another bun.lock than HEAD's (main moved
+# The accepted overlay (the dependency upgrades', apps/backend/src/features/deps); made against another bun.lock than HEAD's (main moved
 # on), the release takes its pins and Bun but not its packages (overlay.ts), so it is named apart as -partial.
 OVERLAY="$(data_dir)/state/deps/overlay"
 lock_sum=$(git -C "$CHECKOUT" show HEAD:bun.lock 2>/dev/null | sha256sum | cut -c1-64)
@@ -138,51 +143,107 @@ if [ "$dry" = yes ] && [ -f "$RELEASES/current/.built" ] && [ -x "$BUN_ROOT/curr
 fi
 
 # A release an update rolled back (it came up unhealthy) is never built and switched to again: current (the last good
-# one) runs until HEAD or the overlay moves on. `agentctl update` sees AGENTLAB_HELD and records the hold.
-if [ "$(cat "$RELEASES/held" 2>/dev/null || true)" = "$name" ] && [ -f "$RELEASES/current/.built" ] &&
-  [ -x "$BUN_ROOT/current/bun" ]; then
-  export AGENTLAB_HELD="$name"
-  exec "$BUN_ROOT/current/bun" "$RELEASES/current/apps/agentctl/src/main.ts" "$@"
+# one) runs until HEAD or the overlay moves on. `agentctl update` sees AGENTLAB_HELD and records the hold. `update
+# --force` lifts the hold and goes on to build and switch to HEAD's release in this run.
+if [ "$(cat "$RELEASES/held" 2>/dev/null || true)" = "$name" ]; then
+  command=
+  force=no
+  prev=
+  for arg in "$@"; do
+    [ -z "$command" ] && [ "$prev" != --config ] && [ "${arg#-}" = "$arg" ] && command=$arg
+    [ "$arg" = --force ] && force=yes
+    prev=$arg
+  done
+  if [ "$command" = update ] && [ "$force" = yes ]; then
+    need_root "lifting the hold on agentctl's release for ${commit%"${commit#????????????}"}" "$@"
+    rm -f "$RELEASES/held"
+    say "release ${commit%"${commit#????????}"} was rolled back: deploying it anyway (--force)"
+  elif [ -f "$RELEASES/current/.built" ] && [ -x "$BUN_ROOT/current/bun" ]; then
+    export AGENTLAB_HELD="$name"
+    exec "$BUN_ROOT/current/bun" "$RELEASES/current/apps/agentctl/src/main.ts" "$@"
+  fi
 fi
 
 # Build the release for HEAD (and the overlay) when current is another one: someone pulled, or upgrades were accepted.
 if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -x "$BUN_ROOT/current/bun" ]; then
   need_root "agentctl's release for ${commit%"${commit#????????????}"} is not built yet" "$@"
   mkdir -p "$RELEASES" "$BUN_ROOT"
+  # Bun's package cache in a folder of our own: it is HOME's otherwise, which a service or unit may not have, and every
+  # install then downloads all its packages again (30 s instead of 3)
+  BUN_INSTALL_CACHE_DIR=${AGENTLAB_BUN_CACHE:-$BUN_ROOT/cache}
+  export BUN_INSTALL_CACHE_DIR
   exec 9>"$RELEASES/.lock"
   flock 9
   if [ ! -f "$RELEASES/$name/.built" ]; then
+    mkdir -p "$BUN_INSTALL_CACHE_DIR"
+    t_start=$(date +%s)
     rm -rf "$RELEASES/$name.tmp"
     mkdir -p "$RELEASES/$name.tmp"
     git -C "$CHECKOUT" archive HEAD | tar -x -C "$RELEASES/$name.tmp"
     floor=$(version_of "$CHECKOUT")
-    if [ "$overlay_sum" != none ]; then
+    # this install's own pins, not the commit's (a pull brings code, the deps job versions), and the accepted
+    # overlay; the release running now is what the install had, so it seeds the pins the first time
+    runner="$BUN_ROOT/current/bun"
+    if [ ! -x "$runner" ]; then
       [ -x "$BUN_ROOT/$floor/bun" ] || install_bun "$floor"
-      "$BUN_ROOT/$floor/bun" "$RELEASES/$name.tmp/apps/agentctl/src/overlay.ts" "$RELEASES/$name.tmp" "$OVERLAY" ||
-        die "the accepted dependency upgrades could not be applied to $RELEASES/$name.tmp"
+      runner="$BUN_ROOT/$floor/bun"
     fi
+    overlay_args="$RELEASES/$name.tmp/apps/agentctl/launcher/overlay.ts $RELEASES/$name.tmp $OVERLAY --record"
+    [ -f "$RELEASES/current/.built" ] && overlay_args="$overlay_args --before $(readlink -f "$RELEASES/current")"
+    # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
+    "$runner" $overlay_args || die "this install's dependency versions could not be applied to $RELEASES/$name.tmp"
     wanted=$(version_of "$RELEASES/$name.tmp")
     at_least "$wanted" "$floor" || wanted=$floor
     use_bun "$wanted"
+    t_unpacked=$(date +%s)
     (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" install --frozen-lockfile --production --silent) ||
       die "bun install failed in $RELEASES/$name.tmp"
-    (cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/prebuild.ts) ||
+    t_installed=$(date +%s)
+    # the companion template (the previous release's when nothing it is made of changed)
+    prebuild_args=
+    [ -f "$RELEASES/current/.built" ] && prebuild_args="--previous $(readlink -f "$RELEASES/current")"
+    # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
+    template=$(cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/features/companions/prebuild.cli.ts $prebuild_args) ||
       die "the companion template could not be built in $RELEASES/$name.tmp"
+    t_prebuilt=$(date +%s)
+    # the web app (the previous release's bundle when nothing it is built from changed) and the marker that says
+    # containers may mount this release (release.ts)
+    finish_args="apps/agentctl/src/features/stacks/release.cli.ts finish $RELEASES/$name.tmp"
+    [ -f "$RELEASES/current/.built" ] && finish_args="$finish_args --previous $(readlink -f "$RELEASES/current")"
+    # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
+    finished=$(cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" $finish_args) ||
+      die "the web app could not be built in $RELEASES/$name.tmp"
     touch "$RELEASES/$name.tmp/.built"
     rm -rf "${RELEASES:?}/${name:?}"
     mv "$RELEASES/$name.tmp" "$RELEASES/$name"
+    t_end=$(date +%s)
+    say "built release ${name%"${name#????????}"} in $((t_end - t_start))s (unpack $((t_unpacked - t_start))s, install $((t_installed - t_unpacked))s, template $((t_prebuilt - t_installed))s ${template#companion template }, web and commands $((t_end - t_prebuilt))s: ${finished})"
   fi
   use_bun "$(version_of "$RELEASES/$name")"
   ln -sfn "$name" "$RELEASES/current.new"
   mv -T "$RELEASES/current.new" "$RELEASES/current"
-  # current, the two releases used before it and the last good one (the `good` link agentctl update keeps) stay, so a
-  # rollback is only a re-link; never through the current link
+  # current and one other release stay, so a rollback is only a re-link: the last good one (the `good` link agentctl
+  # update keeps) when it is another, else the one used last; never through the current link
   touch "$RELEASES/$name"
-  good=$(readlink "$RELEASES/good" 2>/dev/null || true)
-  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d -name '*.tmp' -exec rm -rf {} +
-  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name "${good:-$name}" -printf '%T@ %p\n' |
-    sort -rn | tail -n +3 |
-    cut -d' ' -f2- | while read -r old; do rm -rf "$old"; done
+  keep=$(readlink "$RELEASES/good" 2>/dev/null || true)
+  if [ "$keep" = "$name" ] || [ ! -d "$RELEASES/${keep:-none}" ]; then
+    keep=$(find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name '*.tmp' -printf '%T@ %f\n' |
+      sort -rn | head -n1 | cut -d' ' -f2-)
+  fi
+  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d \( -name '*.tmp' -o -name '*.web' \) -exec rm -rf {} +
+  # and every release a running container still loaded its code from (.inuse, one name a line, kept by reload.ts)
+  find "$RELEASES" -mindepth 1 -maxdepth 1 -type d ! -name "$name" ! -name "${keep:-$name}" -printf '%f\n' |
+    while read -r old; do
+      grep -qxF "$old" "$RELEASES/.inuse" 2>/dev/null || rm -rf "${RELEASES:?}/$old"
+    done
+  # the same for Bun: the one current runs on and the one used before it
+  bun_now=$(readlink "$BUN_ROOT/current")
+  find "$BUN_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name "$bun_now" ! -name cache -printf '%T@ %p\n' | sort -rn |
+    tail -n +2 | cut -d' ' -f2- | while read -r old; do rm -rf "$old"; done
+  # the package cache this launcher keeps is dropped when it passes 2 GB (the next install downloads again)
+  if [ "$(du -sk "$BUN_ROOT/cache" 2>/dev/null | cut -f1)" -gt 2097152 ] 2>/dev/null; then
+    rm -rf "${BUN_ROOT:?}/cache"
+  fi
   flock -u 9
 fi
 

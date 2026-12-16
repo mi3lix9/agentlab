@@ -6,12 +6,11 @@
   "deploy": "compose",
   "isolation": "sysbox",
   "wsl_autostart": true,
+  "wsl_disk_type": "dynamic",
   "auth": {
     "mode": "cloudflare-access",
     "ingress": "cloudflared",
-    "admins": [
-      "admin@example.com"
-    ],
+    "admins": ["admin@example.com"],
     "allow_domains": [],
     "cloudflare": {
       "team": "",
@@ -23,12 +22,24 @@
     "tinyauth": {
       "domain": ""
     },
+    "netbird": {
+      "management_url": "https://api.netbird.io",
+      "address": "",
+      "port": 80,
+      "interface": "wt0",
+      "users_group": "",
+      "admins_group": "",
+      "users": {}
+    },
     "hub_port": 8443
   },
   "hub_domain": "agents-hub.example.com",
   "publish_address": "127.0.0.1",
   "hub": {
     "publish": 0,
+    "t3_frontend_port": 7193,
+    "t3_frontend_https_port": 0,
+    "t3_frontend_version": "",
     "extra_stacks": [],
     "extra_secrets": {
       "folder": "",
@@ -37,6 +48,8 @@
     }
   },
   "coolify_domain": "",
+  "hooks_domain": "",
+  "publish_via_gate": false,
   "pair_domain": "",
   "short_host": "",
   "short_host_set": false,
@@ -93,6 +106,7 @@
   },
   "storage": {
     "mode": "shared",
+    "budget": "100g",
     "pool_size": "",
     "pool_image": "/srv/agentlab/disks/pool.img",
     "person_size": "80g",
@@ -102,6 +116,7 @@
   "limits": {
     "total_memory": "96g",
     "host_reserve": "auto",
+    "service_memory": "2g",
     "throttle": {
       "agent_gb": 12.0,
       "pool_gb": 96.0,
@@ -112,12 +127,17 @@
     "enabled": true,
     "system_image": "system-images;android-35;google_apis;x86_64"
   },
+  "ios": {
+    "enabled": false,
+    "runtime": "ios-27.2-24B8117-arm64"
+  },
   "backups": {
     "enabled": true,
     "keep_days": 14,
     "time": "03:30"
   },
   "companions": [],
+  "channels": [],
   "companion_policy": {
     "self_service": true,
     "max_per_agent": 0
@@ -129,7 +149,7 @@
     "agent_tools_hours": 6,
     "wait_hours": 4,
     "on_busy": "defer",
-    "deps_git_home": ""
+    "git_auth": "none"
   },
   "alerts": {
     "watchdog_log": "/mnt/c/ProgramData/agentlab/watchdog.jsonl"

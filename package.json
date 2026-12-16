@@ -5,18 +5,39 @@
   "engines": {
     "bun": ">=1.4.4"
   },
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "imports": {
+    "#agentctl/*": "./apps/agentctl/*",
+    "#backend/*": "./apps/backend/*",
+    "#local/*": "./apps/local/*",
+    "#t3-frontend/*": "./apps/t3-frontend/*",
+    "#web/*": "./apps/web/*",
+    "#packages/*": "./packages/*",
+    "#scripts/*": "./scripts/*",
+    "#tests/*": "./tests/*"
+  },
   "scripts": {
-    "verify": "bun run typecheck && bun run lint && bun run format:check && bun run boundaries",
-    "typecheck": "bun check --no-script",
-    "lint": "oxlint --type-aware --deny-warnings packages apps scripts",
-    "format": "bun fmt --no-script packages apps scripts/*.ts",
-    "format:check": "bun fmt --no-script --check packages apps scripts/*.ts",
-    "boundaries": "bun scripts/boundaries.ts"
+    "verify": "bun run typecheck && bun run typecheck:web && bun run lint && bun run lint:web && bun run format:check && bun run boundaries && bun run arch-check",
+    "typecheck": "bun check --no-script && bun check --no-script -p apps/backend && bun check --no-script -p apps/agentctl && bun check --no-script -p apps/local && bun check --no-script -p apps/t3-frontend",
+    "typecheck:web": "cd packages/ui && bun check --no-script && cd ../../apps/web && bun check --no-script && cd ../../tests/web && bun check --no-script && cd ../ui && bun check --no-script",
+    "lint": "GOMEMLIMIT=1500MiB bun --bun oxlint --disable-nested-config --type-aware --deny-warnings packages apps scripts tests",
+    "lint:web": "bun --bun oxlint -c .oxlintrc.web.json --type-aware --deny-warnings packages/ui/src apps/web/src apps/web/vite.config.ts tests/web tests/ui",
+    "format": "bun fmt --no-script packages apps tests scripts/*.ts scripts/ci/*.ts scripts/lint",
+    "format:check": "bun fmt --no-script --check packages apps tests scripts/*.ts scripts/ci/*.ts scripts/lint",
+    "boundaries": "bun scripts/boundaries.ts",
+    "arch-check": "bun scripts/arch-check.ts",
+    "prepare": "git config core.hooksPath scripts/hooks >/dev/null 2>&1 || true"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.64.1",
     "@types/bun": "1.4.5",
+    "@types/node": "26.6.10",
+    "lefthook": "2.2.4",
     "oxlint": "1.95.0",
-    "oxlint-tsgolint": "7.0.2008"
+    "oxlint-tsgolint": "7.0.2009"
   }
 }

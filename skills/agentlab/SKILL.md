@@ -38,26 +38,27 @@ The quickest route is the guided setup, which takes every answer as a flag when 
 
 ```sh
 git clone https://github.com/Radwan-Albahrani/agentlab.git /opt/agentlab
-/opt/agentlab/cli/agentctl setup --json --reach <me|tailnet|cloudflare|tinyauth> --admin <email> [...]
+/opt/agentlab/cli/agentctl setup --json --reach <me|tailnet|netbird|cloudflare|tinyauth> --admin <email> [...]
 ```
 
 Ask the person first; these choices shape everything and aren't yours to guess:
 
 - **How people will reach it.** For one person, `--reach me`: plain ports on their own tailnet or LAN, nothing to
-  set up. For a group on one tailnet, `tailnet`. For a company on Cloudflare, `cloudflare`, and ask which network:
+  set up. For a group on one tailnet, `tailnet`. For a group on one NetBird network, `netbird` (each person is their
+  NetBird user; it needs a service-user token, see access.md). For a company on Cloudflare, `cloudflare`, and ask which network:
   `--network private` (the default: only devices on the company's Cloudflare One client reach it, no public address)
   or `--network public` (a public Cloudflare sign-in page). Without either, `tinyauth` (a Google sign-in page on the
   server). [access.md](references/access.md)
   explains each.
 - **The address** (`--domain`, and `--hub-domain` for the dashboard). On Cloudflare keep both one level under the zone
-  (`agents.example.com`, `agents-hub.example.com`). For `me` and `tailnet` the machine's own name is the default.
+  (`agents.example.com`, `agents-hub.example.com`). For `me`, `tailnet` and `netbird` the machine's own name is the default.
 - **Who gets agents** (`--people "sara@example.com=2, omar@example.com"`; for `me`, `--agents "work, personal"`). The
   admin is a person too: ask how many agents they want for themselves, since being admin only adds the right to open
   everyone else's.
 - Optionally: `--storage per-person` (a capped disk per person, the default when several people share it),
-  `--android` / `--no-android`, `--allow-domains example.com` (anyone at that domain may sign in, only owners get an
+  `--android` / `--no-android`, `--ios` / `--no-ios`, `--allow-domains example.com` (anyone at that domain may sign in, only owners get an
   agent), `--deploy coolify` (if they want Coolify's UI; plain Docker Compose is the default).
-- **A host agent** (`me` and `tailnet` only). Ask the admin, in about these words: "Do you want a host agent? It's an
+- **A host agent** (`me`, `tailnet` and `netbird` only). Ask the admin, in about these words: "Do you want a host agent? It's an
   agent that runs as root on this machine itself, outside the containers, so it can fix and run the cluster for you.
   The trade-off: it's convenient (one chat that can do anything here), but it has full control of the machine, so
   only admins can open it and only on devices they pair; your agents stay in their containers either way. It comes
@@ -111,17 +112,17 @@ install`, `agentctl cloudflare setup` when using Cloudflare, `agentctl apply`.
 
 ## Day to day
 
-| They ask for | You run |
-|---|---|
-| A new person or agent | `agentctl agent add <id> <email> [--memory 12g] [--cpus 4] --json`: it applies, and with Cloudflare set up it also updates the names and who may sign in. The admin can do the same from the hub's **Manage agents** page, with live progress |
-| More or less memory or CPUs | `agentctl agent set <id> --memory 16g --cpus 6` (`default` drops the override; `auto` = all of `limits.total_memory`), or Resize on the Manage agents page |
-| Removing an agent | `agentctl agent remove <id> --keep-data` is safe; deleting the data needs their yes on the plan |
-| Lost chats | `agentctl backup list --json`, show the dates, then `backup restore <date> <agent>` once they say yes |
-| A full disk | `status` shows each disk; the janitor tidies twice a day; look at the biggest agents in the dashboard's Storage screen and ask before deleting anything |
-| Room for one more person | With per-person disks, `person_size = "auto"` (or a lower size) and `apply`: the others shrink safely, never below their data; `apply --dry-run` first, since a shrink stops that person's agents for a few minutes ([operate.md](references/operate.md#disk-space)) |
-| An upgrade | `agentctl update --json` (pull, rebuild, apply; busy agents are waited for). Companion code in agents' workspaces belongs to them; template changes reach it as merge commits on its own |
+| They ask for                                                                                                                                                             | You run                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A new person or agent                                                                                                                                                    | `agentctl agent add <id> <email> [--memory 12g] [--cpus 4] --json`: it applies, and with Cloudflare set up it also updates the names and who may sign in. The admin can do the same from the hub's **Manage agents** page, with live progress                                                                           |
+| More or less memory or CPUs                                                                                                                                              | `agentctl agent set <id> --memory 16g --cpus 6` (`default` drops the override; `auto` = all of `limits.total_memory`), or Resize on the Manage agents page                                                                                                                                                              |
+| Removing an agent                                                                                                                                                        | `agentctl agent remove <id> --keep-data` is safe; deleting the data needs their yes on the plan                                                                                                                                                                                                                         |
+| Lost chats                                                                                                                                                               | `agentctl backup list --json`, show the dates, then `backup restore <date> <agent>` once they say yes                                                                                                                                                                                                                   |
+| A full disk                                                                                                                                                              | `status` shows each disk; the janitor tidies twice a day; look at the biggest agents in the dashboard's Storage screen and ask before deleting anything                                                                                                                                                                 |
+| Room for one more person                                                                                                                                                 | With per-person disks, `person_size = "auto"` (or a lower size) and `apply`: the others shrink safely, never below their data; `apply --dry-run` first, since a shrink stops that person's agents for a few minutes ([operate.md](references/operate.md#disk-space))                                                    |
+| An upgrade                                                                                                                                                               | `agentctl update --json` (pull, rebuild, apply; busy agents are waited for). Companion code in agents' workspaces belongs to them; template changes reach it as merge commits on its own                                                                                                                                |
 | A host agent (if the cluster has none, ask once whether they want one: root on the host, so convenient but full control of the machine; admins only, back after reboots) | `[host_agent] enabled = true` and a `port` in cluster.toml (plus `model`, `context`, `[[host_agent.projects]]`), `agentctl host-agent setup --dry-run --json` to show the changes, then `agentctl apply --json`; `status` and `doctor` report it; `[host_agent] enabled = false` and `apply` remove it (its files stay) |
-| A different sign-in | Plan it with them first, since it changes how everyone gets in; [access.md](references/access.md) covers each way |
+| A different sign-in                                                                                                                                                      | Plan it with them first, since it changes how everyone gets in; [access.md](references/access.md) covers each way                                                                                                                                                                                                       |
 
 When something's off, [operate.md](references/operate.md) has the usual causes.
 

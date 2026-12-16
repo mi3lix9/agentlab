@@ -10,7 +10,7 @@ Requires=agentlab-queue.service
 [Service]
 Environment=AGENTLAB_CLUSTER=@CLUSTER@ AGENTLAB_CONFIG=@CONFIG@ AGENTLAB_QUEUE=/run/agentlab/queue.sock
 Environment=AGENTLAB_AGENTCTL=@CHECKOUT@/cli/agentctl AGENTLAB_RELEASE=@RELEASE@
-ExecStart=@BUN@ @RELEASE@/apps/host/src/main.ts watch
+ExecStart=@BUN@ @RELEASE@/apps/backend/src/entry/host.ts watch
 Restart=always
 RestartSec=5
 Nice=5
