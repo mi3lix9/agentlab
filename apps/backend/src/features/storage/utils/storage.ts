@@ -28,6 +28,7 @@ export interface StorageState {
   alerted?: Record<string, number>; // storage key -> level last alerted
   unmounted?: string[];
   wsl?: Level; // the WSL disk's level last seen
+  scanTried?: number; // epoch ms the check last started the breakdown, whether or not it finished
 }
 
 // The mount points in the text of /proc/self/mounts, in order (the last mount at a path is the one in use).
@@ -92,15 +93,19 @@ export function cleanedSince(host: Host, at: number): boolean {
 }
 
 export function startScan(host: Host): Promise<void> {
-  return inUnit(host, SCAN_UNIT, 'scan', SCAN_MAX_S);
+  return inUnit(host, SCAN_UNIT, 'scan', SCAN_MAX_S, SCAN_MEMORY);
 }
 
 export function startBudget(host: Host): Promise<void> {
-  return inUnit(host, BUDGET_UNIT, 'budget', BUDGET_MAX_S);
+  return inUnit(host, BUDGET_UNIT, 'budget', BUDGET_MAX_S, BUDGET_MEMORY);
 }
 
 export const SCAN_MAX_S = 2 * 3600; // a breakdown walks every agent's files
 export const BUDGET_MAX_S = 15 * 60;
+// A unit has no swap, so past MemoryHigh the kernel only slows it. The breakdown holds every extent it counted: it
+// reached 600 MB while held at 512M, and crawled there until its time ran out.
+const SCAN_MEMORY = { high: '1536M', max: '2G' };
+const BUDGET_MEMORY = { high: '512M', max: '1G' };
 export const STOP_MAX_S = 30; // after its time, or a stop, a unit is killed this long after it was asked to end
 
 const frozenSaid = new Set<string>();
@@ -121,7 +126,13 @@ function frozen(host: Host, unit: string): void {
 
 // `main.ts <command>` in a transient unit of its own at idle priority, unless one runs already. It ends after `maxS`
 // (and is killed STOP_MAX_S later), so a frozen run is cut off and the next one is not held up behind it.
-async function inUnit(host: Host, unit: string, command: string, maxS: number): Promise<void> {
+async function inUnit(
+  host: Host,
+  unit: string,
+  command: string,
+  maxS: number,
+  memory: { high: string; max: string },
+): Promise<void> {
   const state = (await host.run(['systemctl', 'is-active', unit])).out;
   if (state === 'active') return;
   if (state === 'deactivating') {
@@ -140,8 +151,8 @@ async function inUnit(host: Host, unit: string, command: string, maxS: number): 
       'Slice=agentlab.slice',
       'IOSchedulingClass=idle',
       'Nice=15',
-      'MemoryHigh=512M',
-      'MemoryMax=1G',
+      `MemoryHigh=${memory.high}`,
+      `MemoryMax=${memory.max}`,
       'MemorySwapMax=0',
       `RuntimeMaxSec=${maxS}`,
       `TimeoutStopSec=${STOP_MAX_S}`,

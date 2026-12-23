@@ -158,11 +158,29 @@ test('the storage check reports every agent', async () => {
   // no breakdown yet: a scan unit is started
   const scan = calls.find((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-scan'))?.cmd ?? [];
   expect(scan).toContain('Slice=agentlab.slice');
-  expect(scan).toContain('MemoryMax=1G');
+  expect(scan).toContain('MemoryHigh=1536M'); // it holds every extent it counted
+  expect(scan).toContain('MemoryMax=2G');
   // nor a budget measurement: its own unit, the same way
   const budget = calls.find((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-budget'))?.cmd ?? [];
   expect(budget.at(-1)).toBe('budget');
   expect(budget).toContain('IOSchedulingClass=idle');
+  expect(budget).toContain('MemoryMax=1G');
+});
+
+test('a breakdown that never finishes is tried again at its next turn, or after a cleanup, not at every check', async () => {
+  const { host, calls } = fakeHost();
+  const scans = () => calls.filter((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-scan')).length;
+  const state: storage.StorageState = {};
+  await check(host, state);
+  await check(host, state); // the unit is gone and left no breakdown
+  expect(scans()).toBe(1);
+  state.scanTried = Date.now() - 3 * HOUR_MS - MINUTE_MS;
+  await check(host, state);
+  expect(scans()).toBe(2);
+  state.scanTried = Date.now() - MINUTE_MS;
+  host.events.record('cleanup', 'Cleanup freed 2 GB');
+  await check(host, state);
+  expect(scans()).toBe(3);
 });
 
 describe('a scan or budget run that freezes', () => {

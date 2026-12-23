@@ -100,8 +100,12 @@ export class StorageApplierService extends Context.Service<StorageApplierService
         }
         const scan = snapshot.scan;
         const scanned = scan?.stored ? scan.at : 0; // an older scan measured file sizes
-        if (now() - scanned > SCAN_EVERY_MS || cleanedSince(host, scanned))
+        // a run that failed waits its turn too: started again at once, one that can't finish would never stop
+        const tried = Math.max(scanned, state.scanTried ?? 0);
+        if (now() - tried > SCAN_EVERY_MS || cleanedSince(host, tried)) {
+          state.scanTried = now();
           yield* Effect.promise(() => startScan(host));
+        }
         const measured = snapshot.budget?.at ?? 0;
         if (now() - measured > BUDGET_EVERY_MS || cleanedSince(host, measured))
           yield* Effect.promise(() => startBudget(host));
