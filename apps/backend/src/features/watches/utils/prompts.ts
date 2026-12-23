@@ -536,6 +536,8 @@ export const say = {
   severe: (w: WatchRow, h: ChatHit) => `${pr(w)} in production: ${hitWords(h)}. Looking into it.${linked(h)}`,
   reported: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}.${linked(h)}`,
   ours: (w: WatchRow, h: ChatHit) => `${pr(w)} caused it: ${hitWords(h)}. Drafting a fix.${linked(h)}`,
+  falseAlarm: (w: WatchRow, claim: string) =>
+    `${pr(w)}: false alarm. "${chatText(claim)}" did not fail. Still checking it.`,
   notOurs: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}, but not because of this PR.${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string, by = '') =>
     `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : 'what broke'}. Merge it?`,
@@ -594,11 +596,11 @@ export function summaryText(o: Summary): string {
 // The same for a chat app: each claim's state only (its why can quote a log), what broke as outcomes only (a check's
 // titles come from logs); the rest is on the hub.
 export function chatSummary(o: Summary): string {
-  const claims = o.claims.map((c) => `"${chatText(c.text)}": ${CLAIM_WORDS[c.state]}`);
+  const claims = o.claims.map((c) => `- ${chatText(c.text, 70)}: ${CLAIM_WORDS[c.state]}`);
   const broke = o.broke.length
     ? `${plural(o.broke.length, 'new issue')} (${o.broke.map((b) => b.outcome).join('; ')})`
     : quiet(o);
-  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, broke].join('; ')}.`;
+  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}.\n${[...claims, `- ${broke}`].join('\n')}`;
 }
 
 const quiet = (o: Summary) => `no new issues in ${o.hours} h after release`;

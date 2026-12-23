@@ -1835,7 +1835,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     expect([view.verdict, view.claims[0]?.verdict, view.claims[0]?.how]).toEqual(['partly', 'unclear', CLAIM.how]);
     expect([row(id).summary, notices().at(-1)?.[1]]).toEqual([
       '#123: Partly verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 4 h after release.',
-      `#123: Partly verified. "stops the payment timeouts": not confirmed; no new issues in 4 h after release.`,
+      `#123: Partly verified.\n- stops the payment timeouts: not confirmed\n- no new issues in 4 h after release`,
     ]);
     expect(job('watch-investigate')?.data).toEqual({ watchId: id, claimId: `${id}/retry` });
     rig.handOver((file) => [
@@ -2167,7 +2167,7 @@ describe('the fix', () => {
     expect(rig.t3.ownSettled).toEqual([row(id).thread]); // the watch's own chat leaves the owner's list with it
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
-      `#123: Didn’t work. "stops the payment timeouts": not confirmed; 1 new issue (fixed by https://github.com/acme/api/pull/131).`,
+      `#123: Didn’t work.\n- stops the payment timeouts: not confirmed\n- 1 new issue (fixed by https://github.com/acme/api/pull/131)`,
     );
     expect((await viewOf(rig.d, row(id))).verdict).toBe('failed');
   });
@@ -3286,6 +3286,27 @@ describe('notices and the owner’s controls', () => {
       'not_observable',
       'still nothing',
     ]);
+  });
+
+  test('a claim’s failure that triage finds a false alarm is taken back, told, and triaged again if it fails again', async () => {
+    const id = await released();
+    const failing = verdict('not_working', 'a burst of requests');
+    await checked(id, failing);
+    triage(id, [`${id}/claim/retry`, 'noise', 'That phone still ran the old version.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect([claim(id)?.state, claim(id)?.context.detail, state(id)]).toEqual([
+      'watching',
+      'That phone still ran the old version.',
+      'watching',
+    ]);
+    expect(notices().at(-1)?.[1]).toContain('false alarm');
+    expect(engine.verdictFor(rig.d, row(id))).toBe('partly');
+    await checked(id, failing);
+    expect([claim(id)?.state, state(id)]).toEqual(['failing', 'hit']);
+    expect(store.hitRow(rig.d, `${id}/claim/retry/2`)?.fixState).toBe('triage');
+    triage(id, [`${id}/claim/retry/2`, 'ours', 'Ours.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect([state(id), engine.verdictFor(rig.d, row(id))]).toEqual(['fixing', 'failed']);
   });
 
   test('traffic that shows it failing wakes triage like any failing claim', async () => {

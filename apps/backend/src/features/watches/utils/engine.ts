@@ -1445,7 +1445,9 @@ async function judged(
     if (state === 'confirmed' && c.state !== 'confirmed')
       store.notify(d, id, 'claim', prompts.say.confirmed(must(d, id), c.spec.text), [], { tone: 'good' });
     if (state !== 'failing' || c.state === 'failing') continue;
-    const hit = `${id}/claim/${c.spec.id}`;
+    // one that fails again after a false alarm is a new issue, triaged again
+    const before = hitsOfClaim(d, id, c.spec.id).length;
+    const hit = `${id}/claim/${c.spec.id}${before ? `/${before + 1}` : ''}`;
     const added = d.repo.addHit({
       id: hit,
       watchId: id,
@@ -1503,6 +1505,8 @@ async function judged(
   if (closeIfSettled(d, id)) await afterMove(d, id);
   else await schedule(d, id);
 }
+
+const hitsOfClaim = (d: store.Store, id: string, claim: string) => store.hitsOf(d, id).filter((h) => h.claim === claim);
 
 // A check names what broke by its title: the same title is the same issue, and so is the same error tracker issue (a
 // Sentry id such as NODE-API-1DH in the title, or an issue link in the evidence) under any title.
@@ -1696,6 +1700,11 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary });
     if (t.verdict === 'noise') {
       store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
+      const claim = store.claimsOf(d, w.id).find((c) => hit.claim && c.spec.id === hit.claim);
+      if (claim?.state === 'failing') {
+        store.moveClaimRow(d, claim, { type: 'cleared', why: t.summary });
+        store.notify(d, w.id, 'claim', prompts.say.falseAlarm(w, claim.spec.text), [], { tone: 'wait' });
+      }
     } else if (t.verdict === 'not_ours') {
       store.notify(d, w.id, 'hit', prompts.say.notOurs(w, words));
     } else {
@@ -2262,7 +2271,7 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
     .filter(
       (c) =>
         c.state === 'not_confirmed' ||
-        (c.state === 'failing' && !store.hitRow(d, `${id}/claim/${c.spec.id}`)?.fixState),
+        (c.state === 'failing' && !hitsOfClaim(d, id, c.spec.id).some((h) => h.fixState)),
     )
     .slice(0, MAX_LOOKS);
   for (const c of looks)

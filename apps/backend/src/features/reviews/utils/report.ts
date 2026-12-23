@@ -226,6 +226,10 @@ export function closing(
   return lines.join('\n\n');
 }
 
+// How QA ended, for the review that was posted while it still ran.
+export const qaEnd = (verdict: unknown, qaUrl: string): string =>
+  closing([], '', verdict, qaUrl) || `**QA:** ${qaWord(verdict) ?? 'no result'}`;
+
 // A finding comment's severity, from its header(); a comment without one counts as blocking.
 export function severityOf(comment: string): Severity {
   return (comment.split('\n')[0] ?? '').includes('`🟠 non-blocking`') ? 'non-blocking' : 'blocking';

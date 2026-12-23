@@ -56,7 +56,6 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
   static make(util: UtilApi, pins: StacksPins): StacksRender {
     const kvmGid = (): Effect.Effect<number | null> => Effect.map(util.readText('/etc/group'), render.kvmGidOf);
 
-    // The host's NVIDIA driver, read only when an agent asks for the GPU.
     const gpu = (): Effect.Effect<Gpu> =>
       Effect.gen(function* reading() {
         const present = yield* Effect.forEach(NVIDIA_DEVICES, (p) => util.exists(p));
@@ -79,6 +78,7 @@ export class StacksRenderService extends Context.Service<StacksRenderService, St
         );
       });
 
+    // The host's NVIDIA driver, read only when an agent asks for the GPU.
     const nvidia: Effect.Effect<Nvidia | null> = Effect.gen(function* readingNvidia() {
       const version = yield* StacksRenderService.nvidiaDriver(util);
       if (version === 'wsl') {

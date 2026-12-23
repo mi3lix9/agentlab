@@ -810,6 +810,24 @@ describe('publishing', () => {
     expect(task.review?.counts).toMatchObject({ findings: 3, blocking: 2, open: 0 });
   });
 
+  test('the code review posted ahead of QA says how QA ended once it has', async () => {
+    const task = await started();
+    spyOn(pulls, 'postReview').mockImplementation((_app, _f, _head, body) => {
+      gh.reviews.push({ id: 41, body });
+      return Promise.resolve({ url: `https://github.com/${REPO}/pull/5922#pullrequestreview-41`, moved: 0 });
+    });
+    qaBox(task);
+    writeFileSync(join(boxOf(task), 'code.json'), JSON.stringify({ head: A40, findings: FINDINGS }));
+    await outboxTick(task);
+    await settled();
+    expect(String(gh.reviews[0]?.['body'])).toContain('QA is still running');
+    await finish(task, { ...QA_DONE, findings: FINDINGS });
+    expect(gh.reviews).toHaveLength(1);
+    expect(String(gh.reviews[0]?.['body'])).toContain('Old helper still called');
+    expect(String(gh.reviews[0]?.['body'])).not.toContain('still running');
+    expect(String(gh.reviews[0]?.['body'])).toMatch(/\*\*QA:\*\* .+ · \[full report\]\(https:/);
+  });
+
   test('QA waits while something blocks, and the review says so', async () => {
     const task = await started();
     await finish(task, { head: A40, findings: FINDINGS, qa: { verdict: 'waiting' } });

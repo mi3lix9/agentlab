@@ -42,7 +42,7 @@ const MATRIX: [ClaimState, Partial<Record<ClaimEvent['type'], ClaimState>>][] = 
   ],
   ['confirmed', { checked: 'confirmed' }],
   ['not_confirmed', { report: 'not_confirmed' }],
-  ['failing', { checked: 'failing', report: 'failing' }],
+  ['failing', { checked: 'failing', cleared: 'watching', report: 'failing' }],
   // a claim waiting for traffic is checked again (unclear stays, so the matrix's event does) and can be set aside
   ['not_observable', { checked: 'not_observable', unconfirmable: 'set_aside', set_aside: 'set_aside' }],
   ['set_aside', { restore: 'not_observable' }],

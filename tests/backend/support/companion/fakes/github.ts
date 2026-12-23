@@ -154,6 +154,12 @@ export class FakeGitHub implements GitHub {
       this.comments.push({ id: 900, user: { login: 'example-companion[bot]' }, body: body?.['body'] });
       return { html_url: 'https://github.com/qa/900' };
     }
+    const review = /\/pulls\/\d+\/reviews\/(\d+)$/.exec(path);
+    if (review) {
+      const found = this.reviews.find((x) => String(x['id']) === review[1]);
+      if (!found) throw new GitHubError({ status: 404, detail: 'Not Found' });
+      return method === 'PUT' ? Object.assign(found, body) : found;
+    }
     if (/\/pulls\/\d+$/.test(path)) {
       const pr: Body = {
         title: 'feat(api): x [ENG-1]',

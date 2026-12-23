@@ -7,7 +7,7 @@ import * as release from './layout.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 
 // What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back), the
-// group id of kvm (null without it), whether WSL offers the PC's graphics card, and the NVIDIA driver an agent with
+// group id of kvm (null without it), whether WSL offers the PC's graphics card, the NVIDIA driver an agent with
 // gpu = true gets (null without one), and the GPU the iOS simulator can use (empty unless [ios] is on).
 export interface Reads {
   images: Record<PinnedImage, string>;

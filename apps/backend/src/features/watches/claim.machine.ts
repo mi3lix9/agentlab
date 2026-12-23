@@ -2,7 +2,7 @@
 // -> confirmed (two checks in a row saw it working) / failing (a check saw it not working) / not_confirmed (the window
 // ended first) / not_observable (waiting for traffic: three checks in a row couldn't tell, so no traffic has shown it
 // yet, and its checks go on until one does, moving it to working or failing; a row stored so before this waits too) /
-// set_aside. A claim no data source can ever show
+// set_aside. A failing claim whose failure triage finds a false alarm goes back to watching. A claim no data source can ever show
 // (`unconfirmable`: the planner or a check says so, with a reason) is set aside by itself and never holds the watch;
 // the owner can set a claim waiting for traffic aside too, and put either back. A confirmed claim can still fail on a
 // later check. A claim not confirmed or failing wakes the model: its report is kept here. Pure; the claim's row keeps
@@ -34,6 +34,7 @@ export type ClaimEvent =
   | { type: 'unobservable'; why: string } // no data source can ever show it, said before any check (planner, validation)
   | { type: 'unconfirmable'; why: string } // a check concluded the same
   | { type: 'checked'; verdict: CheckVerdict; why: string; evidence: Evidence[]; at: number }
+  | { type: 'cleared'; why: string } // triage found its failure a false alarm
   | { type: 'unconfirmed'; detail: string } // the window ended before it was confirmed
   | { type: 'set_aside' } // the owner: the watch stops waiting for traffic on it
   | { type: 'restore' } // the owner puts it back
@@ -66,6 +67,12 @@ export const claimMachine = setup({
         : 'why' in event
           ? { detail: event.why.slice(0, 500) }
           : {},
+    ),
+    // judged anew: what the false check counted no longer holds
+    cleared: assign(({ event }) =>
+      event.type === 'cleared'
+        ? { verdict: 'unclear' as const, working: 0, unclear: 0, evidence: [], detail: event.why.slice(0, 500) }
+        : {},
     ),
     asideAuto: assign(({ event }) =>
       'why' in event ? { aside: 'unconfirmable' as const, detail: event.why.slice(0, 500) } : {},
@@ -105,7 +112,13 @@ export const claimMachine = setup({
       },
     },
     not_confirmed: { on: { report: { actions: 'report' } } },
-    failing: { on: { checked: { actions: 'checked' }, report: { actions: 'report' } } },
+    failing: {
+      on: {
+        checked: { actions: 'checked' },
+        cleared: { target: 'watching', actions: 'cleared' },
+        report: { actions: 'report' },
+      },
+    },
     not_observable: {
       on: {
         // a claim waiting for traffic is checked again, also one stored before waiting existed

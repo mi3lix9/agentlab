@@ -324,6 +324,12 @@ export async function publishReview(task: Task, box: string, data: Json, already
     posted = false;
     problems.push(`the review itself: ${error.message}`);
   }
+  try {
+    if (before?.url) await pulls.amendReview(a, f, before.url, QA_RUNS, report.qaEnd(qa['verdict'], qaUrl));
+  } catch (error) {
+    if (!(error instanceof GitHubError)) throw error;
+    problems.push(`the QA result on the code review: ${error.message}`);
+  }
   const summary = report.summary(findings, qa, standing);
   const link = url || qaUrl || (r.url ?? '');
   const note = postedNote(r.id ?? '', link, r.url ?? '', summary, problems);

@@ -375,6 +375,16 @@ export async function postReview(
   return { url: r.html_url ?? f.url, moved: movedCount };
 }
 
+// One sentence of a review the App posted earlier, by its URL, replaced where it still stands.
+export async function amendReview(app: GitHub, f: Target, url: string, from: string, to: string): Promise<void> {
+  const id = /#pullrequestreview-(\d+)$/.exec(url)?.[1];
+  if (!id) return;
+  const path = `/repos/${f.repo}/pulls/${f.number}/reviews/${id}`;
+  const on = { installation: f.installation };
+  const { body = '' } = await app.call<{ body?: string }>('GET', path, undefined, on);
+  if (body.includes(from)) await app.call('PUT', path, { body: body.replace(from, () => to) }, on);
+}
+
 interface Submitted {
   user?: { login?: string } | null;
   commit_id?: string;
