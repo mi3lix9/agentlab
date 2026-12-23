@@ -1,7 +1,8 @@
 // The suites with other chat apps: the apps (COMPANION_TEST_APPS) are fixed when config.ts first loads, so each runs in a
 // `bun test --isolate` of its own, from a hidden folder a plain `bun test` passes over. Each runs from the folder with
 // the bunfig.toml (agentlab's root, or a companion checkout's own, where these tests sit at its root), so the test guard
-// watches it too, and a suite that hangs is killed, never left running on.
+// watches it too, and a suite that hangs is killed, never left running on. They run side by side: the file takes as long
+// as its longest suite, not their sum.
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { expect, test } from 'bun:test';
@@ -25,7 +26,7 @@ const SUITE_MS = 120_000; // each takes seconds
 for (const [folder, apps] of Object.entries(SUITES)) {
   const dir = join(import.meta.dir, folder);
   const files = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.test.ts')) : [];
-  test.skipIf(!files.length)(
+  test.concurrent.skipIf(!files.length)(
     `the ${apps} suite`,
     async () => {
       const env: Record<string, string | undefined> = { ...process.env, COMPANION_TEST_APPS: apps };

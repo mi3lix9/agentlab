@@ -2,6 +2,7 @@
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
 import { Cause, Effect, Exit, Layer } from 'effect';
+import { resolve } from 'node:path';
 import { AgentsCommand } from '@/features/agents/command.ts';
 import { AgentsLayer } from '@/features/agents/index.ts';
 import { ApplyCommand } from '@/features/apply/command.ts';
@@ -318,7 +319,14 @@ export const CLI: Command = {
         restore: {
           help: "restore one agent's T3 databases from a backup",
           pos: [{ name: 'date' }, { name: 'agent' }],
-          opts: [yes("confirm overwriting the agent's current chats")],
+          opts: [
+            yes("confirm overwriting the agent's current chats"),
+            {
+              flag: '--identity',
+              kind: 'value',
+              help: 'the age identity file (private key) that opens an encrypted backup ([backups] recipient)',
+            },
+          ],
         },
       },
     },
@@ -808,11 +816,13 @@ export const dispatch = (args: Args, argv: string[]) =>
     if (cmd === 'backup') {
       if (action === 'run') return result(yield* (yield* BackupsRunService).runBackup(cfg, path));
       if (action === 'list') return { backups: yield* (yield* BackupsSetsService).listing(cfg) };
+      const identity = args.value('identity');
       const restored = yield* (yield* BackupsRunService).restore(
         cfg,
         yield* need(args, 'date'),
         yield* need(args, 'agent'),
         args.flag('yes'),
+        identity === null ? undefined : resolve(identity),
       );
       return result(restored);
     }

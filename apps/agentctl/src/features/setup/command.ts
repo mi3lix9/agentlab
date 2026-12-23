@@ -7,6 +7,7 @@ import { OUT, Plan, Util, type UtilApi } from '@/core/util.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
 import type { DoctorProbeService } from '@/features/doctor/index.ts';
 import { NetworkSetupService, type NetworkSetup } from '@/features/network/index.ts';
+import { limitedSudo } from '@/features/privileges/index.ts';
 import type { SecretsService } from '@/features/secrets/index.ts';
 import { SetupAskService, type SetupAsk } from './ask.service.ts';
 import { SetupConfigService, type SetupConfig } from './config.service.ts';
@@ -89,6 +90,14 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
           if (keep) {
             yield* util.say(`using ${configPath}`);
           } else {
+            // the answers (isolation, storage, deploy, hosts) are the caller's, and setup writes them as root's config
+            if (yield* limitedSudo(util)) {
+              return yield* new Failed(
+                `setup would write ${configPath} from answers you give, which this sudo rule does not allow: write it ` +
+                  `with \`sudoedit ${configPath}\` (cluster.example.toml shows the options), then run ` +
+                  '`sudo agentctl setup` with no answers, which keeps it, or `sudo agentctl apply`',
+              );
+            }
             const a = yield* ask.answers(flags, asker, opts.facts ? opts.facts() : yield* settings.facts());
             if (asker.missing.length) {
               return yield* new Needs(`setup needs: ${asker.missing.join(', ')} (or run it at a terminal to be asked)`);

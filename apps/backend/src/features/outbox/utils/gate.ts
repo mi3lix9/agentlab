@@ -8,6 +8,7 @@ import { pathExists, realPathOf, statOf } from '@/core/files.ts';
 export const ITEM_TYPES = [
   'message',
   'edit',
+  'delete',
   'approval',
   'withdraw',
   'credential',
@@ -22,7 +23,29 @@ export const TYPE_ALIASES: Readonly<Record<string, string>> = {
   post: 'message',
   send: 'message',
   dm: 'message',
+  remove: 'delete',
+  unsend: 'delete',
 };
+
+const words = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim();
+const QUOTE_MIN = 8; // characters: a shorter quote has to be the whole message ("yes", "send it")
+
+// Is `asked` (an item's "asked") the owner's own words, quoted from what they `typed` in T3?
+export function quotes(typed: string, asked: unknown): boolean {
+  const quote = typeof asked === 'string' ? words(asked) : '';
+  const said = words(typed);
+  return quote !== '' && (quote === said || (quote.length >= QUOTE_MIN && ` ${said} `.includes(` ${quote} `)));
+}
+
+// Why an item written in a turn the owner typed in T3 waits for them.
+export const NOT_ASKED =
+  'the owner wrote to you in T3, so your answer is your last words there, not a message to others: this waits for their' +
+  ' yes in their private chat. Only when their message tells you to send, post, edit or delete it, add "asked": "<their' +
+  ' exact words that say so>" and it goes at once';
 export const THREAD_WORDS = ['thread', 'here', 'this thread', 'the thread'];
 export const EXAMPLE = '{"type": "message", "to": "thread", "text": "..."}';
 export const TO_HELP =

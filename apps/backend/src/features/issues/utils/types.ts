@@ -20,6 +20,9 @@ export interface Milestone {
   name: string;
 }
 
+// An issue as its board's counts need it; asks: its start waits on a person.
+export type CountedIssue = Pick<IssueRow, 'id' | 'board' | 'status'> & { asks: boolean };
+
 export type IssueRow = Omit<
   IssueColumns,
   | 'project'

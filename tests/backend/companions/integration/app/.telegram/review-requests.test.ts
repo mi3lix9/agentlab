@@ -123,9 +123,9 @@ test('the finished review is a reply in the topic and the card settles', async (
   const replies = sent(api).map(([, p]) => p);
   expect(replies.length).toBeGreaterThan(0);
   expect(replies.every((p) => p['message_thread_id'] === tid)).toBe(true);
-  expect(everything(api)).toContain('changes requested');
+  expect(everything(api)).toContain('Changes requested');
   const card = api.of('editMessageText').at(-1);
-  expect(body(card)).toContain('changes requested');
+  expect(body(card)).toContain('Changes requested');
   expect(card?.['chat_id']).toBe(Number(OWNER));
   expect(task.review?.summary).toStartWith('1 new finding (1 blocking)');
 });

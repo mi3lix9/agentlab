@@ -45,18 +45,7 @@ export class WatchesController extends Context.Service<
           return run(watches.startMany({ ...input, by: input.by || 'the owner' }));
         });
         serve(scope, watchBridge.notices, (_input, req) =>
-          run(
-            Effect.map(watches.noticesFor(caller(req)), (all) => ({
-              items: all.map((n) => ({
-                id: n.id,
-                watch: n.watchId,
-                kind: n.kind,
-                text: n.text,
-                called: n.called,
-                buttons: n.buttons,
-              })),
-            })),
-          ),
+          run(Effect.map(watches.noticesFor(caller(req)), (items) => ({ items }))),
         );
         serve(scope, watchBridge.taken, (input, req) =>
           run(

@@ -21,10 +21,11 @@ export function budgetFix(level: Level): string {
   return level === 'block' ? `new builds and heavy jobs are refused: ${FREE_SPACE}` : FREE_SPACE;
 }
 
-// The newest backup set's day among a folder's names (YYYY-MM-DD), or undefined.
+// The newest backup set's day among a folder's names (YYYY-MM-DD, or YYYY-MM-DD.tar.age when encrypted), or undefined.
 export function newestDay(names: string[]): string | undefined {
   return names
-    .filter((n) => /^\d{4}-\d\d-\d\d$/.test(n))
+    .filter((n) => /^\d{4}-\d\d-\d\d(\.tar\.age)?$/.test(n))
+    .map((n) => n.slice(0, 10))
     .sort()
     .at(-1);
 }

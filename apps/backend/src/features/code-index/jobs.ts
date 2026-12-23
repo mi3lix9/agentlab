@@ -69,7 +69,7 @@ export class CodeIndexJobs extends Context.Service<CodeIndexJobs, Runs>()('agent
               proc = Bun.spawn([...command, ...argv], {
                 env: { ...process.env, ...env, CBM_RUNTIME_DIR: runtime, [MARK]: run },
                 stdin: 'ignore',
-                stdout: 'ignore',
+                stdout: 'pipe',
                 stderr: 'pipe',
                 detached: true, // its own process group: a cancel, the time limit or our exit ends all of it
               });
@@ -100,7 +100,10 @@ export class CodeIndexJobs extends Context.Service<CodeIndexJobs, Runs>()('agent
               late.oom = true;
               stop();
             }, watchMs);
-            const stderr = await new Response(proc.stderr).text();
+            const [stdout, stderr] = await Promise.all([
+              new Response(proc.stdout).text(),
+              new Response(proc.stderr).text(),
+            ]);
             const code = await proc.exited;
             clearTimeout(timer);
             clearInterval(watch);
@@ -114,7 +117,7 @@ export class CodeIndexJobs extends Context.Service<CodeIndexJobs, Runs>()('agent
               : late.timedOut
                 ? `stopped after ${Math.round(limitMs / 1000)} s, still running`
                 : '';
-            return { code, out: `${why}\n${tail}`.trim(), oom: late.oom };
+            return { code, out: `${why}\n${tail}`.trim(), stdout, oom: late.oom };
           }),
         );
 

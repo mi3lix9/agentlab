@@ -7,6 +7,7 @@ import { dirname, join, resolve as resolvePath } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { Failed, OUT, Plan, REPO, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { Verified, type VerifiedApi } from '@/core/verified.ts';
+import { PrivilegesFoldersService } from '@/features/privileges/index.ts';
 import { pins as pinned, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
 import { HostAgentCodeIndexService, type HostAgentCodeIndex } from './codeindex.service.ts';
 import { HostAgentEnvironmentService, type HostAgentEnvironment } from './environment.service.ts';
@@ -92,6 +93,7 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
     pins: StacksPins,
   ): HostAgentEnsure {
     const { host } = probe;
+    const privileged = PrivilegesFoldersService.make(util);
 
     // Runs `effect`, and says what it was when it took SLOW_S or more: a host agent that needs nothing takes no time.
     const lapped = <A, E>(what: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
@@ -469,6 +471,7 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
         let paths = yield* host.paths;
         const root = opts.root ? resolvePath(opts.root) : '';
         if (root) {
+          yield* privileged.requireRootOnly('the --root folder', root);
           const ha = cfg.host_agent;
           target = { ...cfg, host_agent: { ...ha, home: `${root}${ha.home}`, workspace: `${root}${ha.workspace}` } };
           paths = {

@@ -1,9 +1,9 @@
 // The hub's secrets: files under <data>/secrets and each companion's folder, changed in place with the old value kept as
-// a version, and a name outside those folders refused.
+// a version, a deleted one's versions removed with it, and a name outside those folders refused.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { Effect, Layer } from 'effect';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SecretsService, type SecretStore } from '#backend/src/features/secrets/index.ts';
@@ -15,10 +15,11 @@ import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 const dirs: string[] = [];
 const COMPANION = exampleCluster().companions[0]?.name ?? '';
 
-function store(): { secrets: SecretStore; root: string } {
+function store(stage: (root: string) => void = () => undefined): { secrets: SecretStore; root: string } {
   const root = mkdtempSync(join(tmpdir(), 'secrets-'));
   dirs.push(root);
   mkdirSync(join(root, 'companions', COMPANION), { recursive: true });
+  stage(root);
   const opened = openDatabase('', MIGRATIONS.hub);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const base = { db: opened.db, now: Date.now, cluster: exampleCluster, log: quiet };
@@ -53,7 +54,7 @@ describe('secrets', () => {
     expect(s.value('api.key')).toBe('one');
   });
 
-  test('a secret is listed with what the map says about it, and a deleted one leaves a copy', () => {
+  test('a secret is listed with what the map says about it, and a deleted one is gone', () => {
     s.save('api.key', 'one', true);
     s.save(`companions/${COMPANION}/token`, 'x', true);
     const rows = s.all();
@@ -61,7 +62,44 @@ describe('secrets', () => {
     expect(rows.find((r) => r.name === `companions/${COMPANION}/token`)?.known).toBe(false);
     s.delete('api.key');
     expect(() => readFileSync(join(root, 'api.key'))).toThrow();
+    expect(s.all().map((r) => r.name)).not.toContain('api.key');
+  });
+
+  test("a deleted secret's versions go with it and no copy of its value stays under .versions", () => {
+    const old = 'o'.repeat(12);
+    const token = `companions/${COMPANION}/token`;
+    s.save('api.key', old, true);
+    s.save('api.key', 'n'.repeat(12));
+    s.save(token, 'a', true);
+    s.save(token, 'b');
     expect(s.versions('api.key')).toHaveLength(1);
+    s.delete('api.key');
+    expect(s.versions('api.key')).toEqual([]);
+    expect(existsSync(join(root, '.versions', 'api.key'))).toBe(false);
+    expect(s.versions(token)).toHaveLength(1); // another secret's history stays
+    expect(() => s.restore('api.key', 'any')).toThrow(Refusal);
+    s.save('api.key', 'again', true); // the name is free to use again, with an empty history
+    expect(s.versions('api.key')).toEqual([]);
+  });
+
+  test('copies an older hub kept of deleted secrets are removed on start, those of existing secrets stay', () => {
+    const stamp = '20260101-000000';
+    const token = `companions/${COMPANION}/token`;
+    const staged = (r: string): void => {
+      writeFileSync(join(r, 'api.key'), 'now', { mode: 0o600 });
+      for (const name of ['api.key', 'gone.key', token, `companions/${COMPANION}/gone`]) {
+        mkdirSync(join(r, '.versions', name), { recursive: true });
+        writeFileSync(join(r, '.versions', name, stamp), 'old');
+      }
+      writeFileSync(join(r, token), 'now', { mode: 0o600 });
+    };
+    const opened = store(staged);
+    expect(opened.secrets.versions('gone.key')).toEqual([]);
+    expect(opened.secrets.versions(`companions/${COMPANION}/gone`)).toEqual([]);
+    expect(existsSync(join(opened.root, '.versions', 'gone.key'))).toBe(false);
+    expect(opened.secrets.versions('api.key')).toEqual([stamp]);
+    expect(opened.secrets.versions(token)).toEqual([stamp]);
+    expect(opened.secrets.restore('api.key', stamp)).toBe(true);
   });
 
   test('a name outside the secret folders, or one that exists or is missing, is refused', () => {

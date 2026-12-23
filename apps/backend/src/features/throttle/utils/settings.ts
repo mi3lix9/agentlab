@@ -6,6 +6,7 @@ export const AGENT_HEADROOM_MB = 1024; // room for the agent's own T3, chats and
 export const MEMORY_PRESSURE_MAX = 10; // PSI memory "some" avg10, %; swap in use alone isn't pressure
 export const IO_PRESSURE_DEFAULT = 25; // PSI io "some" avg10, % (cluster.json limits.throttle.io_psi_max)
 export const ADMIT_GAP_MS = 10 * SECOND_MS; // PSI avg10 needs this long to show a new job's load
+export const LIGHT_MB = 750; // a job that never needed more starts right away, whatever started just before it
 
 export const MAX_WAIT_MS = 8 * MINUTE_MS; // then the job runs anyway, so agents' tool calls never time out
 export const STALE_MS = 45 * SECOND_MS; // a job whose shim stopped reporting this long ago is gone

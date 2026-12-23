@@ -4,7 +4,7 @@
 // same way. Its sign-ins live only in its own root-only HOME and nothing it loads comes from a path a container can
 // write. `apply` installs its tools and runs it as a systemd unit; turned off, the unit goes and its files stay. What
 // it is made of (paths, rendered files, the rules for merging T3's settings) is here; the services do the work.
-import { agentsPort, edgeScheme, hubAddress } from '@agentlab/platform/cluster';
+import { agentsPort, edgeScheme, hubUrls } from '@agentlab/platform/cluster';
 import { serverArgs } from '@agentlab/platform/queue';
 import type { Project } from '@agentlab/core/runtime';
 import { dirname, join } from 'node:path';
@@ -149,7 +149,7 @@ export function environment(
     AGENT_T3_URL: `http://${ha.address}:${ha.port}`,
     ACCOUNTS_BIND: HOST_AGENT_ADDRESS, // the edge network's side on the host: the hub reaches it there
     AGENTLAB_DOMAIN: cfg.domain,
-    AGENTLAB_HUB_DOMAIN: hubAddress(cfg),
+    AGENTLAB_HUB_URL: hubUrls(cfg).full,
     AGENTLAB_SCHEME: edgeScheme(cfg),
     AGENTLAB_AGENTS_PORT: agentsPort(cfg),
     AGENTLAB_PUBLISHED: `t3=${ha.port}`,
@@ -160,6 +160,8 @@ export function environment(
     CBM_CACHE_DIR: codeIndexCache,
     AGENT_APPROVERS: approversDir(cfg),
     TEAMCLAUDE_DISABLE_AUTOUPDATE: '1',
+    // agent_tools_hours = 0: its Claude Code does not update itself either (the agents' image always sets this)
+    ...(cfg.updates.agent_tools_hours === 0 ? { DISABLE_AUTOUPDATER: '1' } : {}),
     TZ: cfg.timezone,
     ...builderEnv,
   };

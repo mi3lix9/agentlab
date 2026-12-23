@@ -151,11 +151,14 @@ export class FakeSlack {
       ok: true,
       messages: [...(this.threads.get(`${String(kw['channel'])} ${String(kw['ts'])}`) ?? [])],
     })),
-    // a member everywhere, as Python's fake; a listed channel by its listed name
-    info: answer(({ channel }: { channel: string }) => ({
-      ok: true,
-      channel: { name: CHANNELS.find((c) => c.id === channel)?.name ?? 'general', is_member: true },
-    })),
+    // a member everywhere but in the owner's DM with Alex; a listed channel by its listed name
+    info: answer(({ channel }: { channel: string }) => {
+      if (channel === 'D_ALEX') throw slackError('channel_not_found');
+      return {
+        ok: true,
+        channel: { name: CHANNELS.find((c) => c.id === channel)?.name ?? 'general', is_member: true },
+      };
+    }),
     list: answer(() => ({ ok: true, channels: CHANNELS })),
   };
 

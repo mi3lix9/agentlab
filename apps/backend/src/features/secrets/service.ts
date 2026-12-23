@@ -1,14 +1,16 @@
 // <data>/secrets (/secrets), each companion's companions/<name>/, each channel's channels/<id>/, the optional extra host
 // folder, and their maps.
 import { companions, displayName } from '@agentlab/platform/cluster';
-import { Context, Effect, Layer } from 'effect';
+import { Cause, Context, Effect, Layer } from 'effect';
 import {
   closeSync,
   fchownSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeSync,
@@ -54,7 +56,7 @@ export class SecretsService extends Context.Service<
 >()('agentlab/secrets/SecretsService') {
   static make(options: SecretsOptions): Effect.Effect<SecretsService['Service'], never, HubBase> {
     return Effect.gen(function* make() {
-      const { cluster } = yield* HubBase;
+      const { cluster, log } = yield* HubBase;
       const { root, map, extra } = options;
 
       // Secret folders as name prefixes: '', companions/<name>/, channels/<id>/ and extra/.
@@ -97,6 +99,56 @@ export class SecretsService extends Context.Service<
             keepVersion(file, versionsFolder(name), VERSIONS_KEPT);
           });
         });
+
+      // The kept versions of secrets whose file is gone (an older hub kept a copy on delete) removed, in `folder`'s
+      // .versions; the names of the secrets whose copies went. Links are never followed.
+      const purgeOrphans = (folder: string): Effect.Effect<string[]> =>
+        Effect.sync(() => {
+          const versionsDir = join(folder, '.versions');
+          const gone: string[] = [];
+          const visit = (rel: string): void => {
+            let entries;
+            try {
+              entries = readdirSync(join(versionsDir, rel), { withFileTypes: true });
+            } catch {
+              return;
+            }
+            if (rel && entries.some((e) => e.isFile())) {
+              let there = false;
+              try {
+                there = lstatSync(join(folder, rel)).isFile();
+              } catch {
+                // no such secret
+              }
+              if (!there) {
+                rmSync(join(versionsDir, rel), { recursive: true, force: true });
+                gone.push(rel);
+                return;
+              }
+            }
+            for (const e of entries) if (e.isDirectory()) visit(join(rel, e.name));
+            if (rel) {
+              try {
+                rmdirSync(join(versionsDir, rel)); // only an empty folder goes
+              } catch {
+                // still holds versions
+              }
+            }
+          };
+          visit('');
+          return gone;
+        });
+
+      yield* Effect.gen(function* sweeping() {
+        const gone = [...(yield* purgeOrphans(root)), ...(extra.folder ? yield* purgeOrphans(extra.folder) : [])];
+        if (gone.length) log.info(`removed the kept versions of ${gone.length} deleted secrets`);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            log.warn(`could not remove the kept versions of deleted secrets: ${Cause.pretty(cause)}`);
+          }),
+        ),
+      );
 
       const value = (name: string): Effect.Effect<string, SecretRefused> =>
         Effect.flatMap(path(name), (file) => Effect.sync(() => readFileSync(file, 'utf8')));
@@ -246,9 +298,9 @@ export class SecretsService extends Context.Service<
           Effect.gen(function* deleting() {
             const file = yield* path(name);
             if (!isFile(file)) return yield* new SecretRefused({ message: `${name} does not exist.` });
-            yield* keep(name);
             yield* Effect.sync(() => {
               rmSync(file);
+              rmSync(versionsFolder(name), { recursive: true, force: true }); // a deleted secret's value goes with it
             });
           }),
         restore: (name, version) =>

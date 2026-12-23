@@ -1,0 +1,38 @@
+#!/bin/bash
+# Stands in for Chrome's own program. WebGL needs the virtual display even when headless, so it is on first. With the
+# PC's graphics card shared ([gpu] in cluster.toml) Chrome draws on it; the card's libraries are for Chrome alone.
+if [[ "${DISPLAY:-}" == :99 && ! -S /tmp/.X11-unix/X99 ]]; then
+  supervisorctl -c /etc/agent-supervisord.conf start xvfb >/dev/null 2>&1
+  for _ in {1..50}; do [[ -S /tmp/.X11-unix/X99 ]] && break; sleep 0.1; done
+fi
+# Scripts use the headless Chromes qa-browser keeps open. A few of their own are fine; past that each one slows all the others.
+# Playwright's own test runner is left alone: it has its workers setting.
+if [[ " $* " == *" --headless"* && " $* " == *" --remote-debugging-pipe "* && -z "${TEST_WORKER_INDEX:-}" ]]; then
+  taken=1
+  for _ in {1..20}; do
+    for ((n = 1; n <= ${OWN_CHROMES:-3}; n++)); do
+      exec 7>"${OWN_CHROME_SLOT:-/tmp/own-chrome.slot}-${n}"
+      flock -n 7 && { taken=''; break 2; }   # Chrome keeps it until it ends
+    done
+    sleep 0.5
+  done
+  if [[ -n "${taken}" ]]; then
+    echo "Chrome refused: ${OWN_CHROMES:-3} headless Chromes of scripts already run here. Use one that is open:" \
+      "start the script with 'qa-browser run node <script>', and in it replace chromium.launch(...) by" \
+      "chromium.connectOverCDP(process.env.QA_BROWSER). browser.close() then only disconnects." >&2
+    exit 1
+  fi
+fi
+# A page that runs away ends its own Chrome at this many KB (each of its processes), and Chrome is what goes first when
+# memory runs out: never the chats. The browser people see is left alone.
+if [[ " $* " == *" --headless"* ]]; then
+  ulimit -d "${CHROME_MEMORY_KB:-3145728}"
+  echo 800 >/proc/self/oom_score_adj
+fi
+if [[ -e /dev/dxg && -d /usr/lib/wsl/lib ]]; then
+  export LD_LIBRARY_PATH="/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" GALLIUM_DRIVER=d3d12
+  # Only WebGL is worth the card when nobody watches: every call to it waits for Windows, one at a time for all tabs.
+  [[ " $* " != *" --headless"* ]] || set -- --disable-gpu-compositing "$@"
+  set -- --ignore-gpu-blocklist --use-gl=angle --use-angle=gl "$@"
+fi
+exec -a "$0" /opt/google/chrome/chrome-bin "$@"

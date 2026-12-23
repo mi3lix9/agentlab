@@ -17,6 +17,7 @@ import { Config, type ConfigApi } from '@/core/config.ts';
 import { Failed, Needs } from '@/core/errors.ts';
 import { LAUNCHER, Plan, REPO, Util, type UtilApi } from '@/core/util.ts';
 import type { Fails } from '@/core/utils/calling.ts';
+import { limitedSudo } from '@/features/privileges/index.ts';
 import {
   GROUP,
   parseGroup,
@@ -173,6 +174,14 @@ export class SetupInitService extends Context.Service<SetupInitService, SetupIni
         }),
       edit: (configPath, opts = {}) =>
         Effect.gen(function* editing() {
+          // under a limited sudo the editor would run as root (and nano's ^T runs a shell), and root-owned config is
+          // writable here: what they save is root's config. sudoedit edits a copy as them, then apply vets it.
+          if (yield* limitedSudo(util)) {
+            return yield* new Failed(
+              `config edit would run an editor as root, which this sudo rule does not allow: run \`sudoedit ${configPath}\` ` +
+                'yourself (not through sudo agentctl), then `sudo agentctl apply`',
+            );
+          }
           if (!(opts.isatty ?? process.stdin.isTTY)) {
             return yield* new Needs(
               `config edit opens an editor and needs a terminal: edit ${configPath} directly instead`,

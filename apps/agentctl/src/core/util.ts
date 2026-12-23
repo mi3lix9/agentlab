@@ -173,6 +173,12 @@ const stat = (path: string): Stats | undefined => {
   }
 };
 
+// The folder a command starts in; a Windows program (WSL) refuses to start from most Linux folders, so it gets its own.
+export const folderFor = (program: string, cwd?: string): { cwd?: string } => {
+  if (cwd) return { cwd };
+  return /^\/mnt\/[a-z]\//.test(program) ? { cwd: dirname(program) } : {};
+};
+
 export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
   static make(): UtilApi {
     // the command, run to its end here (blocking: agentctl is one step at a time); a missing program is exit 127
@@ -188,7 +194,7 @@ export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
               stderr: capture ? 'pipe' : 'inherit',
               timeout: (opts.timeout ?? 600) * 1000,
               ...(opts.env ? { env: opts.env } : {}),
-              ...(opts.cwd ? { cwd: opts.cwd } : {}),
+              ...folderFor(cmd[0] ?? '', opts.cwd),
             }),
           catch: () => undefined,
         }).pipe(

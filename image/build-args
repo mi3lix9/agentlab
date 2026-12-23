@@ -11,6 +11,10 @@ if [ "${1:-}" = valkey ]; then
   echo "$valkey"
   exit 0
 fi
+# the checksum of a pin <version>@sha256:<hex>; none for a plain version (an install's own pin from before)
+sum() { case $1 in *@sha256:*) echo "${1#*@sha256:}" ;; esac; }
+git=$(pin git)
+ttyd=$(pin ttyd)
 pctx=$(pin pctx)
 cbm=$(pin codebase-memory-mcp)
 rtk=$(pin rtk-oss)
@@ -19,7 +23,8 @@ for f in "$(dirname "$0")"/../apps/backend/src/entry/agent-tools/*.ts; do
   c=$(basename "$f" .ts)
   case $c in *.test) ;; *) commands="$commands $c" ;; esac
 done
-printf -- '--build-arg\n%s\n' "NODE_IMAGE=$(pin node)" "GIT_VERSION=$(pin git)" "TTYD_VERSION=$(pin ttyd)" \
+printf -- '--build-arg\n%s\n' "NODE_IMAGE=$(pin node)" "GIT_VERSION=${git%@sha256:*}" "GIT_SHA256=$(sum "$git")" \
+  "TTYD_VERSION=${ttyd%@sha256:*}" "TTYD_SHA256=$(sum "$ttyd")" \
   "PCTX_VERSION=${pctx%@sha256:*}" "PCTX_SHA256=${pctx#*@sha256:}" "CBM_VERSION=${cbm%@sha256:*}" \
   "CBM_SHA256=${cbm#*@sha256:}" "RTK_VERSION=${rtk%@sha256:*}" "RTK_SHA256=${rtk#*@sha256:}" \
   "VALKEY_IMAGE=agentlab/valkey:$valkey" "REFRESH=$(date -u +%G-W%V)" "COMMANDS=${commands# }"

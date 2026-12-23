@@ -16,7 +16,7 @@ import { aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chatState, ChatStateService } from '#backend/src/features/chat-state/index.ts';
 import { useService } from '#backend/src/core/companion-runtime.ts';
-import { keyOf, machine, save, settled, tasking, type Task } from '#backend/src/features/tasks/index.ts';
+import { keyOf, machine, save, schema, settled, tasking, type Task } from '#backend/src/features/tasks/index.ts';
 import { chatStates } from '#backend/src/features/chat-state/schema.ts';
 
 const CATCH_UP = 'chat-state-catch-up';
@@ -25,6 +25,7 @@ beforeEach(async () => {
   await fresh();
   COMP.db.delete(events).run();
   COMP.db.delete(chatStates).run();
+  COMP.db.delete(schema.tasks).run(); // the first run reads all there are, also what another file left
   COMP.db.delete(meta).where(eq(meta.key, CATCH_UP)).run();
   COMP.markDone(CATCH_UP); // the first run's catch-up has its own tests
 });

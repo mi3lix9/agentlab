@@ -215,6 +215,18 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
           "look at the host queue's backup job on the hub (Jobs), or run `agentctl backup run`",
           'warning',
         );
+        if (cfg.backups.recipient) {
+          const have = (yield* util.which('age')) !== null;
+          c.add(
+            'backups-age',
+            have,
+            have
+              ? 'nightly backups are encrypted ([backups] recipient)'
+              : 'age is not installed: nightly backups are set to be encrypted and fail without it',
+            'apt install age, or run `agentctl install`',
+            'warning',
+          );
+        }
         if (!(yield* util.isRoot)) return; // the sets are root's alone
         const sizes = yield* sets.setSizes(cfg);
         const cap = backup.backupsCap(cfg);

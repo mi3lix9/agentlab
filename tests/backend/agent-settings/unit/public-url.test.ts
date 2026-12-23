@@ -5,7 +5,7 @@ import { publicUrl } from '#backend/src/features/agent-settings/utils/public-url
 const cluster = agentEnv({
   HOME: '/home/agent',
   AGENTLAB_DOMAIN: 'agents.example.com',
-  AGENTLAB_HUB_DOMAIN: 'agents-hub.example.com',
+  AGENTLAB_HUB_URL: 'https://agents-hub.example.com',
 });
 
 describe('where people reach the tools', () => {

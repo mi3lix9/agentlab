@@ -113,9 +113,9 @@ function useRemove(d: Data) {
     });
 }
 
-/** Its state in the bar: Live, Offline (last seen), or where a restart asked for here stands. */
-function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'down' | null }) {
-  const now = useNow(5000);
+/** Its state under the title, as the parts Screen puts dots between: Live, Offline (last seen), or where a restart asked
+ * for here stands. */
+function stateLine(d: Data, restarting: 'restarting' | 'down' | null, now: number) {
   const [word, tone] = statePill(
     d.state,
     d.health.down.map((a) => chatApp(a).name).join(' and ') || chatApp(d.app).name,
@@ -234,11 +234,7 @@ function Overview({ d }: { d: Data }) {
   const health = healthOf(d, now);
   const app = chatApp(d.app);
   return (
-    <Screen
-      title={d.display}
-      back={{ label: 'Companions', to: '/companions' }}
-      status={<StateLine d={d} restarting={restarting} />}
-    >
+    <Screen title={d.display} back={{ label: 'Companions', to: '/companions' }} status={stateLine(d, restarting, now)}>
       {d.mine && (
         <QuickActions
           aria-label="Open"

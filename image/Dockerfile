@@ -13,10 +13,15 @@ FROM ${VALKEY_IMAGE} AS valkey
 # output goes to a log whose tail is printed when it fails.
 FROM ${NODE_IMAGE} AS git
 ARG GIT_VERSION
+# The checksum kernel.org lists for the tarball (versions.json pins it with the version); empty on an install whose own pin
+# predates it, which the dependency upgrade then gives one.
+ARG GIT_SHA256
 # Debian's mirrors over https, here and below: a network that lets only 443 out builds this image (the node image has the CA list).
 RUN test -n "${GIT_VERSION}" && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
  && apt-get update && apt-get install -y --no-install-recommends libcurl4-openssl-dev libexpat1-dev libssl-dev zlib1g-dev \
- && curl -fsSL "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" | tar -xJ -C /tmp \
+ && curl -fsSL -o /tmp/git.tar.xz "https://www.kernel.org/pub/software/scm/git/git-${GIT_VERSION}.tar.xz" \
+ && { test -z "${GIT_SHA256}" || echo "${GIT_SHA256}  /tmp/git.tar.xz" | sha256sum -c -; } \
+ && tar -xJf /tmp/git.tar.xz -C /tmp \
  && { make -C "/tmp/git-${GIT_VERSION}" -j"$(nproc)" prefix=/usr/local NO_TCLTK=1 NO_GETTEXT=1 NO_PERL=1 NO_PYTHON=1 NO_RUST=1 \
       DESTDIR=/out install >/tmp/git-build.log 2>&1 || { tail -n 40 /tmp/git-build.log >&2; exit 1; }; }
 
@@ -25,6 +30,8 @@ FROM ${NODE_IMAGE}
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TTYD_VERSION
+# The checksum the release lists for ttyd.x86_64 (pinned with the version; empty on an install whose own pin predates it).
+ARG TTYD_SHA256
 # The ISO week agentctl builds in: a new week fetches the system packages below afresh (gh, Chrome, Docker, fixes).
 ARG REFRESH
 
@@ -35,7 +42,7 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && apt-get install -y --no-install-recommends \
       git tmux jq ripgrep curl ca-certificates gnupg python3 python3-venv supervisor \
       openssh-client less unzip procps build-essential file \
-      nano vim htop wget zip tree rsync lsof bash-completion man-db \
+      nano vim htop wget zip tree rsync lsof bash-completion man-db btrfs-progs \
       iputils-ping dnsutils netcat-openbsd postgresql-client redis-tools sqlite3 \
       xvfb x11vnc novnc websockify fonts-liberation fonts-noto-color-emoji fonts-noto-cjk \
       libpulse0 libgl1 libegl1 libgbm1 libnss3 libxcomposite1 libxcursor1 libxi6 libxtst6 libxdamage1 libxrandr2 \
@@ -51,6 +58,7 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && apt-get update && apt-get install -y --no-install-recommends gh google-chrome-stable \
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
+ && { test -z "${TTYD_SHA256}" || echo "${TTYD_SHA256}  /usr/local/bin/ttyd" | sha256sum -c -; } \
  && chmod 755 /usr/local/bin/ttyd
 
 # pctx: code mode's MCP server (apps/backend/src/features/connectors/utils/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
@@ -75,7 +83,8 @@ RUN test -n "${CBM_VERSION}" && test -n "${CBM_SHA256}" && curl -fsSL -o /tmp/cb
  && rm -f /tmp/cbm.tar.gz /tmp/codebase-memory-mcp && codebase-memory-mcp --version
 
 # rtk-oss: compresses shell output before the model reads it (wrappers: image/rtk-shims). The Apache-2.0 edition (same
-# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum.
+# filters; the full `rtk` carries BUSL-1.1 code), one static binary pinned by version and checksum. Its x86_64 builds need
+# AVX2 (rtk-ai/rtk#5526): on an older CPU it is left out, and the wrappers run every command untouched.
 ARG RTK_VERSION
 ARG RTK_SHA256
 RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rtk.tar.gz \
@@ -83,7 +92,8 @@ RUN test -n "${RTK_VERSION}" && test -n "${RTK_SHA256}" && curl -fsSL -o /tmp/rt
  && echo "${RTK_SHA256}  /tmp/rtk.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/rtk.tar.gz -C /tmp rtk \
  && install -m 755 /tmp/rtk /usr/local/bin/rtk \
- && rm -f /tmp/rtk.tar.gz /tmp/rtk && rtk --version
+ && rm -f /tmp/rtk.tar.gz /tmp/rtk \
+ && { rtk --version || { echo "rtk cannot run on this CPU: left out" >&2; rm /usr/local/bin/rtk; }; }
 
 # Per-agent Docker engine: root via sudo under Sysbox, rootless when unconfined (see agent-dockerd).
 RUN curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /usr/share/keyrings/docker.gpg \
@@ -107,7 +117,7 @@ RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* \
 RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
  && install -d -o agent -g agent /workspace /home/linuxbrew /home/agent/.local/share/x86sim /usr/local/lib/agent-shims \
  && chown agent:agent /home/agent/.local /home/agent/.local/share \
- && install -d -m 755 /etc/agent /etc/claude-code /opt/android-sdk /opt/ios \
+ && install -d -m 755 /etc/agent /etc/claude-code /etc/codex /etc/t3code /opt/android-sdk /opt/ios /usr/local/lib/agentlab \
  && install -d -o agent -g agent -m 700 /run/user/1000 /run/agent \
  && echo 'agent:100000:65536' > /etc/subuid && echo 'agent:100000:65536' > /etc/subgid \
  && usermod -aG docker agent \
@@ -124,13 +134,19 @@ RUN usermod -l agent -d /home/agent -m node && groupmod -n agent node \
 COPY --from=bun /usr/local/bin/bun /opt/agentlab/bun/bun
 COPY --from=valkey /valkey-server /valkey-cli /usr/local/bin/
 COPY --chmod=755 image/entrypoint.sh /usr/local/bin/agent-entrypoint
-COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/agent-dockerd \
-     image/android-emulator image/adb image/ios-simulator image/agent-teamclaude image/agent-worktree-remove /usr/local/bin/
+COPY --chmod=755 image/agent-terminal image/browser-idle-reaper image/chrome-on-demand image/qa-browser image/agent-dockerd \
+     image/android-emulator image/adb image/ios-simulator image/agent-teamclaude image/agent-worktree-remove image/agent-t3-connect /usr/local/bin/
 COPY --chmod=755 image/agent-dockerd-root /usr/local/sbin/
+COPY --chmod=755 image/pgrep /usr/local/bin/
+RUN ln -s pgrep /usr/local/bin/pkill
+COPY --chmod=644 image/qa-shots.ts image/qa-plan.ts image/qa-page.ts image/qa-check.ts image/qa-clock.ts /usr/local/lib/agentlab/
 # helpers go through T3 threads (tracked and shown in T3), not the built-in subagent tools of Claude Code and Codex
 COPY --chmod=755 image/use-t3-threads /usr/local/bin/
 # one RTK wrapper per command rtk filters, first on PATH in the agents' own tool shells only (image/load-env.sh)
 COPY --chmod=755 image/rtk-shims/rtk-shim image/rtk-shims/commands /usr/local/lib/agent-rtk/
+# Every launch of Chrome (the browser tool's, an agent's own Playwright script's) goes through image/chrome-gpu.
+COPY --chmod=755 image/chrome-gpu /usr/local/lib/agent-chrome
+RUN mv /opt/google/chrome/chrome /opt/google/chrome/chrome-bin && mv /usr/local/lib/agent-chrome /opt/google/chrome/chrome
 RUN cd /usr/local/lib/agent-rtk && while read -r c; do ln -s rtk-shim "$c"; done < commands && rm commands
 # The current git (built above) ahead of Debian's, linking worktrees by relative paths; its shim, first on PATH, sends
 # `git worktree add` to agent-git-worktree, which clones the worktree on a disk that can (btrfs).
@@ -140,6 +156,9 @@ COPY --chmod=755 image/agent-git /usr/local/lib/agent-shims/git
 COPY --chmod=644 image/claude-managed-settings.json /etc/claude-code/managed-settings.json
 COPY --chmod=644 image/codex-requirements.toml /etc/codex/requirements.toml
 COPY --chmod=644 image/codex-config.toml /etc/codex/config.toml
+# T3's managed policy (read at its start): T3 Connect, T3's cloud relay, is off. Root-owned and read-only to the agent user;
+# every agent's container mounts the cluster's own policy over it (apps/agentctl/src/features/stacks/utils/render.ts, [t3] connect).
+COPY --chmod=644 image/t3-policy.json /etc/t3code/policy.json
 COPY --chmod=644 image/profile.sh /etc/profile.d/zz-agent.sh
 COPY --chmod=644 image/playwright-mcp.json image/agent-instructions.md image/load-env.sh image/tools.sh /etc/agent/
 COPY --chmod=644 image/supervisord.conf /etc/agent-supervisord.conf

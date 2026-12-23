@@ -3,7 +3,6 @@ import { isDownish } from '@agentlab/core/channel-rules';
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
-import { DAY_MS } from '@agentlab/platform/utils/time';
 import { companions } from '@agentlab/platform/cluster';
 import { mineCompanion, shown, type Ctx, type View, type ViewServices } from '@/features/display/index.ts';
 import {
@@ -23,8 +22,8 @@ import { listensOn } from '@/features/channels/index.ts';
 
 type Json = Record<string, unknown>;
 
-export const LEDGER_SHOWN = 40; // the newest tasks the companion page carries whole (open ones always)
 const OPEN = new Set(['working', 'waiting', 'paused']);
+const EVENTS_SHOWN = 20; // the page's latest activity (the Activity page has the rest)
 const BUSY = new Set(['queued', 'working', 'waiting', 'paused']); // paused: a usage limit T3 resumes from on its own
 export const OUTCOMES = PullOutcome.options;
 export type Outcome = (typeof OUTCOMES)[number];
@@ -174,11 +173,6 @@ function taskView(
   };
 }
 
-// An older closed task without its ledger: its last item (when it last moved) and `brief`.
-function brief(t: Json): Json {
-  return { ...t, conversation: [], items: (t['items'] as Json[]).slice(-1), brief: true };
-}
-
 // The pictures the chat app has, for the case views: people by name (its people list, else their saved lines), the
 // companion's own icon and the owner's (the newest saved lines'); '' where none.
 export function faces(people: { name: string; avatar?: string }[], tasks: { conversation: Json[] }[]): Json {
@@ -218,16 +212,14 @@ export function companionPage(v: View, name: string): Json {
   const settings = h.companions.settings(name);
   const pollOf = new Map(c.polls.map((p) => [String(p['task']), String(p['id'])]));
   const names = channelNames(h, name);
-  const tasks = c.tasks
-    .map((t) => taskView(h, t, c.profile, pollOf, names))
-    .map((t, i) => (i < LEDGER_SHOWN || OPEN.has(String(t['status'])) ? t : brief(t)));
+  // only the open ones: a page polled all day never carries the closed ones it does not show
+  const tasks = c.tasks.filter((t) => OPEN.has(t.status)).map((t) => taskView(h, t, c.profile, pollOf, names));
   const hb = c.heartbeat;
   const modeSetting = settings.find(([f]) => f.key === 'mode');
   const mode = modeSetting
     ? (modeSetting[0].options?.find((o) => o.value === modeSetting[1])?.label ?? modeSetting[1])
     : (hb.mode ?? '');
   const db = h.companions.db(name);
-  const sent = c.sent;
   const mine = mineCompanion(v.ctx, name);
   const out: Json = {
     name,
@@ -245,24 +237,24 @@ export function companionPage(v: View, name: string): Json {
     tasks,
     caseCounts: db.cases('all', 0).counts, // counted, not loaded
     taskCount: db.tasks('all', 'any', undefined, 0, 0).total, // all of them, not `tasks`' window
-    events: c.events.slice(0, 200),
-    sentThisWeek: sent.filter((e) => now() - e.at < 7 * DAY_MS),
+    events: c.events.slice(0, EVENTS_SHOWN),
     mine,
     vacation: vacationInfo(settings, c.apps, mine, hb.zone ?? 'UTC'),
   };
   if (!out['mine']) {
     // an admin checking on someone else's companion: its health and counts, not its work
-    return { ...out, tasks: [], events: [], sentThisWeek: [], health: health(hb, c.apps) };
+    return { ...out, tasks: [], events: [], health: health(hb, c.apps) };
   }
   out['listensOn'] = listensOn(v, name);
-  if (shown(v.ctx, 'companion.delivered')) out['delivered'] = sent;
+  if (shown(v.ctx, 'companion.delivered')) out['sentCount'] = c.sent.filter((m) => m.source !== 'notice').length;
   if (shown(v.ctx, 'companion.polls')) out['polls'] = c.polls;
   if (shown(v.ctx, 'companion.pulls') && hb.github) {
-    const byId = new Map(tasks.map((t) => [String(t['id']), t]));
+    const byId = new Map(c.tasks.map((t) => [t.id, t]));
     const items = c.pulls.map((p) => {
       const review = p['review'] as Json | null | undefined;
       const reviewed = review ? byId.get(String(review['task'])) : undefined;
-      const shownReview = reviewed && review ? { ...review, t3: reviewed['t3'], slack: reviewed['slack'] } : review;
+      const t3 = reviewed?.thread ? h.t3.threadLink(c.profile, reviewed.thread) : '';
+      const shownReview = reviewed && review ? { ...review, t3, slack: reviewed.slack } : review;
       return { ...p, review: shownReview, outcome: outcome(p) };
     });
     const me = settings.find(([f]) => f.key === 'github_user')?.[1];
@@ -285,6 +277,11 @@ export function companionPage(v: View, name: string): Json {
     }));
   }
   return out;
+}
+
+// The messages the companion sent, newest first, its notices to the owner among them.
+export function companionSent(v: View, name: string): Json {
+  return { messages: v.services.companions.companion(name).sent };
 }
 
 // Vacation mode's page: the switch and what came in while it was on, newest first (its owner's: the hub never shows

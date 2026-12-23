@@ -89,5 +89,9 @@ describe('live updates', () => {
     expect(screensOf({ upstream: 'docket', topic: 'run', id: 'r1' }, 'sara@example.com')).toEqual(['docket:run']);
     expect(screensOf({ upstream: 'docket', topic: 'inbox', id: 'omar@example.com' }, 'sara@example.com')).toEqual([]);
     expect(screensOf({ upstream: 'docket', topic: '', id: '' }, 'sara@example.com')).toEqual(['docket']);
+    // an agent's own answers are told to its owner alone
+    const accounts = { upstream: 'accounts', topic: '', id: '', to: 'Sara@example.com' };
+    expect(screensOf(accounts, 'sara@example.com')).toEqual(['accounts']);
+    expect(screensOf(accounts, 'omar@example.com')).toEqual([]);
   });
 });

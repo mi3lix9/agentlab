@@ -9,7 +9,7 @@ import type { IssueRow } from './utils/types.ts';
 
 interface Api {
   readonly runOf: (issue: IssueRow) => Effect.Effect<RunRow | undefined>;
-  readonly runsOf: (list: IssueRow[]) => Effect.Effect<Map<string, RunRow>>;
+  readonly runsOf: (list: Pick<IssueRow, 'id' | 'board' | 'status'>[]) => Effect.Effect<Map<string, RunRow>>;
   // a run as its agent last reported it, with no request shown over it
   readonly reported: (runId: string) => Effect.Effect<RunRow | undefined>;
   readonly waitingOnAll: (issueIds: string[]) => Effect.Effect<Map<string, string[]>>;

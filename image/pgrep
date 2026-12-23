@@ -1,0 +1,4 @@
+#!/bin/sh
+# pgrep and pkill without the commands that call them: `while pgrep -f "up.sh x"; do sleep 1; done` has "up.sh x" in its
+# own command line, so it found itself and waited for ever, and `pkill -f` ended the shell it was typed in.
+exec "/usr/bin/${0##*/}" --ignore-ancestors "$@"

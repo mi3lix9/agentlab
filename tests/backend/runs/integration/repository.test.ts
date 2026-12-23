@@ -6,7 +6,8 @@ import { chats, runs } from '#tests/support/accounts/tables.ts';
 import { dispatch, savedAt } from '#tests/support/accounts/world.ts';
 import type { StoredFacts } from '#backend/src/features/runs/utils/facts.ts';
 import { noChats, RunsRepository, type Binding, type RunChats } from '#backend/src/features/runs/index.ts';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 
 let open: { db: Db; close: () => void } | undefined;
 afterEach(() => {
@@ -15,7 +16,7 @@ afterEach(() => {
 });
 
 function repo(): { db: Db; run: <A>(f: (r: RunsRepository['Service']) => Effect.Effect<A>) => A } {
-  open = openDatabase(':memory:', MIGRATIONS.accounts);
+  open = openMigrated(':memory:', MIGRATIONS.accounts);
   const { db } = open;
   const layer = RunsRepository.layer.pipe(Layer.provide(Database.layer(db)));
   return { db, run: (f) => Effect.runSync(RunsRepository.pipe(Effect.flatMap(f), Effect.provide(layer))) };

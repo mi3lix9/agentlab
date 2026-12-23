@@ -21,6 +21,7 @@ export interface Moved {
   link?: string | undefined;
   data?: Record<string, unknown>;
   at?: number; // when it happened, when the caller has the moment (default: now)
+  replaced?: boolean; // stopped for a newer review
 }
 
 const DONE_TITLE: Partial<Record<ReviewState, string>> = { approved: 'Approved', changes: 'Changes requested' };
@@ -63,7 +64,7 @@ function titleOf(step: Step, to: ReviewState, how: Moved, was: Wait | undefined)
   if (step === 'handed') return 'Handed over its review';
   if (step === 'publishing') return 'Posting the review';
   if (step === 'failed') return 'Failed';
-  return 'Stopped';
+  return how.replaced ? 'Replaced by a newer review' : 'Stopped';
 }
 
 // Move entry `e` to `to`, recording the step; a move to where it is (and, waiting, for the same reason) records nothing.

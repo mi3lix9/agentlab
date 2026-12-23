@@ -125,7 +125,6 @@ export {
   companionTasks,
   faces,
   health,
-  LEDGER_SHOWN,
   outcome,
   OUTCOMES,
   reviewSummary,

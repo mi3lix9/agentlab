@@ -25,7 +25,7 @@ import {
 import { emptyLink, KEPT_PUSHES, linkColumns, linkOf, nextRev, type IssueLink, type Push } from './utils/linear.ts';
 import { byName, columnsOf, issueOf, linkValues } from './utils/rows.ts';
 import { COMMENTS_OF, searchMatch, SEARCH_TRIGGERS } from './utils/search.ts';
-import type { IssueColumns, IssueRow, IssueValues, LinkRow, Milestone } from './utils/types.ts';
+import type { CountedIssue, IssueColumns, IssueRow, IssueValues, LinkRow, Milestone } from './utils/types.ts';
 
 export type HistoryRow = typeof history.$inferSelect;
 export type NewHistory = typeof history.$inferInsert;
@@ -50,6 +50,8 @@ export class IssuesRepository extends Context.Service<
     readonly byPart: (part: string) => Effect.Effect<IssueRow | undefined>;
     // the board's issues that are not archived, in the order they were made; those in these statuses
     readonly live: (board: string) => Effect.Effect<IssueRow[]>;
+    // the live ones as the board list counts them
+    readonly counted: (board: string) => Effect.Effect<CountedIssue[]>;
     readonly liveIn: (board: string, statuses: string[]) => Effect.Effect<IssueRow[]>;
     // all the board's issues, archived or not, in the order they were made
     readonly inBoard: (board: string) => Effect.Effect<IssueRow[]>;
@@ -241,6 +243,15 @@ export class IssuesRepository extends Context.Service<
         Effect.sync(() => issuesWhere(and(eq(issues.board, board), eq(issues.number, number)))[0]),
       byPart: (part) => Effect.sync(() => issuesWhere(eq(issues.part, part))[0]),
       live: (board) => Effect.sync(() => issuesWhere(and(eq(issues.board, board), eq(issues.archived, false)))),
+      counted: (board) =>
+        Effect.sync(() =>
+          db
+            .select({ id: issues.id, board: issues.board, status: issues.status, start: issues.startState })
+            .from(issues)
+            .where(and(eq(issues.board, board), eq(issues.archived, false)))
+            .all()
+            .map(({ start, ...i }) => ({ ...i, asks: start === 'ask' })),
+        ),
       inBoard: (board) => Effect.sync(() => issuesWhere(eq(issues.board, board))),
       liveIn: (board, statuses) =>
         Effect.sync(() =>

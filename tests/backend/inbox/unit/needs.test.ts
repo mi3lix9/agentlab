@@ -139,6 +139,24 @@ describe('needs', () => {
     t.up.hostRun = null;
   });
 
+  test('a connector whose sign-in was turned down is a Needs-you item opening the agent’s accounts', async () => {
+    const titles = async (): Promise<Json[]> =>
+      ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs.filter((n) =>
+        String(n['title']).startsWith('Sign in to Linear again'),
+      );
+    t.up.signinLost.add('admin'); // the hub keeps a summary a moment, so it is set before the first look
+    const lost = await titles();
+    const open = (n: Json | undefined) => ((n?.['actions'] ?? []) as { href: string }[]).map((a) => a.href);
+    expect(lost.map((n) => [n['title'], n['tone'], open(n)])).toEqual([
+      ['Sign in to Linear again', 'warn', ['/agents/admin/accounts']],
+    ]);
+  });
+
+  test('a signed-in connector is no sign-in item', async () => {
+    const needs = ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs;
+    expect(needs.filter((n) => String(n['title']) === 'Sign in to Linear again')).toEqual([]);
+  });
+
   test("an agent's code index is one calm item for its owner, opening Sign-ins, and never a failed job", async () => {
     const titles = async (email: string): Promise<Json[]> =>
       ((await overview(as(email))) as { needs: Json[] }).needs.filter((n) =>
@@ -157,6 +175,19 @@ describe('needs', () => {
       'sara: 1 project not indexed',
     ]);
     expect(sara[0]?.['detail']).toBe('Open Sign-ins to see which and why');
+  });
+
+  test('T3 Connect on in an agent the cluster does not allow it for is a warning; off, or allowed, is none', async () => {
+    const titles = async (): Promise<string[]> =>
+      ((await overview(as('admin@example.com'))) as { needs: Json[] }).needs
+        .map((n) => String(n['title']))
+        .filter((title) => title.includes('T3 Connect'));
+    t.up.t3Connect = {
+      admin: { on: true, allowed: false, revoked: 2 },
+      lab: { on: false, allowed: false, revoked: 0 },
+      sara: { on: true, allowed: true, revoked: 0 },
+    };
+    expect(await titles()).toEqual(['admin: T3 Connect is on']);
   });
 
   test('one needs-you number is the sum of the counted items', async () => {

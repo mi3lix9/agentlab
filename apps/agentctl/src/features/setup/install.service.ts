@@ -132,7 +132,8 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
           });
           for (const line of out.split('\n')) if (line.startsWith('changed')) yield* util.say(`  ${line}`);
           if (rc) {
-            yield* util.warn(`host ${only} not updated (exit ${rc}): run agentctl install --only ${only}`);
+            const why = out.trim().split('\n').at(-1);
+            yield* util.warn(`host ${only} not updated (${why || `exit ${rc}`}): run agentctl install --only ${only}`);
             return;
           }
         }

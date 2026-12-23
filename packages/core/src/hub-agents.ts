@@ -26,7 +26,15 @@ export const AgentCard = z.object({
   onboarded: z.boolean().optional(),
   accounts: z.array(Account).optional(),
   connectors: z
-    .array(z.object({ key: z.string(), name: z.string(), added: z.boolean(), signedIn: z.boolean() }))
+    .array(
+      z.object({
+        key: z.string(),
+        name: z.string(),
+        added: z.boolean(),
+        signedIn: z.boolean(),
+        needsSignin: z.boolean().optional(), // its sign-in was turned down: it asks to be signed in again
+      }),
+    )
     .optional(),
   // terminal, files, browser: absent when the agent has none (the host agent); browser null while none is open
   links: z

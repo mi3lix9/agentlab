@@ -17,6 +17,7 @@ import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
 import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
 import type { KeepaliveView } from '@agentlab/core/keepalive';
+import type { QaKits } from '@agentlab/core/qa-kits';
 import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import {
@@ -362,15 +363,29 @@ export class Upstream {
         codex: { signedIn: agent === 'admin', detail: '', active: false },
         github: { signedIn: agent === 'admin', detail: 'example-admin', active: false },
       },
-      connectors: { linear: { name: 'Linear', added: true, signedIn: true } },
+      connectors: {
+        linear: {
+          name: 'Linear',
+          added: true,
+          signedIn: true,
+          ...(this.signinLost.has(agent) && { needsSignin: true }),
+        },
+      },
       onboarded: this.onboarded.has(agent),
       resources: { usedMB: 3100, limitMB: 12288, running: ['bun test'], waiting: [], paused: 0 },
       browserUp: agent === 'admin',
       t3Update: agent === 'lab' ? { installed: '0.1.10', running: '0.1.9', since: NOW - 7 * 3600 } : null,
+      t3Connect: this.t3Connect[agent] ?? null,
       toolsHeld: [],
       codeIndex: this.codeIndex[agent] ?? null,
     };
   }
+
+  // The agents whose Linear sign-in the server turned down (their summary says so).
+  signinLost = new Set<string>();
+
+  // What an agent reports of T3 Connect in its summary: nothing unless a test sets it.
+  t3Connect: Record<string, { on: boolean; allowed: boolean; revoked: number }> = {};
 
   // The code index an agent reports in its summary: none unless a test sets one (codeIndexTrouble).
   codeIndex: Record<string, CodeIndexHealth> = {};
@@ -462,6 +477,7 @@ export class Upstream {
       env: { EXAMPLE_TOKEN: { masked: 'exa…', length: 20 } },
       browserUp: agent === 'admin',
       codeMode: false,
+      claudeaiConnectors: false,
       codeIndex:
         agent === 'admin'
           ? { on: true, detail: 'Indexing is paused', paused: `${MISSING}. ${FIX}`, notIndexed: [] }
@@ -493,6 +509,22 @@ export class Upstream {
       // T3 has no environment id yet
     }
     return { db: join(userdata, 'statev2.sqlite'), environment };
+  }
+
+  // The QA kits as an agent reports them: one made, one repository without.
+  private qaKits(): QaKits {
+    const tools = [{ file: 'up.sh', what: 'Starts the app and its database' }];
+    return {
+      repos: [
+        {
+          repo: 'example/shop',
+          reviews: 12,
+          kit: { made: Date.now() - 48 * HOUR_MS, reviews: 12, upSeconds: 61, tools },
+          run: null,
+        },
+        { repo: 'example/a-repository-with-a-long-name', reviews: 0, kit: null, run: null },
+      ],
+    };
   }
 
   // The usage window pings as an agent reports them: Claude not pinged yet, Codex pinged a while ago.
@@ -546,6 +578,11 @@ export class Upstream {
       return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
     });
     serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
+    serve(app, accounts.qaKits, () => Promise.resolve(this.qaKits()));
+    serve(app, accounts.qaKitAct, (input) => {
+      did('/api/qa-kits', input);
+      return Promise.resolve({ message: 'Started.' });
+    });
     serve(app, accounts.saveKeepalive, (input) => {
       did('/api/keepalive', input);
       this.keepalive[agent] = input.enabled;

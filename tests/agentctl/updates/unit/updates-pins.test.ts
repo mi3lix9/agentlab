@@ -94,7 +94,9 @@ describe('pins', () => {
     expect(Object.keys(args)).toEqual([
       'NODE_IMAGE',
       'GIT_VERSION',
+      'GIT_SHA256',
       'TTYD_VERSION',
+      'TTYD_SHA256',
       'PCTX_VERSION',
       'PCTX_SHA256',
       'CBM_VERSION',
@@ -102,6 +104,10 @@ describe('pins', () => {
       'RTK_VERSION',
       'RTK_SHA256',
     ]);
+    expect(args['GIT_VERSION']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(args['GIT_SHA256']).toMatch(/^[0-9a-f]{64}$/);
+    expect(args['TTYD_VERSION']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(args['TTYD_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     expect(args['PCTX_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     expect(args['CBM_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     expect(args['RTK_SHA256']).toMatch(/^[0-9a-f]{64}$/);
@@ -111,6 +117,16 @@ describe('pins', () => {
     ]);
     expect(builds(h).node).toBe(OLD_NODE);
     expect(builds(h).git).toBe(VERSIONS.builds.git);
+  });
+
+  test('a git or ttyd pin an install made before checksums builds as it did, with no checksum', () => {
+    const args = pinNames.buildArgs({ ...builds(host()), git: '2.51.0', ttyd: '1.7.7' });
+    expect([args['GIT_VERSION'], args['GIT_SHA256'], args['TTYD_VERSION'], args['TTYD_SHA256']]).toEqual([
+      '2.51.0',
+      '',
+      '1.7.7',
+      '',
+    ]);
   });
 
   test('an agent image build stopped for time holds no build pins: it is rethrown, not built again', async () => {

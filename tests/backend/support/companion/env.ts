@@ -31,6 +31,8 @@ process.env['COMPANION_SECRETS'] = join(ROOT, 'secrets');
 process.env['COMPANION_DATA'] = join(ROOT, 'data');
 process.env['COMPANION_FILES'] = join(ROOT, 'files');
 process.env['COMPANION_NAME'] ||= 'Leafy';
+// An agent address that is none: a call no test fakes fails at once, where a host name waits on the machine's DNS.
+process.env['COMPANION_BRIDGE'] ||= 'none://agent';
 
 // The companion's config, made once from the environment above and registered with the features, as its start does
 // (imported after the environment is set).

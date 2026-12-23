@@ -16,7 +16,7 @@ import {
 
 test.describe('installable', () => {
   test.use({ serviceWorkers: 'allow' });
-  test('a manifest from the favicon set, and a service worker that never caches what the hub says @one-theme', async ({
+  test('a manifest from the favicon set, and a service worker that keeps nothing itself @one-theme', async ({
     page,
     request,
   }) => {
@@ -28,11 +28,54 @@ test.describe('installable', () => {
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.map((i) => i.src)).toEqual(['/favicon.svg', '/apple-touch-icon.png', '/favicon-32.png']);
     const worker = await (await request.get('/sw.js')).text();
-    expect(worker).not.toContain('caches.'); // only an offline page, made on the spot
+    expect(worker).not.toMatch(/caches\.open|\.put\(|\.addAll/); // it answers with what the app keeps, and never writes
     await page.goto('/notifications');
     await settled(page);
     await expect.poll(() => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()))).toBe(true);
     await expect(page.getByRole('switch', { name: 'Notify me here' })).toBeVisible();
+    expect(await page.evaluate(() => caches.keys())).toEqual([]); // a browser tab, not the installed app
+  });
+
+  test('the installed app opens from the device, then shows the hub’s own; a sign-in that ran out drops it @one-theme', async ({
+    page,
+    context,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { configurable: true, get: () => true });
+    });
+    const keptPage = () => page.evaluate(async () => !!(await caches.match('/kept/page')));
+    const fromDevice = page.locator('meta[name="hub-kept"]');
+    await guard(page);
+    await page.goto('/agents');
+    await settled(page);
+    await expect(fromDevice).toHaveCount(0);
+    await expect.poll(keptPage, { timeout: 15_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(async () => !!(await caches.match('/kept/answers')))).toBe(true);
+    const row = page.getByRole('main').getByText('sara').first();
+    await expect(row).toBeVisible();
+
+    // the hub answers nothing: the page and what it showed are there all the same
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let hub: 'answers' | 'asks to sign in' = 'answers';
+    await context.route(/^[^?]*\/(?:agents|api\/[^?]*)$/, async (route) => {
+      await held;
+      return hub === 'answers' ? route.continue() : route.fulfill({ status: 403, body: 'Not allowed.' });
+    });
+    await page.goto('/agents');
+    await expect(fromDevice).toHaveCount(1);
+    await expect(row).toBeVisible();
+    const fresh = page.waitForResponse((r) => new URL(r.url()).pathname === '/agents' && r.status() === 200);
+    release?.();
+    await fresh;
+    expect(await keptPage()).toBe(true);
+
+    hub = 'asks to sign in';
+    await page.goto('/agents');
+    await expect(fromDevice).toHaveCount(0); // loaded again, from the hub and its sign-in
+    expect(await page.evaluate(() => caches.keys())).toEqual([]);
   });
 });
 

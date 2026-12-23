@@ -140,6 +140,15 @@ test('every round is written down for the hub; a feed that fails leaves that too
   expect(saved.held['demo']?.version).toBe('1.1.0');
 });
 
+test("herdr's version and digest reach bash as quoted words, whatever they hold", () => {
+  const herdr = TOOLS.find((t) => t.key === 'herdr');
+  const sha = 'a1'.repeat(32);
+  expect(herdr?.install({ version: '1.2.3', digest: `sha256:${sha}` })).toBe(`install_herdr '1.2.3' '${sha}'`);
+  expect(herdr?.install({ version: '1.2.3' })).toBe("install_herdr '1.2.3' ''");
+  const hostile = herdr?.install({ version: '1.2.3', digest: "sha256:x'; touch /tmp/pwned; echo '" }) ?? '';
+  expect(hostile).toBe(`install_herdr '1.2.3' 'x'\\''; touch /tmp/pwned; echo '\\'''`);
+});
+
 test('every CLI the image ships has a feed, an installer and a check', () => {
   expect(TOOLS.map((t) => t.key)).toEqual([
     'claude',

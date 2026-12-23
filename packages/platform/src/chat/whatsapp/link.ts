@@ -17,9 +17,9 @@ export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 export const BASE = 'http://whatsapp:3000'; // GOWA, on a network only its owner process shares with it
 export const TIMEOUT_MS = 30 * SECOND_MS;
 export const ENDPOINTS: ReadonlySet<string> = new Set([
-  'GET /app/status',
-  'GET /app/login',
-  'GET /app/login-with-code',
+  'GET /devices/{device}/status',
+  'GET /devices/{device}/login',
+  'POST /devices/{device}/login/code',
   'GET /devices',
   'POST /devices',
   'GET /user/my/groups',
@@ -105,8 +105,8 @@ export class GowaLink {
     return [res.status, new Uint8Array(await res.arrayBuffer())];
   }
 
-  // One of ENDPOINTS -> its `results`; ids fill the route's {placeholders}. Throws WhatsAppError with GOWA's own message
-  // (status 0: GOWA didn't answer, or the route is not one of ENDPOINTS).
+  // One of ENDPOINTS -> its `results`; ids fill the route's {placeholders} ({device} is this connection's). Throws
+  // WhatsAppError with GOWA's own message (status 0: GOWA didn't answer, or the route is not one of ENDPOINTS).
   async call(
     method: string,
     route: string,
@@ -114,9 +114,8 @@ export class GowaLink {
   ): Promise<Json> {
     if (!ENDPOINTS.has(`${method} ${route}`))
       throw new WhatsAppError(0, `${method} ${route} is not a route the companion uses`);
-    let path = route.replace(/\{(\w+)\}/g, (_m, k: string) =>
-      encodeURIComponent(opts.ids?.[k] ?? '').replaceAll('%40', '@'),
-    );
+    const ids: Record<string, string> = { device: this.device, ...opts.ids };
+    let path = route.replace(/\{(\w+)\}/g, (_m, k: string) => encodeURIComponent(ids[k] ?? '').replaceAll('%40', '@'));
     if (opts.query)
       path += `?${new URLSearchParams(Object.entries(opts.query).map(([k, v]): [string, string] => [k, str(v)])).toString()}`;
     let data: string | FormData | undefined;
@@ -170,7 +169,9 @@ export class GowaLink {
   // GOWA serves several devices: create this one once; true when it was just created.
   async ensureDevice(): Promise<boolean> {
     const devices = await this.call('GET', '/devices');
-    const list = Array.isArray(devices) ? devices.map(rec) : [];
+    // GOWA 10 lists them under `data` (beside `pagination`); GOWA 9 answered the list itself
+    const rows = Array.isArray(devices) ? devices : rec(devices)['data'];
+    const list = Array.isArray(rows) ? rows.map(rec) : [];
     if (list.some((d) => d['id'] === this.device)) return false;
     await this.call('POST', '/devices', { body: { device_id: this.device } });
     return true;

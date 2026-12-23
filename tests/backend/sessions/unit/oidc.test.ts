@@ -265,6 +265,28 @@ describe('HTTPS sign-in', () => {
     expect(r.cookies()[0]).toContain(`${SESSION}=; Path=/; Max-Age=0`);
   });
 
+  test('a session cookie copied before the logout stops working at the logout', async () => {
+    const copied = await session();
+    const other = await session();
+    expect((await call('/', { [SESSION]: copied }, { navigate: false })).status).toBe(200);
+    await call('/_agentlab/oidc/logout', { [SESSION]: copied });
+    const again = await call('/', { [SESSION]: copied }, { navigate: false });
+    expect(again.status).toBe(401);
+    expect((await call('/', { [SESSION]: copied })).status).toBe(302);
+    // another session of the same person is another cookie
+    expect((await call('/', { [SESSION]: other }, { navigate: false })).status).toBe(200);
+  });
+
+  test('a logout with a junk or foreign cookie revokes nothing and costs nothing', async () => {
+    const good = await session();
+    const elsewhere = signingIn(folder);
+    const foreign = elsewhere.sessionCookie('sara@example.com', HUB).split(';')[0]?.split('=').slice(1).join('=') ?? '';
+    for (const value of ['', 'junk', foreign]) {
+      expect((await call('/_agentlab/oidc/logout', { [SESSION]: value })).status).toBe(302);
+    }
+    expect((await call('/', { [SESSION]: good }, { navigate: false })).status).toBe(200);
+  });
+
   test('no open redirect after a sign-in', async () => {
     for (const start of ['//evil.com/x', '/\\evil.com']) {
       const r = await signIn(start);
@@ -290,6 +312,32 @@ describe('HTTPS sign-in', () => {
     writeFileSync(join(folder, 'https-live'), 'now');
     const r = await g.http('/verify', { ...headers, 'Cf-Access-Jwt-Assertion': token() });
     expect([r.status, r.header('location')]).toEqual([308, `https://${DOMAIN}/x`]);
+  });
+
+  test('a WebSocket over TLS (wss) is checked like https, never redirected', async () => {
+    const ws = '/_agentlab/terminal/ws';
+    expect((await call(ws, {}, { proto: 'wss', navigate: false })).status).toBe(401);
+    const good = await session();
+    const signed = await call(ws, { [SESSION]: good }, { proto: 'wss', navigate: false });
+    expect(signed.status).toBe(200);
+    expect(signed.header('x-agentlab-user')).toBe('sara@example.com');
+    const foreign = await g.http('/verify', {
+      'X-Forwarded-Host': DOMAIN,
+      'X-Forwarded-Uri': ws,
+      'X-Forwarded-Proto': 'wss',
+      Origin: 'https://evil.example.com',
+      Cookie: `${SESSION}=${good}`,
+    });
+    expect(foreign.status).toBe(403);
+  });
+
+  test('a plain-http WebSocket while HTTPS is live is refused, not redirected', async () => {
+    writeFileSync(join(folder, 'https-live'), 'now');
+    const headers = { 'X-Forwarded-Host': DOMAIN, 'X-Forwarded-Uri': '/_agentlab/terminal/ws' };
+    for (const proto of ['ws', 'ws,https']) {
+      const r = await g.http('/verify', { ...headers, 'X-Forwarded-Proto': proto, 'Cf-Access-Jwt-Assertion': token() });
+      expect(r.status).toBe(403);
+    }
   });
 
   test('without its client, HTTPS is refused, not opened', async () => {

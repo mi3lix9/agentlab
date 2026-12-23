@@ -43,7 +43,7 @@ export const SCREENS = [
 
 // Only reads, a logs request and display settings may reach the server; anything else is answered here.
 const MUTATIONS =
-  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|channels(\/[\w-]+\/[\w-]+)?$|companions\/[\w-]+\/(restart|remove|settings|ask|stop|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|inbox\/snooze|jobs\/(act|bulk|schedule)|manage\/(add|address|disks|remove|resize)|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke|restart|nudges\/\w+|companions(\/[\w-]+)?|watches\/(start|act))$|agents\/[\w-]+\/accounts\/(act|env\/))/;
+  /\/api\/(services\/restart|config\/deploy|storage\/|cleanup\/|secrets\/(save|create|delete|restore)|channels(\/[\w-]+\/[\w-]+)?$|companions\/[\w-]+\/(restart|remove|settings|ask|stop|decide|undo|change|poll|pulls|review|secret|home|pause|connect|disconnect|test|whatsapp-link|whatsapp-allow|whatsapp-deny|notice|rule|rule-delete|rule-move|instructions|feature)$|inbox\/snooze|jobs\/(act|bulk|schedule)|manage\/(add|address|disks|remove|resize)|notify\/|agents\/[\w-]+\/(pair|onboarding\/finish|devices\/revoke|restart|qa-kits|nudges\/\w+|companions(\/[\w-]+)?|watches\/(start|act))$|agents\/[\w-]+\/accounts\/(act|env\/))/;
 
 export const shots = process.env.SHOTS;
 
@@ -58,6 +58,15 @@ export async function guard(page: Page) {
       : route.fulfill({ json: { ok: true, message: '(test) not sent' } }),
   );
   return errors;
+}
+
+/** The page asks the hub for every answer, as after its first look: a test that answers a read itself needs it, since
+ * the hub sends the first ones inside the page. */
+export async function asksAll(page: Page) {
+  // before the app's script runs, which the browser holds until the document is read
+  await page.addInitScript(() => {
+    document.addEventListener('readystatechange', () => document.querySelector('#hub-first')?.remove());
+  });
 }
 
 export async function settled(page: Page) {
@@ -94,6 +103,7 @@ const HOST_CHAT = 'http://127.0.0.1:7181/';
 
 /** An admin's hub as on a homelab host: the host agent beside the container agents, added to the hub's own answers. */
 export async function withHostAgent(page: Page, state: 'online' | 'offline' = 'online') {
+  await asksAll(page);
   const online = state === 'online';
   const card = {
     name: 'host',

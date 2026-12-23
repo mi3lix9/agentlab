@@ -1,0 +1,37 @@
+diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
+index 04c47e1b..5c43188f 100644
+--- a/apps/web/vite.config.ts
++++ b/apps/web/vite.config.ts
+@@ -17,6 +17,7 @@ import { cliTestFiles } from "../../scripts/lib/cli-test-files";
+ import { loadRepoEnv } from "../../scripts/lib/public-config";
+ import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
+ import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
++import { agentlabStartupGroup } from "./vite/agentlabStartup";
+ import { desktopFrontendPlugin } from "./vite/desktopFrontend";
+ import { tailwindPlugins } from "./vite/tailwind";
+ import { warmBundledDevPlugin } from "./vite/warmBundledDev";
+@@ -407,6 +408,8 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
+   .filter((entry) => entry.length > 0);
+ const allowedHosts = [".ts.net", ...configuredAllowedHosts];
+ 
++const agentlabStartup = agentlabStartupGroup();
++
+ export default defineConfig(({ command, mode }) => {
+   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
+   // manifest version. Only a production build is paired with a packed server.
+@@ -424,6 +427,7 @@ export default defineConfig(({ command, mode }) => {
+       bootstrapTitlePlugin(),
+       devCompressionPlugin(),
+       desktopFrontendPlugin(),
++      agentlabStartup.plugin,
+       chunkCycleGuardPlugin(),
+       dropUnreferencedAssetsPlugin(),
+       wholeCjkFontsOnlyPlugin(),
+@@ -551,6 +555,7 @@ export default defineConfig(({ command, mode }) => {
+       rolldownOptions: {
+         input: ["index.html", "epub-preview.html"],
+         output: {
++          codeSplitting: { groups: [agentlabStartup.group] },
+           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
+           assetFileNames: (asset) =>
+             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))

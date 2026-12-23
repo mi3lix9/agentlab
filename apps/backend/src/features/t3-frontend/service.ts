@@ -2,12 +2,13 @@
 // the desktop pinned (utils/protocol.ts says how). Builds are the host's work (build.service.ts); this only serves.
 import { ListenError } from '@agentlab/platform/io/errors';
 import { Context, Effect, Layer, type Scope } from 'effect';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { KeyUnreadable } from './errors.ts';
 import { fileIn } from './utils/assets.ts';
+import { encodingsOf, SUFFIX, type Encoding, type Served } from './utils/files.ts';
 import { readHub, type HubRead } from './utils/hub-read.ts';
-import { HEARTBEAT_MS, identityOf, newKeyPem, watchHeaders, type Identity } from './utils/protocol.ts';
+import { HEARTBEAT_MS, identityOf, newKeyPem, sha256Hex, watchHeaders, type Identity } from './utils/protocol.ts';
 import {
   challengeOf,
   configReply,
@@ -79,12 +80,19 @@ export class T3FrontendService extends Context.Service<T3FrontendService, Fronte
           return undefined;
         }
       };
-      const read = (path: string | undefined): Uint8Array | undefined => {
-        try {
-          return path ? readFileSync(path) : undefined;
-        } catch {
-          return undefined; // a folder or a file that is not there
-        }
+      // The build's files as they were sent: the desktop reads every one at each of its starts, with no cache of its own.
+      let kept = { folder: '', sent: new Map<string, Served>() };
+      const read = (folder: string, path: string, takes: readonly Encoding[]): Served | undefined => {
+        if (kept.folder !== folder) kept = { folder, sent: new Map() };
+        const { sent } = kept;
+        const encoding = takes.find((e) => sent.has(path + SUFFIX[e]) || existsSync(path + SUFFIX[e])) ?? '';
+        const found = sent.get(path + SUFFIX[encoding]);
+        if (found) return found;
+        if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
+        const body = readFileSync(path + SUFFIX[encoding]);
+        const served = { body, digest: sha256Hex(encoding ? readFileSync(path) : body), encoding };
+        sent.set(path + SUFFIX[encoding], served);
+        return served;
       };
 
       const watch = (challenge: string): Response => {
@@ -133,9 +141,10 @@ export class T3FrontendService extends Context.Service<T3FrontendService, Fronte
         if (want.kind === 'hub') return hubReply(signing, want.target, request.headers);
         const folder = build();
         if (!folder) return answer(textReply(signing, 503, NOT_BUILT));
+        const takes = encodingsOf(request.headers.get('accept-encoding'));
         const file = fileIn(folder, want.pathname);
-        const page = read(join(folder, 'index.html'));
-        const found = file && file !== folder ? read(file) : undefined;
+        const page = read(folder, join(folder, 'index.html'), takes);
+        const found = file ? read(folder, file, takes) : undefined;
         return answer(fileReply(signing, want.pathname, found, page));
       };
 

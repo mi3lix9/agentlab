@@ -16,9 +16,12 @@ import {
   endedBatches,
   entryOfTask,
   keepEnded,
+  PAUSED_WHY,
+  superseded,
   threadOf,
   verdictOf,
 } from './batch.ts';
+import { handOn, REPLACED, REPLACED_BY } from './replace.ts';
 import { show, statusLine } from './card.ts';
 import { COMP, keyOf, log, machine, prompts, reviewOf, save, send, state, taskOf, tasksIn } from './host.ts';
 import { transition } from './lifecycle.ts';
@@ -56,13 +59,26 @@ export async function finish(
   by = 'system',
 ): Promise<void> {
   if (!e.state) transition(e, 'reviewing', { note: 'run again from its thread' }); // a re-run from the thread after its batch ended: its own entry
-  transition(e, verdict, { actor: by, note: detail, link: link || e.url });
+  const replaced = verdict === 'stopped' && Boolean(e.replaced_by);
+  if (replaced) [detail, by] = [REPLACED, REPLACED_BY];
+  else delete e.replaced_by; // it ended on its own
+  transition(e, verdict, { actor: by, note: detail, link: link || e.url, replaced });
   Object.assign(e, { detail, link: link || e.url, ended: now() });
   const t = taskOf(e.task ?? '');
   if (verdict !== 'asked' && t?.thread) {
     // its checkouts go now (a question keeps them)
     const res = await t3.release(t.thread);
     if (!res.ok) log.warn('worktree release failed:', e.id, t3.replyText(res));
+  }
+  if (replaced && t) t.closed = `Replaced: ${REPLACED}`;
+  const next = replaced ? await handOn(e) : null;
+  // the newer review may have ended already: those moved to it hear that end
+  if (next && verdictOf(next.to)) {
+    for (const a of next.moved) {
+      a.told = next.to.state;
+      await chat.react(a.channel, a.ts, 'eyes', true);
+      await tellAsker(next.to, a);
+    }
   }
   const asked = e.asked;
   delete e.asked;
@@ -81,15 +97,18 @@ export async function finish(
   if (where === null && b) {
     await show(b);
     // a live batch of one says it in its done message; an ended batch's wrap-up is already out
-    if ((b.prs ?? []).length > 1 || b !== batch()) where = [b.channel ?? '', threadOf(b)];
+    if (standingOf(b).length > 1 || b !== batch()) where = [b.channel ?? '', threadOf(b)];
   }
-  if (where && verdict !== 'asked') {
-    // a question is its own message
-    const [title, md, note] = endedLine(e, b?.prs ?? []);
+  if (where && verdict !== 'asked' && !replaced) {
+    // a question is its own message, and a replaced review's end is the newer one's to tell
+    const [title, md, note] = endedLine(e, b ? standingOf(b) : []);
     await tell(where[0], where[1], null, title, md, note, keyOfEntry(e));
   }
   save();
 }
+
+// The batch's reviews that were not replaced by a newer one.
+const standingOf = (b: ReviewBatch): ReviewEntry[] => (b.prs ?? []).filter((e) => !superseded(e));
 
 // The colleague who asked hears how it ended, in their thread; what went wrong stays with the owner.
 async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
@@ -240,6 +259,7 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   delete e.detail;
   delete e.link;
   delete e.ended;
+  delete e.replaced_by;
   if (was === 'asked') return; // the owner answered its question: the run goes on as before
   const [repo = '', number = ''] = (e.id ?? '').split('#');
   const [title, md] = backOnIt(e, e.url || prUrl({ repo, number: Number(number) }));
@@ -250,8 +270,6 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   COMP.event('started', `Back on the review of ${e.id}`, { task: e.task ?? '', detail: 'it runs again in T3' });
   save();
 }
-
-const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = { limit: 'limit', signin: 'sign_in', slot: 'slot' };
 
 // Follow batch b's reviews: reopen the ones that run again, keep the running ones' states current, and end the ones
 // whose chat stopped; true when the card changed.
@@ -328,6 +346,6 @@ export async function followEnded(): Promise<void> {
 
 // The batch's one notifying end: top level in the DM for the hub, in the asking thread for a chat.
 export async function wrapUp(b: ReviewBatch): Promise<void> {
-  const [title, md] = wrapUpOf(b.prs ?? []);
+  const [title, md] = wrapUpOf(standingOf(b));
   await tell(b.channel ?? '', b.thread ?? null, null, title, md);
 }

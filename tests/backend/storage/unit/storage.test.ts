@@ -84,6 +84,18 @@ test('a finished cleanup makes the breakdown stale', () => {
   expect(storage.cleanedSince(host, Date.now() + SECOND_MS)).toBe(false);
 });
 
+test('the breakdown waits while the server is busy, but not for more than a day', () => {
+  const busy = { load: 20, cores: 6 };
+  const quiet = { load: 2, cores: 6 };
+  const old = { age: 4 * HOUR_MS, cleaned: false };
+  expect(storage.scanDue(old, quiet)).toBe(true);
+  expect(storage.scanDue(old, busy)).toBe(false);
+  expect(storage.scanDue({ age: MINUTE_MS, cleaned: true }, quiet)).toBe(true);
+  expect(storage.scanDue({ age: MINUTE_MS, cleaned: true }, busy)).toBe(false);
+  expect(storage.scanDue({ age: MINUTE_MS, cleaned: false }, quiet)).toBe(false);
+  expect(storage.scanDue({ age: 25 * HOUR_MS, cleaned: false }, busy)).toBe(true);
+});
+
 test('breakdown rows from du', () => {
   const du = '300000000\t/p/sara/workspace\n5000\t/p/sara/tmp\n900000000\t/p/sara';
   const rows = storage.breakdown(du, 'sara', '/p/sara');

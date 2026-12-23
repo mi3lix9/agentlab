@@ -19,7 +19,7 @@ agentctl agent add <id> <email> | remove <id> [--keep-data] [--yes] | list
 agentctl companion create <agent> <name> [--display-name X] | remove <agent|-> <name>
 agentctl channel add <id> --app A --owner P | remove | list | attach <id> <companion> | detach | pause | resume | restart
 agentctl cloudflare setup [--dry-run]
-agentctl backup run | list | restore <date> <agent> [--yes]
+agentctl backup run | list | restore <date> <agent> [--yes] [--identity FILE]
 agentctl images build [NAME ...] | pull [NAME ...]
 agentctl storage | disk | update [--resume] | status
 agentctl host-agent pair [--label L]    a one-time T3 pairing link for the host agent ([host_agent]; the hub has a button)
@@ -52,6 +52,15 @@ before it and any a running service still loaded (`releases/.inuse`; never pruni
 `apps/agentctl/src/main.ts` from `current`. Building needs root, through sudo like any host-changing command. Every
 host program (the watcher, the throttle broker, the disks unit, the host agent's Accounts app) runs from
 `releases/current`, so a checkout's working tree never runs as root.
+
+Run through sudo (root with `SUDO_UID` set), the launcher first checks that the checkout, the config, the releases and
+Bun folders and the package cache belong to root alone, so a user whose sudo rule names only the launcher
+(`<user> ALL=(root) NOPASSWD: <checkout>/cli/agentctl *`) can't run their own `--config` or code as root; a caller with
+full sudo is not held to it. Its git calls on the checkout name only that folder as safe, so a user who is not root can
+read the root-owned checkout (`agentctl status`, `update --dry-run`). Keep sudo's default `env_reset` for such a rule
+(no `env_keep` or `SETENV` for agentctl): `AGENTLAB_*` variables steer what agentctl runs as root. For a caller it limits,
+the launcher sets `AGENTLAB_SUDO_LIMITED=1`, and agentctl holds the folders a command names (`disk remove --archive`,
+`host-agent setup --root`) to the same rule.
 
 Run with `python3` (the last Python `agentctl update` re-executes itself that way after its pull), the launcher hands
 over to `sh`, so that update carries on into this one: the rest of the run (images, `apply`, which installs the new

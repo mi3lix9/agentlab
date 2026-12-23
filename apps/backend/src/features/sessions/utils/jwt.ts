@@ -46,6 +46,24 @@ export interface Expect {
   required: string[]; // claims that must be present
 }
 
+const CLAIMS: Record<string, string> = {
+  aud: 'wrong audience',
+  iss: 'wrong issuer',
+  nbf: 'not valid yet',
+  exp: 'expired',
+};
+
+// What the log says about a token jose refused: its bad signature, expiry or claim by name, else jose's own code.
+function whyInvalid(error: unknown): string {
+  if (!(error instanceof Error) || !('code' in error)) return 'invalid token';
+  if (error.code === 'ERR_JWS_SIGNATURE_VERIFICATION_FAILED') return 'bad signature';
+  if (error.code === 'ERR_JWT_EXPIRED') return 'expired';
+  if (error.code === 'ERR_JWT_CLAIM_VALIDATION_FAILED' && 'claim' in error) {
+    return CLAIMS[String(error.claim)] ?? `invalid ${String(error.claim)} claim`;
+  }
+  return String(error.code);
+}
+
 export async function claims(token: string, key: KeyObject, expect: Expect): Promise<JWTPayload> {
   let payload: JWTPayload;
   try {
@@ -57,7 +75,7 @@ export async function claims(token: string, key: KeyObject, expect: Expect): Pro
       requiredClaims: expect.required,
     }));
   } catch (error) {
-    throw new TokenError({ why: error instanceof Error && 'code' in error ? String(error.code) : 'invalid token' });
+    throw new TokenError({ why: whyInvalid(error) });
   }
   if (typeof payload.iat !== 'number' || payload.iat > Date.now() / 1000 + LEEWAY)
     throw new TokenError({ why: 'issued in the future' });

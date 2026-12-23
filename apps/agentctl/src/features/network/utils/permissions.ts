@@ -56,6 +56,7 @@ export function refused(e: ApiError, what: string): Needs | null {
 export function permissionFor(text: string): PermissionKey | '' {
   const areas: [string, PermissionKey][] = [
     ['/zerotrust/routes', 'routes'],
+    ['/teamnet/routes', 'routes'],
     ['/cfd_tunnel', 'tunnels'],
     ['/dns_records', 'dns'],
     ['/access/organizations', 'org'],

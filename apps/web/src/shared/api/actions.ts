@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '@/shared/utils/decision';
-import { api, post } from './client';
+import { api, post, postWord } from './client';
 import type { Companion, Decision } from '@agentlab/core/hub-companions';
 import { errorText } from '@agentlab/core/text-rules';
 import type { Overview } from '@agentlab/core/hub';
@@ -292,6 +292,19 @@ export function usePost() {
   return useCallback(
     async (url: string, body: Record<string, unknown> = {}) => {
       const said = await post(url, body);
+      void qc.invalidateQueries();
+      return said;
+    },
+    [qc],
+  );
+}
+
+/** As `usePost`, for an action whose word is a refusal when it has one: resolves to it, '' when it said none. */
+export function usePostWord() {
+  const qc = useQueryClient();
+  return useCallback(
+    async (url: string, body: Record<string, unknown> = {}) => {
+      const said = await postWord(url, body);
       void qc.invalidateQueries();
       return said;
     },

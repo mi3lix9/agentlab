@@ -6,6 +6,7 @@
 import { Tool } from './docket-model.ts';
 import { KeepaliveSave, KeepaliveView } from './keepalive.ts';
 import { ModelSettings, ModelsView } from './models.ts';
+import { QaKitAct, QaKits } from './qa-kits.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 import { fromWireSeconds, fromWireSecondsOrNull } from './wire-time.ts';
@@ -30,7 +31,7 @@ export const Flow = z.object({
 export type Flow = z.infer<typeof Flow>;
 
 export const LoginState = z.object({
-  active: z.boolean(),
+  active: z.boolean(), // under way: its session is open and has not finished (a finished one only shows its result)
   url: z.string(),
   finished: z.boolean(),
   ok: z.boolean(),
@@ -45,6 +46,7 @@ export const Connector = z.object({
   added: z.boolean(),
   custom: z.boolean(),
   ready: z.boolean(),
+  needsSignin: z.boolean().optional(), // it was signed in and the server turned the sign-in down: sign in again
   flow: LoginState.optional(), // while it is added
   token: z.boolean().optional(), // called with a token the owner gave, so no sign-in
   offline: z.boolean().optional(), // a token one whose address answers nothing (the computer is off, the tunnel stopped)
@@ -114,6 +116,7 @@ export const Page = z.object({
   env: z.record(z.string(), Masked),
   browserUp: z.boolean(),
   codeMode: z.boolean(),
+  claudeaiConnectors: z.boolean(), // Claude Code lists the owner's claude.ai account connectors
   // detail: what the index is doing; notIndexed: the repositories whose build failed, and why
   codeIndex: z.object({
     on: z.boolean(),
@@ -143,7 +146,10 @@ export const Summary = z.object({
   agent: z.string(),
   owner: z.string(),
   accounts: z.record(z.string(), z.object({ signedIn: z.boolean(), detail: z.string(), active: z.boolean() })),
-  connectors: z.record(z.string(), z.object({ name: z.string(), added: z.boolean(), signedIn: z.boolean() })),
+  connectors: z.record(
+    z.string(),
+    z.object({ name: z.string(), added: z.boolean(), signedIn: z.boolean(), needsSignin: z.boolean().optional() }),
+  ),
   onboarded: z.boolean(),
   resources: z.object({
     usedMB: z.number().nullable(),
@@ -154,6 +160,9 @@ export const Summary = z.object({
   }),
   browserUp: z.boolean(),
   t3Update: z.object({ installed: z.string(), running: z.string(), since: z.number() }).nullable(),
+  // T3 Connect (T3's cloud relay, which skips the gate): on now, whether the cluster allows it, and how many of its
+  // devices were revoked; null before the agent's watch reported (default: an agent on an image from before it)
+  t3Connect: z.object({ on: z.boolean(), allowed: z.boolean(), revoked: z.number().int() }).nullable().default(null),
   // its CLIs' updates that failed their check and were rolled back (default: an agent on an image from before them)
   toolsHeld: z
     .array(
@@ -296,6 +305,9 @@ export const accounts = {
     output: z.union([Flow, LoginState]),
   }),
   summary: call({ method: 'GET', path: '/api/summary', input: z.object({}), output: Summary }),
+  // the owner's repositories with their QA kits, and Make or Stop on one (message: '' when done, else why not)
+  qaKits: call({ method: 'GET', path: '/api/qa-kits', input: z.object({}), output: QaKits }),
+  qaKitAct: call({ method: 'POST', path: '/api/qa-kits', input: QaKitAct, output: Message }),
   onboarding: call({ method: 'GET', path: '/api/onboarding', input: z.object({}), output: Onboarding }),
   // 409 until an AI sign-in is there
   finishOnboarding: call({ method: 'POST', path: '/api/onboarding/finish', input: z.object({}), output: Onboarding }),

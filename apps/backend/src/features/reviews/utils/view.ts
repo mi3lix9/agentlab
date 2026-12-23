@@ -9,7 +9,17 @@ import type { HeadFacts } from '@/features/conversations/index.ts';
 import { short as clip } from '@/core/utils/text.ts';
 import { waitWords, type WaitWhy } from '@/features/reviews/review.machine.ts';
 import type { Review, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
-import { askerName, askers, batch, stackLabel, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
+import {
+  askerName,
+  askers,
+  batch,
+  stackLabel,
+  stacksNow,
+  superseded,
+  VERDICTS,
+  verdictOf,
+  type Verdict,
+} from './batch.ts';
 import { OFF } from './gate.ts';
 import { config, head, taskOf } from './host.ts';
 import type { JobState } from './queue.ts';
@@ -29,6 +39,7 @@ export type Look =
   | 'changes'
   | 'failed'
   | 'stopped'
+  | 'replaced'
   | 'approved';
 const LOOK: Readonly<Record<Look, readonly [string, string]>> = {
   waiting: [':raised_hand:', 'waiting for you'],
@@ -41,6 +52,7 @@ const LOOK: Readonly<Record<Look, readonly [string, string]>> = {
   changes: [':octagonal_sign:', 'changes requested'],
   failed: [':x:', 'failed'],
   stopped: [':black_square_for_stop:', 'stopped'],
+  replaced: [':fast_forward:', 'replaced: newer commits were pushed'],
   approved: [':white_check_mark:', 'approved'],
 };
 const LOOK_ORDER = Object.keys(LOOK) as Look[];
@@ -65,6 +77,7 @@ export function look(e: ReviewEntry): Look {
   if (s === 'waiting') return WAIT_LOOK[e.wait?.why ?? 'other'];
   if (s === 'requested') return 'queued';
   if (s === 'handed' || s === 'publishing') return 'reviewing';
+  if (superseded(e)) return 'replaced';
   return s === 'asked' ? 'waiting' : s;
 }
 
@@ -74,19 +87,31 @@ export function waitLine(why: WaitWhy, until?: number): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
-// What an entry says of itself in a few words, the one phrase the card line, the hub's row and the status line take their
+// What a running review says once its code findings are posted, and only QA is left.
+function codeDone(e: ReviewEntry): string {
+  const summary = taskOf(e.task ?? '')?.review?.early?.summary;
+  return summary ? `code review done: ${summary} · QA is running` : '';
+}
+
+// What an entry says of itself in a few words, the one phrase the hub's row and the status line take their
 // wait wording from: the usage limit and the sign-in name what holds it (and until when), the other waits read as the machine
 // words them, and the rest is the card's label.
 export function reads(e: ReviewEntry): string {
   const st = look(e);
   if (st === 'limited') return waitWords('limit', e.wait?.until);
   if (st === 'signedout') return waitWords('sign_in');
+  const base = LOOK[st][1];
+  if (st === 'reviewing') return codeDone(e) || base;
+  return [base, tally(e)].filter(Boolean).join(' · ');
+}
+
+// What a review that ended found, in a few words.
+function tally(e: ReviewEntry): string {
+  const st = look(e);
   const c = e.counts ?? NO_COUNTS;
   const blocking = c.blocking + c.open_blocking;
-  const base = LOOK[st][1];
-  if (st === 'changes' && blocking) return `${base} · ${blocking} blocking`;
-  if (st === 'approved' && c.findings + c.open) return `${base} · ${plural(c.findings + c.open, 'finding')}`;
-  return base;
+  if (st === 'changes' && blocking) return `${blocking} blocking`;
+  return st === 'approved' && c.findings + c.open ? plural(c.findings + c.open, 'finding') : '';
 }
 
 // What the hub's row says of a review not started yet, capital first: why it waits, else that it is starting. `slotFree`:
@@ -119,7 +144,9 @@ export function standing(e: ReviewEntry, job: JobState | null = null): Standing 
   if (st === 'reviewing') {
     const bits = ['Reviewing', ...(e.began ? [`started ${say(e.began, 'near')}`] : [])];
     const n = taskOf(e.task ?? '')?.workers_said ?? 0;
-    if (n) bits.push(`${plural(n, 'reviewer')} on it`);
+    const done = codeDone(e);
+    if (done) bits.push(done);
+    else if (n) bits.push(`${plural(n, 'reviewer')} on it`);
     return { phase: 'drafting', status: { detail: bits.join(' · ') } };
   }
   if (st === 'waiting') {
@@ -133,6 +160,9 @@ export function standing(e: ReviewEntry, job: JobState | null = null): Standing 
   const at = say(e.ended ?? null, 'near');
   if (st === 'failed') return { phase: 'failed', status: { at } };
   if (st === 'stopped') return { phase: 'done', status: { at, ended: 'stopped' } };
+  if (st === 'replaced') {
+    return { phase: 'done', status: { at, detail: 'Newer commits were pushed', mark: LOOK.replaced[0] } };
+  }
   const [mark, label] = VERDICTS[st as Verdict];
   return { phase: 'done', status: { at, detail: label, mark } };
 }
@@ -144,16 +174,27 @@ export function statusNote(e: ReviewEntry, job: JobState | null): string {
 
 export const NO_COUNTS: Counts = { findings: 0, blocking: 0, open: 0, open_blocking: 0, qa: '' };
 
-// One PR's short line on the card; the details are in its reply in the thread.
+const KIND = /^[a-z]+(?:\([^)]*\))?!?:\s*/i; // a title's "feat(api): "
+
+// One PR's short line under its group on the card; the details are in its reply in the thread.
 export function line(e: ReviewEntry): string {
-  const [icon] = LOOK[look(e)];
-  const label = reads(e);
   const pr = `[#${(e.id ?? '').split('#').at(-1)}](${e.link || e.url})`;
   const names = askers(e)
     .map((a) => askerName(a))
     .join(', ');
-  const asker = names ? ` · for ${names}` : '';
-  return `${icon} ${pr}${e.title ? ` ${clip(e.title, 40)}` : ''} · ${label}${asker}`;
+  const title = clip((e.title ?? '').replace(KIND, ''), 40);
+  const told = look(e) === 'reviewing' ? codeDone(e) : tally(e);
+  return `- ${[`${pr} ${title}`.trim(), told, names ? `for ${names}` : ''].filter(Boolean).join(' · ')}`;
+}
+
+// The card's reviews, those in the same state together under its name.
+function groups(prs: readonly ReviewEntry[]): string[] {
+  return LOOK_ORDER.flatMap((l) => {
+    const those = prs.filter((e) => look(e) === l);
+    const [icon, label] = LOOK[l];
+    if (!those.length) return [];
+    return [[`${icon} **${label.charAt(0).toUpperCase()}${label.slice(1)}**`, ...those.map(line)].join('\n')];
+  });
 }
 
 // When the paused reviews can go on: the latest reset time any of them gave, or null.
@@ -173,7 +214,8 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
   const prs = b.prs ?? [];
   const stacks = b === batch() ? stacksNow() : []; // the stacks under review belong to the live batch
   const done = prs.every((e) => verdictOf(e)) && !stacks.length;
-  const title = `${done ? 'Reviewed' : 'Reviewing'} ${plural(prs.length, 'pull request')}`;
+  const pulls = prs.filter((e) => !superseded(e)).length;
+  const title = `${done ? 'Reviewed' : 'Reviewing'} ${plural(pulls, 'pull request')}`;
   const n = new Map<Look, number>();
   for (const e of prs) n.set(look(e), (n.get(look(e)) ?? 0) + 1);
   const count = (l: Look): number => n.get(l) ?? 0;
@@ -189,10 +231,10 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
     ['queued', count('queued')],
     ['failed', count('failed')],
     ['stopped', count('stopped')],
+    ['replaced', count('replaced')],
   ];
   const bits = parts.filter(([, c]) => c).map(([label, c]) => `${c} ${label}`);
-  const ordered = [...prs].sort((x, y) => LOOK_ORDER.indexOf(look(x)) - LOOK_ORDER.indexOf(look(y)));
-  const summary = [...ordered.map(line), ...stacks.map(stackLine)].join('\n');
+  const summary = [...groups(prs), ...stacks.map(stackLine)].join('\n\n');
   let phase: Standing['phase'] = 'drafting';
   let status: Standing['status'] = {};
   let hint = '';

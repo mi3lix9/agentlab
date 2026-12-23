@@ -8,7 +8,7 @@ export { control, ownsPulls, type Controlled } from './control.ts';
 export { isPaused } from './pause.ts';
 export { cardOf, line, statusNote } from './view.ts';
 export { tellAuthor } from './posted.ts';
-export { handOver, publishReview, trim } from './publish.ts';
+export { handCode, handOver, publishReview, trim } from './publish.ts';
 export { heartbeat, PULLS_EVERY_MS, pruneTick, refresh, refreshPulls, rows } from './list.ts';
 export { app, headOf, latest, now } from './lookup.ts';
 export { migrateQueued } from './migrate.ts';

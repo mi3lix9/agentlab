@@ -1,4 +1,4 @@
-// runs.db's watches with what hangs on them (claims, checks, hits, notices, sign-ins, what the owner approved) and the
+// runs.db's watches with what hangs on them (claims, checks, hits, notices, what the owner approved) and the
 // handovers a fix's review asks for: queries only, as rows. The rules (the machines that move a watch, a claim, a fix)
 // are utils/store.ts's, which reads and writes through the plain `store` here; the routes read through the Effects.
 import { and, desc, eq, isNull, lt, ne } from 'drizzle-orm';
@@ -16,7 +16,6 @@ import {
   watchNotices,
   watchReads,
   watchRepos,
-  watchSignins,
   watchTools,
 } from './schema.ts';
 import type { RepoConfig } from './utils/spec.ts';
@@ -31,8 +30,6 @@ export type ClaimRow = typeof watchClaims.$inferSelect;
 export type NewClaim = typeof watchClaims.$inferInsert;
 export type HitRow = typeof watchHits.$inferSelect;
 export type NewHit = typeof watchHits.$inferInsert;
-export type SigninRow = typeof watchSignins.$inferSelect;
-export type NewSignin = typeof watchSignins.$inferInsert;
 export type NoticeRow = typeof watchNotices.$inferSelect;
 export type NewNotice = typeof watchNotices.$inferInsert;
 export type ToolRow = typeof watchTools.$inferSelect;
@@ -81,9 +78,6 @@ export interface WatchStore {
   // false when the hit was there already
   addHit: (values: NewHit) => boolean;
   setHit: (id: string, set: Partial<HitRow>) => void;
-  signin: (server: string) => SigninRow | undefined;
-  saveSignin: (values: NewSignin) => void;
-  signins: () => SigninRow[];
   addNotice: (values: NewNotice) => void;
   // the notices no companion posted yet, oldest first
   notices: () => NoticeRow[];
@@ -176,11 +170,6 @@ export class WatchesRepository extends Context.Service<
       setHit: (id, set) => {
         db.update(watchHits).set(set).where(eq(watchHits.id, id)).run();
       },
-      signin: (server) => db.select().from(watchSignins).where(eq(watchSignins.server, server)).get(),
-      saveSignin: (values) => {
-        db.insert(watchSignins).values(values).onConflictDoUpdate({ target: watchSignins.server, set: values }).run();
-      },
-      signins: () => db.select().from(watchSignins).all(),
       addNotice: (values) => {
         db.insert(watchNotices).values(values).run();
       },

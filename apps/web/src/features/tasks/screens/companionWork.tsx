@@ -1,7 +1,7 @@
 import { useDeferredValue, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { openOutside } from '@/shared/api/embed';
-import { useCompanionTasks } from '@/shared/api/queries';
+import { useCompanionSent, useCompanionTasks } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import type {
   Channel,
@@ -533,12 +533,14 @@ function sentActions(m: SentMessage, d: Companion, app: string, go: (to: string)
 
 /** Everything the companion sent to people and channels, by day: who or where, what produced it, and the exact text a tap away. */
 export function Sent({ d }: { d: Companion }) {
-  const all = d.delivered ?? [];
+  const read = useCompanionSent(d.name);
+  const all = read.data?.messages ?? [];
   const app = chatApp(d.app);
   const navigate = useNavigate();
   const [from, setFrom] = useState<SentFrom>('all');
   const [to, setTo] = useState<SentTo>('all');
   const [count, setCount] = useState(30);
+  if (!read.data) return <SkeletonRows count={6} />;
   const scope = sentFrom(all, from);
   const events = to === 'all' ? scope : scope.filter((e) => sentTo(e) === to);
   const days: [string, SentMessage[]][] = [];
@@ -763,7 +765,7 @@ export function historyKinds(d: Companion) {
   return [
     { value: 'history', label: 'Tasks', count: d.taskCount },
     ...(d.caseCounts.all ? [{ value: 'cases', label: 'Cases', count: d.caseCounts.you || d.caseCounts.all }] : []),
-    ...(d.delivered ? [{ value: 'sent', label: 'Sent', count: sentFrom(d.delivered, 'all').length }] : []),
+    ...(d.sentCount === undefined ? [] : [{ value: 'sent', label: 'Sent', count: d.sentCount }]),
     ...(d.polls?.length ? [{ value: 'polls', label: 'Polls', count: d.polls.filter((p) => p.open).length }] : []),
   ];
 }

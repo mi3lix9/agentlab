@@ -1,5 +1,6 @@
 // The Secrets page and the changes to a secret.
 import { asString as str } from '@agentlab/platform/utils/json';
+import { Effect } from 'effect';
 import { Refusal } from '@/core/answer.ts';
 import { HubForbidden, mineSecret, type Json, type View, type ViewServices } from '@/features/display/index.ts';
 import type { SecretRow } from './types.ts';
@@ -8,6 +9,25 @@ import type { SecretRow } from './types.ts';
 export function ownSecret(v: View, name: string): string {
   if (!mineSecret(v.ctx, name)) throw new HubForbidden({ message: 'not yours' });
   return name;
+}
+
+// Writes down that this person read a secret's value (the name, never the value). A log that cannot be written refuses
+// the read: nothing is shown that was not recorded.
+export function noteRead(v: View, name: string): Effect.Effect<void, Refusal> {
+  const event = {
+    service: 'hub',
+    action: 'secret.read',
+    who: v.ctx.viewer.email,
+    target: name,
+    from: v.from,
+    host: v.ctx.host,
+  } as const;
+  return (v.services.audit?.record(event) ?? Effect.void).pipe(
+    Effect.mapError((error) => {
+      v.services.log.error(`admin audit log: ${error.message}`);
+      return new Refusal('The audit log cannot be written, so the value is not shown.');
+    }),
+  );
 }
 
 export function effect(s: SecretRow): string {
@@ -59,7 +79,7 @@ export function secret(h: ViewServices, what: string, b: Json): string {
   }
   if (what === 'delete') {
     h.secrets.delete(name);
-    return `${name} deleted (a copy stays in its versions).`;
+    return `${name} deleted, with its versions.`;
   }
   if (typeof b['version'] !== 'string') throw new Refusal('Which version?');
   h.secrets.restore(name, b['version']);

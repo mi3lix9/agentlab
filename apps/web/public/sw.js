@@ -1,5 +1,6 @@
-// The hub's service worker: an offline page when the hub can't be reached, and its notifications. It never caches the
-// API (what waits on you is always asked fresh) nor the app itself (the hub sends that with its own cache rules).
+// The hub's service worker: the installed app's page and scripts, when this device keeps them (src/shared/api/kept.ts
+// puts them there, checks them with the hub at every open and drops them), an offline page when the hub can't be
+// reached, and its notifications. It keeps nothing itself, and never answers for the API.
 const OFFLINE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Agents</title><body style="font:16px -apple-system,system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;
 margin:0;padding:16px;text-align:center;color-scheme:light dark"><div><h1 style="font-size:22px">The hub can't be reached</h1>
@@ -8,13 +9,32 @@ Try again</button></div><script>addEventListener('online',()=>location.reload())
 
 // a changed worker takes over at once and reloads nothing: only a new app build does (src/lib/newVersion.ts)
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('activate', (e) =>
+  e.waitUntil(Promise.all([self.clients.claim(), self.registration.navigationPreload?.enable()])),
+);
 
-// a page load that fails gets the offline page; everything else goes straight to the network
+// what the hub or its sign-in answers itself, never a page of the app
+const NOT_A_PAGE = /^\/(?:api|cdn-cgi|oauth|health|_[^/]*|\.well-known)(?:\/|$)|\.[^/]*$/;
+
+const keptPage = (url) =>
+  NOT_A_PAGE.test(url.pathname) || url.searchParams.has('embed')
+    ? undefined
+    : caches.match('/kept/page', { cacheName: 'hub-page' });
+
+// a page is the kept one, else the hub's, else the offline page; everything else goes straight to the network. Nothing
+// kept, the browser asks for the page while this worker still starts (navigation preload): it costs the page nothing
 self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (url.origin === self.location.origin && url.pathname.startsWith('/assets/')) {
+    e.respondWith(caches.match(e.request, { cacheName: 'hub-assets' }).then((kept) => kept ?? fetch(e.request)));
+    return;
+  }
   if (e.request.mode !== 'navigate') return;
   e.respondWith(
-    fetch(e.request).catch(() => new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })),
+    Promise.resolve(keptPage(url))
+      .then((kept) => kept ?? e.preloadResponse)
+      .then((page) => page ?? fetch(e.request))
+      .catch(() => new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })),
   );
 });
 

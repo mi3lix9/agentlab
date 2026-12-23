@@ -13,7 +13,7 @@ import {
   TTL_MS,
   type SessionsNetbird,
 } from '#backend/src/features/sessions/netbird.service.ts';
-import { Harness, signingIn } from '#tests/backend/support/gate/harness.ts';
+import { GATE_KEY, Harness, signingIn } from '#tests/backend/support/gate/harness.ts';
 import { FakeNetbird, TOKEN } from '#tests/support/netbird.ts';
 
 const DOMAIN = 'box.netbird.example';
@@ -57,7 +57,7 @@ async function start(settings: Settings = {}): Promise<void> {
   logged = [];
   folder = join(g.dir, 'gate-secrets');
   mkdirSync(folder);
-  writeFileSync(join(folder, 'session.key'), 'ab'.repeat(32));
+  writeFileSync(join(folder, 'session.key'), GATE_KEY);
   writeFileSync(join(folder, 'netbird-token'), `${TOKEN}\n`);
   network();
   await use();
@@ -81,7 +81,7 @@ describe('who a peer is', () => {
   });
 
   test("one person's three devices (two T3 clients and a browser) are the same person and agent, with no pairing", async () => {
-    const key = keyBytes('ab'.repeat(32));
+    const key = keyBytes(GATE_KEY);
     for (const address of [SARA_T3_DESKTOP, SARA_T3_PHONE, SARA_BROWSER]) {
       const r = await g.verify(from(address));
       expect(r.status).toBe(200);
@@ -291,9 +291,7 @@ describe('who may use the cluster', () => {
     const r = await g.verify(from(AT));
     expect(r.status).toBe(200);
     expect(r.header('x-agentlab-admin')).toBe('1');
-    expect(check(keyBytes('ab'.repeat(32)), r.header('x-agentlab-proof'), 'stranger@example.com', '1', 'gate')).toBe(
-      true,
-    );
+    expect(check(keyBytes(GATE_KEY), r.header('x-agentlab-proof'), 'stranger@example.com', '1', 'gate')).toBe(true);
   });
 
   test("the config's admins are admins on any device", async () => {

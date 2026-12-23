@@ -111,13 +111,14 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
       };
       if (r.counts) review.counts = r.counts;
       if (r.plan) {
-        const { complexity, risk, guard, sized, reviewer, advised, escalations } = r.plan;
+        const { complexity, risk, guard, sized, reviewer, mode, advised, escalations } = r.plan;
         review.plan = {
           complexity,
           risk,
           guard,
           sized,
           reviewer: reviewer.model,
+          ...(mode ? { mode } : {}),
           ...(advised ? { advised } : {}),
           ...(escalations?.length ? { escalations: escalations.map(triage.escalationLine) } : {}),
           lanes: r.plan.lanes.length,

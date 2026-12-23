@@ -128,7 +128,7 @@ export class StacksInventoryService extends Context.Service<StacksInventoryServi
         Effect.gen(function* applying() {
           const failed: string[] = [];
           for (const net of fix.connect) {
-            const alias = fix.service !== 'edge' ? ['--alias', fix.service] : [];
+            const alias = fix.service === 'hub' ? ['--alias', 'hub'] : []; // the gate stays unnamed there: see the deploy's connect
             const { code, out } = yield* docker(host, ['docker', 'network', 'connect', ...alias, net, fix.container]);
             if (code !== 0 && out.includes(ALREADY_JOINED)) continue;
             const agent = net.slice('agentlab-'.length);

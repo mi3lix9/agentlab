@@ -4,6 +4,7 @@ import type { Connector } from '@agentlab/core/accounts';
 import type { ComputerPage } from '@agentlab/core/hub-computer';
 import { installCommand } from '@agentlab/core/local-rules';
 import { AskProvider } from '@agentlab/ui';
+import { Toasts } from '#packages/ui/src/chrome.tsx';
 import { copyText } from '@/shared/hooks/act';
 import { ConnectComputer } from '@/features/pairing/screens/connectComputer';
 import { AddConnector, ConnectorRow } from '@/features/sign-ins/screens/signIns';
@@ -44,7 +45,8 @@ function hub(page: ComputerPage) {
       if (init?.method === 'POST') {
         state.posted.push({ url, body: JSON.parse(typeof init.body === 'string' ? init.body : '{}') });
         if (url.endsWith('/computer/pair')) state.page = { ...state.page, pairing: waiting().pairing };
-        return Promise.resolve(Response.json({ ok: true, message: state.page }));
+        const said = url.endsWith('/accounts/act') ? '' : state.page; // '' is done, a word there is a refusal
+        return Promise.resolve(Response.json({ ok: true, message: said }));
       }
       return Promise.resolve(Response.json(state.page));
     }),
@@ -57,6 +59,7 @@ function open() {
     <ApiProvider>
       <AskProvider>
         <ConnectComputer agent="sara" />
+        <Toasts />
       </AskProvider>
     </ApiProvider>,
   );
@@ -172,6 +175,7 @@ describe('a connected computer', () => {
         },
       });
     });
+    await screen.findByText('laptop added for Claude and Codex. Start a new chat to use it.');
   });
 
   it('Forget asks, then forgets it', async () => {

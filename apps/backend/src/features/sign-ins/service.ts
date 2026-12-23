@@ -5,7 +5,7 @@ import { set, withLogger } from 'evlog/effect';
 import { Context, Effect, Layer } from 'effect';
 import type { Flow, LoginState, Onboarding, Page, Pool } from '@agentlab/core/accounts';
 import type { z } from 'zod';
-import { connectors } from '@/features/connectors/index.ts';
+import { connectors, ConnectorsSigninService } from '@/features/connectors/index.ts';
 import { PairingService } from '@/features/pairing/index.ts';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { IndexQueue } from '@/core/queue.ts';
@@ -43,6 +43,7 @@ export class SignInsService extends Context.Service<
     const ctx = yield* AgentCtx;
     const queue = yield* IndexQueue;
     const pairing = yield* PairingService;
+    const { keeper } = yield* ConnectorsSigninService;
     const signIns = new SignIns(ctx);
     const named = (value: unknown) => (typeof value === 'string' ? value : '');
     const flow = (name: string) =>
@@ -71,12 +72,21 @@ export class SignInsService extends Context.Service<
       },
       page: Effect.gen(function* showPage() {
         const devices = yield* pairing.devices;
-        return yield* Effect.promise(() => page(ctx, signIns, devices, queue));
+        return yield* Effect.promise(() => page(ctx, signIns, devices, (server) => keeper.state(server), queue));
       }),
       act: (body) =>
         Effect.gen(function* press() {
           yield* set({ signIns: { action: named(body['action']), target: named(body['p']) } });
-          return yield* Effect.tryPromise({ try: () => act(ctx, signIns, body), catch: (error) => error });
+          const done = yield* Effect.tryPromise({ try: () => act(ctx, signIns, body), catch: (error) => error });
+          // a connector added, signed out or removed is on the keeper's schedule or off it at once
+          if (named(body['action']).startsWith('mcp-')) {
+            yield* Effect.promise(() =>
+              keeper.sync().catch((error: unknown) => {
+                ctx.log.warn('scheduling the connectors’ sign-in checks:', error);
+              }),
+            );
+          }
+          return done;
         }).pipe(
           Effect.catch((error) => (error instanceof UnknownAction ? Effect.fail(error) : Effect.die(error))),
           withLogger('sign_ins.act'),
@@ -84,5 +94,8 @@ export class SignInsService extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(PairingService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(PairingService.layer),
+    Layer.provide(ConnectorsSigninService.layer),
+  );
 }

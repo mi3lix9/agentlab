@@ -71,11 +71,33 @@ export class DocketMcpController extends Context.Service<
     const answer = (reply: FastifyReply, out: Answer): FastifyReply =>
       out === null || out === undefined ? reply.code(202).send() : reply.code(200).send(out);
 
+    // A companion's chat gets the channels server with no tools: it starts (so the chat shows no failed server), lists
+    // nothing, and any call is refused.
+    const noChannels = (msg: Message): Answer => {
+      const refused = "Channels are set up from your owner's own chats, not a companion's.";
+      const id = msg['id'];
+      if (id === undefined || id === null) return undefined;
+      if (msg['method'] === 'initialize') {
+        const params = isRecord(msg['params']) ? msg['params'] : {};
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            protocolVersion: params['protocolVersion'] ?? '2025-06-18',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'channels', version: '1' },
+            instructions: `${refused} No channels tools here.`,
+          },
+        };
+      }
+      if (msg['method'] === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: [] } };
+      return rpcError(msg, refused);
+    };
+
     // The channels tools are the agent's own chats' only: a companion never changes its owner's channels.
     const channelsOut = (owners: Owners, channels: ChannelsRelay | undefined, msg: Message, thread: string) =>
       Effect.gen(function* channelsCall() {
-        if ((yield* speaker(owners, thread)) !== undefined)
-          return rpcError(msg, "Channels are set up from your owner's own chats, not a companion's.");
+        if ((yield* speaker(owners, thread)) !== undefined) return noChannels(msg);
         if (!channels) return rpcError(msg, 'The channels tools are not running here.');
         return yield* channels.handle(thread, msg);
       });

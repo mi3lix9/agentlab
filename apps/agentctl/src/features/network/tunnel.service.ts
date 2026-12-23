@@ -7,7 +7,7 @@ import { NetworkApiService, type NetworkApi } from './api.service.ts';
 import type { Cloud } from './utils/cloud.ts';
 import { deniedAs, deniedNeeds } from './utils/denied.ts';
 import { obj, objs, s, same } from './utils/json.ts';
-import { hostnames } from './utils/names.ts';
+import { FRONTEND_CIDR, HUB_CIDR, hostnames, warpOn } from './utils/names.ts';
 import { PERMISSIONS } from './utils/permissions.ts';
 import { EDGE, type IngressState, type NetworkFailure } from './utils/types.ts';
 
@@ -28,6 +28,8 @@ export interface NetworkTunnel {
   readonly dropPublicDns: (cloud: Cloud, tunnel: string) => Effect.Effect<void, NetworkFailure>;
   // a private hostname route per name; stale agentlab routes go, another owner's route on a name stops setup
   readonly hostnameRoutes: (cloud: Cloud, tunnel: string) => Effect.Effect<void, NetworkFailure>;
+  // the tunnel IP route of the T3 desktop's frontend (the edge's address): made for the WARP route, else agentlab's own goes
+  readonly ipRoute: (cloud: Cloud, tunnel: string) => Effect.Effect<void, NetworkFailure>;
   // back to public: agentlab's own private hostname routes (by comment) go; anyone else's stay
   readonly dropHostnameRoutes: (cloud: Cloud) => Effect.Effect<void, NetworkFailure>;
   // 'private' (404-only, warp-routing on), 'public' (hostnames on the tunnel), or '' (no tunnel/config yet)
@@ -200,6 +202,43 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
         }
       });
 
+    // The edge's two addresses as tunnel IP routes (the T3 desktop reaches its frontend and the hub on them directly): made
+    // when the cluster serves the desktop over WARP, removed when it no longer does. Only agentlab's own (by comment) is touched.
+    const ipRoute = (cloud: Cloud, tunnelId: string): Effect.Effect<void, NetworkFailure> =>
+      Effect.gen(function* routing() {
+        const path = `/accounts/${cloud.account}/teamnet/routes`;
+        const wanted = warpOn(cloud.cfg);
+        const listed = cloud.api.list('GET', `${path}?is_deleted=false`);
+        const routes = wanted
+          ? yield* listed.pipe(
+              Effect.catchTag('ApiError', (error) =>
+                deniedNeeds(error, `the token may not manage tunnel IP routes: add "${PERMISSIONS.routes}"`),
+              ),
+            )
+          : // a token that never needed it is not asked for it
+            yield* listed.pipe(Effect.catchTag('ApiError', (error) => deniedAs(error, [] as Json[])));
+        for (const [cidr, what] of [
+          [FRONTEND_CIDR, 'T3 desktop frontend'],
+          [HUB_CIDR, 'hub for the T3 desktop'],
+        ] as const) {
+          const here = routes.filter((r) => r['network'] === cidr);
+          if (wanted && here.some((r) => r['tunnel_id'] === tunnelId)) continue;
+          if (wanted && here.some((r) => r['comment'] !== cloud.name)) {
+            return yield* new Failed(`${cidr} already has a tunnel route that is not agentlab's: remove it first`);
+          }
+          for (const r of here.filter((x) => x['comment'] === cloud.name)) {
+            yield* api.write(cloud, `remove the old IP route for ${cidr}`, 'DELETE', `${path}/${s(r['id'])}`);
+          }
+          if (wanted) {
+            yield* api.write(cloud, `route ${cidr} over the tunnel (${what})`, 'POST', path, {
+              network: cidr,
+              tunnel_id: tunnelId,
+              comment: cloud.name,
+            });
+          }
+        }
+      });
+
     const dropHostnameRoutes = (cloud: Cloud): Effect.Effect<void, NetworkFailure> =>
       Effect.gen(function* dropping() {
         const path = `/accounts/${cloud.account}/zerotrust/routes/hostname`;
@@ -239,6 +278,7 @@ export class NetworkTunnelService extends Context.Service<NetworkTunnelService, 
       dns,
       dropPublicDns,
       hostnameRoutes,
+      ipRoute,
       dropHostnameRoutes,
       currentIngress,
     };

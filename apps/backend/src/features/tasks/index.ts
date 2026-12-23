@@ -35,6 +35,7 @@ export { chatsOfTasks, chatWant } from './utils/chat-want.ts';
 export {
   key,
   keyOf,
+  lastPublished,
   outboxFolderFor,
   newestReviews,
   newTask,

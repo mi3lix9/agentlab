@@ -8,6 +8,7 @@ import { pyDumps } from '@agentlab/platform/utils/json';
 import { privateNetwork, type Cluster } from '@/core/config.ts';
 import { render } from '@/features/stacks/index.ts';
 import type { Json } from '@/core/util.ts';
+import { warpOn } from './names.ts';
 
 export interface Wanted {
   suffix: string;
@@ -53,7 +54,9 @@ export function wanted(cfg: Cluster): Wanted[] {
   const emails = new Set(render.people(cfg).map(emailKey));
   const domains = new Set(cfg.auth.allow_domains.map((d) => d.toLowerCase()));
   if (!privateNetwork(cfg)) return [];
-  const edge = `net.dst.ip == ${render.EDGE_IP} and net.dst.port in {80 443}`;
+  let edge = `net.dst.ip == ${render.EDGE_IP} and net.dst.port in {80 443}`;
+  // the T3 desktop's hub address, plain http on port 80 alone
+  if (warpOn(cfg)) edge = `(${edge}) or (net.dst.ip == ${render.HUB_WARP_IP} and net.dst.port == 80)`;
   return [{ suffix: 'allow', filters: ['l4'], action: 'allow', traffic: edge, identity: who(emails, domains) }];
 }
 

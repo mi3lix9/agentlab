@@ -302,10 +302,10 @@ describe('`t3 thread start` flags', () => {
   });
 });
 
-test('the settings default to Token efficiency mode on, helpers standard, triage quick, reviews laddered', () => {
+test('the settings default to Token efficiency mode on, helpers standard, triage quick, reviews orchestrated', () => {
   expect(ModelSettings.parse({})).toEqual({
     enabled: true,
-    uses: { helpers: 'standard', triage: 'quick', leafy: 'standard', docket: 'standard', reviews: 'ladder' },
+    uses: { helpers: 'standard', triage: 'quick', leafy: 'standard', docket: 'standard', reviews: 'orchestrator' },
     pins: {},
   });
 });

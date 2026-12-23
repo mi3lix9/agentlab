@@ -63,13 +63,21 @@ import {
   codeIndexNightly,
 } from '@/features/code-index/index.ts';
 import { records } from '@/features/companions/index.ts';
-import { codemode, ConnectorsCodeserviceService, ConnectorsService } from '@/features/connectors/index.ts';
+import {
+  codemode,
+  ConnectorsCodeserviceService,
+  ConnectorsMcpService,
+  ConnectorsService,
+  ConnectorsSigninService,
+  signinCheck,
+} from '@/features/connectors/index.ts';
 import { DocketMcpController, DocketMcpRegisterService } from '@/features/docket-mcp/index.ts';
 import { GithubGhClient } from '@/features/github/index.ts';
 import { KeepaliveLayer, KeepaliveJobs, KeepaliveController, usagePing } from '@/features/keepalive/index.ts';
 import { MentionsService, mentionRun } from '@/features/mentions/index.ts';
 import { ModelsController, ModelsJobs, ModelsLive, ModelsService, ModelsT3Service } from '@/features/models/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
+import { QaKitsController, QaKitsJobs, QaKitsLayer } from '@/features/qa-kits/index.ts';
 import { ReviewsRunService, ReviewsService } from '@/features/reviews/index.ts';
 import { docketEffects, docketTick, pipelineStall, pipelineStep, runStagesLayer } from '@/features/runs/index.ts';
 import {
@@ -162,6 +170,8 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     ChatsBridgeService.layer,
     SignInsService.layer,
     ConnectorsService.layer,
+    ConnectorsMcpService.layer,
+    ConnectorsSigninService.layer,
     CodeIndexService.layer,
     WorkspaceService.layer,
     GithubGhClient.layer,
@@ -184,6 +194,7 @@ export const accountsLayer = (ctx: Ctx, db: Db, queues: Queues) => {
     ReviewsService.layer,
     ReviewsRunService.layer.pipe(Layer.provide(runStagesLayer)),
     KeepaliveLayer,
+    QaKitsLayer,
     WaitsJobs.layer,
     AgentSettingsController.layer,
     PairingController.layer,
@@ -228,6 +239,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const chats = yield* ChatsService;
     const chatsJobs = yield* ChatsJobs;
     const keepalive = yield* KeepaliveJobs;
+    const qaKits = yield* QaKitsJobs;
     const models = yield* ModelsJobs;
     const runs = yield* AgentLinkRunsJobs;
     const mentions = yield* AgentLinkMentionsJobs;
@@ -236,6 +248,7 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     const watches = yield* WatchesJobs;
     const signIns = yield* SignInsService;
     const connectors = yield* ConnectorsService;
+    const signin = yield* ConnectorsSigninService;
     const index = yield* CodeIndexService;
     const docketMcp = yield* DocketMcpRegisterService;
 
@@ -244,9 +257,12 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     yield* docketMcp.ensureKey;
     yield* codeIndexJobs.clear; // the index loop queues every build that is due again right away
     const running: Worker[] = [
-      workerOf(AGENT, [...waitsJobs.handlers, ...chatsJobs.handlers, ...keepalive.handlers], valkey, {
-        concurrency: 4,
-      }),
+      workerOf(
+        AGENT,
+        [...waitsJobs.handlers, ...chatsJobs.handlers, ...keepalive.handlers, ...signin.handlers],
+        valkey,
+        { concurrency: 4 },
+      ),
       // long steps mostly wait on a chat; the Docket service paces runs (WIP), mentions wait for one of MAX_CHATS
       workerOf(DOCKET, [...runs.handlers, ...mentions.handlers, ...agentLink.handlers], valkey, {
         concurrency: STEP_SLOTS,
@@ -290,19 +306,23 @@ const accountsProgram = (valkey: ConnectionOptions, queues: Queues) =>
     yield* Effect.forkScoped(keepalive.following); // the usage window pings follow their switch
     yield* Effect.forkScoped(agentLink.repositories); // the workspace's repositories, for the board settings' Repository menu
     yield* Effect.forkScoped(codeIndexJobs.indexing); // the T3 projects' repositories indexed, and updated after chat turns change them
+    yield* Effect.forkScoped(qaKits.following); // what became of the chat making a QA kit
     yield* background('scheduling the nightly code index update', codeIndexJobs.nightly);
     // each rewrites Codex's config, so one after the other
     yield* background(
       'setting up the MCP tools',
       Effect.gen(function* setupTools() {
         yield* connectors.migrate;
+        yield* signin.sync; // every signed-in OAuth connector is kept fresh, from now on
         const why = yield* docketMcp.register();
         if (why) ctx.log.warn(why);
         yield* index.follow;
       }),
     );
+    yield* background('taking the watches’ old sign-in checks off the queue', watches.retire);
     yield* background('the account pool sync', signIns.pool.sync);
     yield* background('code mode', connectors.codeMode.follow);
+    yield* background('the claude.ai connectors setting', connectors.claudeaiConnectors.follow);
     for (const flow of Object.keys(FLOWS))
       yield* background(
         `refreshing the ${flow} sign-in`,
@@ -357,6 +377,7 @@ export const accountsApp = (queues: Queues) =>
       yield* KeepaliveController,
       yield* AgentSettingsController,
       yield* AgentLinkCompanionsController,
+      yield* QaKitsController,
     ];
     const waitsController = yield* WaitsController;
     useCompanions(records);
@@ -395,6 +416,7 @@ export const accountsApp = (queues: Queues) =>
           codeIndex,
           codeIndexNightly,
           usagePing,
+          signinCheck,
           ...WATCH_DEFS,
         ],
       );

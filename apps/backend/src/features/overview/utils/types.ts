@@ -3,6 +3,7 @@ export interface Told {
   upstream: string;
   topic: string;
   id: string;
+  to?: string; // whose it is: the only person told
 }
 
 // What a service keeps of its answers while its feed says nothing changed.

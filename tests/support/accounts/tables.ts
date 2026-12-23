@@ -15,6 +15,6 @@ export {
   watchReads,
   watchRepos,
   watches,
-  watchSignins,
   watchTools,
 } from '#backend/src/features/watches/index.ts';
+export { connectorSignins } from '#backend/src/features/connectors/index.ts';

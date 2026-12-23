@@ -105,6 +105,7 @@ export interface PostOptions {
   broadcast?: boolean;
   noteBelow?: boolean;
   previews?: boolean;
+  color?: string | null; // '#rrggbb': the message as a card with a bar in this colour, where the app has such cards (Slack)
   aloud?: string | null; // plain words a WhatsApp call's status message may show too (it otherwise says only how long)
   firstPiece?: boolean; // an update of the message that carries a longer text's first part (a card): rewrite just that part
 }

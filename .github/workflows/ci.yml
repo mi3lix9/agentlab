@@ -2,7 +2,7 @@
 # main run everything. Each check has a time
 # budget (scripts/ci/budget.sh) and warns past it (never fails). `ci-ok` is the one verdict: green only when every other job passed
 # or was not reached by the diff.
-# Runners: vars.RUNNER (small jobs) and vars.RUNNER_BIG (tests, browser, images) name them; GitHub's own until set.
+# Runners: vars.RUNNER (small jobs) and vars.RUNNER_BIG (tests, browser, images) name them; GitHub's own until set, and always for a pull request from a fork (its code never runs on your runners).
 name: CI
 
 on:
@@ -41,7 +41,7 @@ jobs:
   # shards': they run once over the whole repo in the types job (lint (layout)).
   lint:
     name: lint (${{ matrix.part }} ${{ matrix.shard }}/${{ matrix.of }})
-    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 3
     strategy:
       fail-fast: false
@@ -76,7 +76,7 @@ jobs:
           - { part: web, shard: 7, of: 8 }
           - { part: web, shard: 8, of: 8 }
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
@@ -84,7 +84,7 @@ jobs:
           when: "${{ matrix.part == 'web' && 'web' || 'lint' }}"
           start: node_modules/.bin/oxlint
       - if: matrix.part == 'workspace' && steps.setup.outputs.needed == 'true'
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .lint-timings.json
           key: lint-timings-${{ github.sha }}
@@ -117,7 +117,7 @@ jobs:
             bun scripts/ci/deal.ts measure --config .oxlintrc.ci.json --units "${units[@]}" >.lint-measured.json
           fi
       - if: env.MEASURE == 'true' && matrix.part == 'workspace' && steps.setup.outputs.needed == 'true' && hashFiles('.lint-measured.json') != ''
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lint-timings-${{ matrix.shard }}
           path: .lint-measured.json
@@ -144,10 +144,10 @@ jobs:
 
   # types, format, the workspace's import rules and shellcheck: each a few seconds
   types:
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
@@ -186,21 +186,21 @@ jobs:
   # run), a worker per core in each, every worker with a Valkey of its own; files run in random order in workers that
   # keep one global (tests/support/guard.ts resets what a file changes).
   tests:
-    name: tests (${{ matrix.shard }}/2)
-    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    name: tests (${{ matrix.shard }}/3)
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 4
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
         with: { modules: root, when: tests }
       - if: steps.setup.outputs.needed == 'true'
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .test-timings.json
           key: test-timings-${{ github.sha }}
@@ -245,7 +245,7 @@ jobs:
             exit 1
           fi
       - if: env.MEASURE == 'true' && steps.setup.outputs.needed == 'true'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-timings-${{ matrix.shard }}
           path: .test-timings.json
@@ -261,33 +261,33 @@ jobs:
   timings:
     if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     needs: [lint, tests, browser]
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none' }
       - uses: ./.github/actions/setup
         with: { modules: root }
-      - uses: actions/cache/restore@v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .test-timings.json
           key: test-timings-${{ github.sha }}
           restore-keys: test-timings-
-      - uses: actions/cache/restore@v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .e2e-timings.json
           key: e2e-timings-${{ github.sha }}
           restore-keys: e2e-timings-
-      - uses: actions/cache/restore@v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .lint-timings.json
           key: lint-timings-${{ github.sha }}
           restore-keys: lint-timings-
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: test-timings-*, path: timings }
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: lint-timings-*, path: lint }
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: e2e-report-*, path: reports }
       - name: merge
         run: |
@@ -313,17 +313,17 @@ jobs:
             jq -c . .lint-timings.json
           fi
       - if: hashFiles('.test-timings.json') != ''
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .test-timings.json
           key: test-timings-${{ github.sha }}
       - if: hashFiles('.e2e-timings.json') != ''
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .e2e-timings.json
           key: e2e-timings-${{ github.sha }}
       - if: hashFiles('.lint-timings.json') != ''
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .lint-timings.json
           key: lint-timings-${{ github.sha }}
@@ -331,10 +331,10 @@ jobs:
   # the web app's unit tests (Vitest, tests/web/<feature>/unit and tests/ui), in random order, files sharing a
   # worker's module graph (tests/web/support/setup.ts resets what a file changes)
   web:
-    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
@@ -344,10 +344,10 @@ jobs:
         run: ../../scripts/ci/budget.sh 60 'tests (web)' -- bun --bun vitest run --reporter=dot
 
   build:
-    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
@@ -366,14 +366,14 @@ jobs:
   # breakage here.
   images:
     name: image (${{ matrix.image }})
-    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
         image: [image, gate, hub, docket, companion, channels]
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
@@ -384,10 +384,10 @@ jobs:
           IMAGE: ${{ matrix.image }}
         run: echo "build=$(jq -r --arg i "$IMAGE" 'index($i) != null' <<<"$IMAGES")" >> "$GITHUB_OUTPUT"
       - if: steps.pick.outputs.build == 'true'
-        uses: docker/setup-buildx-action@v4.4.1
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # the Actions cache's URL and token for BuildKit's type=gha cache, which run steps don't get
       - if: steps.pick.outputs.build == 'true'
-        uses: crazy-max/ghaction-github-runtime@v4.0.0
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - if: steps.pick.outputs.build == 'true'
         name: build
         env:
@@ -435,7 +435,7 @@ jobs:
   # layers a cache would keep, and setting up a cache costs more than it saves.
   browser:
     name: browser (${{ matrix.shard }}/12)
-    runs-on: ${{ vars.RUNNER_BIG || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER_BIG || 'ubuntu-24.04' }}
     timeout-minutes: 5
     strategy:
       fail-fast: false
@@ -444,7 +444,7 @@ jobs:
     env:
       HUBS: 4 # a shard's hubs, one per Playwright worker
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { filter: 'blob:none', fetch-depth: 0 }
       - id: setup
         uses: ./.github/actions/setup
@@ -454,7 +454,7 @@ jobs:
         # the images hold only the runtime: the hub's and Docket's code and the web app are this checkout's release
         run: scripts/ci/images.sh "$RUNNER_TEMP/release"
       - if: steps.setup.outputs.needed == 'true'
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .e2e-timings.json
           key: e2e-timings-${{ github.sha }}
@@ -483,14 +483,14 @@ jobs:
         run: scripts/ci/budget.sh 60 "browser $SHARD_NAME" -- apps/web/test.sh browser
       # a flaky failure is found from what the page showed: each failed test's page snapshot and screenshot
       - if: failure() && steps.setup.outputs.needed == 'true'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-results
           if-no-files-found: ignore
           retention-days: 7
       - if: env.MEASURE == 'true' && steps.setup.outputs.needed == 'true'
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-report-${{ matrix.shard }}
           path: tests/web/.report.json
@@ -503,7 +503,7 @@ jobs:
   ci-ok:
     if: always()
     needs: [lint, types, tests, web, build, images, browser]
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 1
     steps:
       - env:

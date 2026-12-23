@@ -1,10 +1,12 @@
 // A review's lead chat: the sizing of its models, the PR's facts, the brief, a short-lived token in its outbox folder, and the
 // chat started in T3 with its task.
 import { join } from 'node:path';
+import { clip } from '@agentlab/core/text-rules';
 import { shortSha } from '@agentlab/platform/utils/text';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { marked, modelsOf } from '@agentlab/platform/review/brief';
+import { reviewFolder } from '@agentlab/platform/review/kit';
 import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '@/features/channels/index.ts';
 import { chatState } from '@/features/chat-state/index.ts';
@@ -14,9 +16,23 @@ import type { Review, ReviewEntry } from './shapes.ts';
 import { askers, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';
 import { OFF } from './gate.ts';
-import { boxes, config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
+import {
+  boxes,
+  config,
+  key,
+  lastPublished,
+  log,
+  machine,
+  newTask,
+  prompts,
+  reviewOf,
+  save,
+  state,
+  tasks,
+  COMP,
+} from './host.ts';
 import { transition } from './lifecycle.ts';
-import { app, latest, now } from './lookup.ts';
+import { app, now } from './lookup.ts';
 import { record } from './record.ts';
 import { barredEntry, startDecision } from './request.ts';
 import * as brief from './prompts.ts';
@@ -46,6 +62,8 @@ export class ReviewsOffError extends Error {
     this.name = 'ReviewsOffError';
   }
 }
+
+const TITLE_MAX = 90; // characters of a review's chat and task title
 
 // A rung that failed because the agent is restarting waits for it and asks the same rung again (a restart never sends the
 // review down the ladder to its all-standard fallback); a rung that failed with the agent up gives way to the next.
@@ -89,8 +107,8 @@ function planData(plan: triage.Plan): Record<string, unknown> {
   };
 }
 
-// The tiers and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan), or the one
-// tier the owner fixed for reviews. Null (the plain brief on the agent's default model) only when the agent's Accounts
+// The tiers and lanes the sizing ladder picks for the PR (`triage.ladder`, which always ends in a plan) in the owner's
+// review mode (orchestrator or ladder), or the one tier the owner fixed for reviews. Null (the plain brief on the agent's default model) only when the agent's Accounts
 // reports no models. `key`: the review's trace, where each rung and the choice are recorded.
 export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null> {
   const view = await t3.models();
@@ -102,11 +120,11 @@ export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null
       });
     return null;
   }
-  const fixed = view.settings.uses.reviews;
-  if (fixed !== 'ladder') {
-    const plan = triage.fixed(fixed);
+  const mode = view.settings.uses.reviews;
+  if (mode !== 'ladder' && mode !== 'orchestrator') {
+    const plan = triage.fixed(mode);
     if (key) {
-      record(key, 'sized', `Fixed tier: ${fixed}`, {
+      record(key, 'sized', `Fixed tier: ${mode}`, {
         actor: 'owner',
         outcome: triage.modelsLine(plan),
         data: planData(plan),
@@ -123,10 +141,27 @@ export async function size(f: pulls.Facts, key = ''): Promise<triage.Plan | null
       return null; // the diff could not be read: the standard tier sizes it from the facts
     }
   };
-  const plan = await triage.ladder(f, recorded(key), diff);
+  const plan = await triage.ladder(f, recorded(key), diff, mode);
   log.info('review sized', `${f.repo}#${f.number}`, triage.modelsLine(plan));
   if (key) record(key, 'sized', 'Sized', { actor: 'system', outcome: triage.modelsLine(plan), data: planData(plan) });
   return plan;
+}
+
+// An outbox folder no review has had, so two started in one second never share it or their task key.
+function freeFolder(name: string): string {
+  let second = Math.floor(now() / SECOND_MS);
+  while (made(join(config.FILES, 'outbox', `${name}-${second}`))) second += 1;
+  return `${name}-${second}`;
+}
+
+// Whether the outbox folder is there (listing a missing one fails).
+function made(box: string): boolean {
+  try {
+    boxes.names(box);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // The lead chat of a review, with its brief, PR facts and a short-lived token in its outbox folder; -> the task key.
@@ -146,9 +181,9 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   if (!b || !card) throw new Error(`${chat.APP()} refused the batch's message`);
   const ch = b.channel ?? '';
   const tts = threadOf(b) ?? card;
-  const [, before] = latest(`${f.repo}#${f.number}`);
+  const [, before] = lastPublished(`${f.repo}#${f.number}`);
   const rereview = before ? (reviewOf(before).published ?? '') : '';
-  const folder = `review-${f.repo.replaceAll('/', '-')}-${f.number}-${Math.floor(now() / SECOND_MS)}`;
+  const folder = freeFolder(reviewFolder(f.repo, f.number));
   const box = join(config.FILES, 'outbox', folder);
   boxes.make(box);
   writeFileAtomic(join(box, 'pr.md'), brief.prMd(f), { mode: 0o644 });
@@ -171,7 +206,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
     }),
   );
   const prId = `${f.repo}#${f.number}`;
-  const title = `Review ${short(prId)}: ${f.title}`.slice(0, 90);
+  const title = clip(`Review ${short(prId)}: ${f.title}`, TITLE_MAX);
   const k = `${key(ch, tts)}:${folder}`; // several reviews share the batch thread
   const [tid, err] = await chatState.open(
     { type: 'review', key: k },

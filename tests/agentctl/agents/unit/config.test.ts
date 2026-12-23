@@ -15,6 +15,7 @@ import {
   BASE,
   configOn,
   EXAMPLE,
+  HTTPS,
   NETBIRD,
   ONE,
   problems,
@@ -79,6 +80,15 @@ describe('Config', () => {
     expect(problems(BASE, { limits__service_memory: 'plenty' })).toContain('[limits] service_memory');
     const json = JSON.parse(config.toJson(example())) as { limits: { service_memory: string } };
     expect(json.limits.service_memory).toBe('2g');
+  });
+
+  test('an agent container is capped at 16384 processes and threads unless the cluster says another, 0 for none', () => {
+    expect(resolve(BASE).limits.agent_pids).toBe(16384);
+    expect(resolve(BASE, { limits__agent_pids: 4096 }).limits.agent_pids).toBe(4096);
+    expect(resolve(BASE, { limits__agent_pids: 0 }).limits.agent_pids).toBe(0);
+    for (const bad of [-1, 1.5, '4096']) expect(problems(BASE, { limits__agent_pids: bad })).toContain('agent_pids');
+    const json = JSON.parse(config.toJson(example())) as { limits: { agent_pids: number } };
+    expect(json.limits.agent_pids).toBe(16384);
   });
 
   test('auto memory is the RAM left after the reserve, and agents may use all of it', () => {
@@ -179,7 +189,17 @@ describe('Config', () => {
     }
     for (const key of PRIVATE) expect(out).not.toHaveProperty(key);
     expect(Object.keys(at(out, 'auth') as object).sort()).toEqual(
-      ['mode', 'ingress', 'admins', 'allow_domains', 'cloudflare', 'tinyauth', 'netbird', 'hub_port'].sort(),
+      [
+        'mode',
+        'ingress',
+        'admins',
+        'admin_open_agents',
+        'allow_domains',
+        'cloudflare',
+        'tinyauth',
+        'netbird',
+        'hub_port',
+      ].sort(),
     );
     expect(at(out, 'agents', 0, 'upstream')).toBe('http://agent-sara');
     expect(at(out, 'agents', 0, 'path')).toBe('/srv/agentlab/agents/sara');
@@ -298,6 +318,42 @@ google_client_secret_file = "/s/secret"
     expect(problems(BASE, { auth__mode: 'netbird' })).toContain('address');
   });
 
+  test('WARP: [hub] t3_frontend_warp turns the desktop route on for a Cloudflare private network with https', () => {
+    const on = resolve(HTTPS, { hub__t3_frontend_warp: true });
+    expect([on.hub.t3_frontend_warp, on.hub.t3_frontend_warp_legacy]).toEqual([true, false]);
+    expect(t3FrontendUrl(on)).toBe('http://10.207.0.2');
+    // off unless asked for, and t3_frontend_port = 0 turns the frontend off whatever else is set
+    expect(resolve(HTTPS).hub.t3_frontend_warp).toBe(false);
+    expect(resolve(HTTPS, { hub__t3_frontend_warp: true, hub__t3_frontend_port: 0 }).hub.t3_frontend_warp).toBe(false);
+    // set false beside the old port: the person opted out, nothing is turned on for them
+    const out = resolve(HTTPS, { hub__t3_frontend_warp: false, hub__t3_frontend_https_port: 8444 });
+    expect([out.hub.t3_frontend_warp, out.hub.t3_frontend_warp_legacy, t3FrontendUrl(out)]).toEqual([false, false, '']);
+  });
+
+  test('WARP: a private network that set t3_frontend_https_port keeps working, marked as the old way to switch', () => {
+    const old = resolve(HTTPS, { hub__t3_frontend_https_port: 8444 });
+    expect([old.hub.t3_frontend_warp, old.hub.t3_frontend_warp_legacy]).toEqual([true, true]);
+    expect(t3FrontendUrl(old)).toBe('http://10.207.0.2');
+    // the port is kept as written (nothing else reads it on this route) and the new flag clears the mark
+    expect(old.hub.t3_frontend_https_port).toBe(8444);
+    expect(
+      resolve(HTTPS, { hub__t3_frontend_https_port: 8444, hub__t3_frontend_warp: true }).hub.t3_frontend_warp_legacy,
+    ).toBe(false);
+    // Tailscale and NetBird never read the new flag, and no port beside the edge's own is refused for WARP
+    expect(resolve(ONE).hub.t3_frontend_warp).toBe(false);
+    expect(resolve(NETBIRD).hub.t3_frontend_warp).toBe(false);
+    expect(problems(HTTPS, { hub__t3_frontend_https_port: 80 })).toBe('');
+  });
+
+  test('WARP: without https the route is off and says what to do; the flag is for a private network only', () => {
+    const http = resolve(BASE, { hub__t3_frontend_warp: true });
+    expect(http.hub.t3_frontend_warp).toBe(true);
+    expect(t3FrontendUrl(http)).toBe('');
+    expect(problems(PUBLIC, { hub__t3_frontend_warp: true })).toContain('t3_frontend_warp is for auth.mode');
+    expect(problems(NETBIRD, { hub__t3_frontend_warp: true })).toContain('t3_frontend_warp is for auth.mode');
+    expect(problems(HTTPS, { hub__t3_frontend_warp: 'yes' })).toContain('t3_frontend_warp must be true or false');
+  });
+
   test('netbird: allow_domains is not how people are let in', () => {
     expect(problems(NETBIRD, { auth__allow_domains: ['x.io'] })).toContain('users_group');
   });
@@ -317,6 +373,15 @@ google_client_secret_file = "/s/secret"
     expect(again.agents.map((a) => a.subnet)).toEqual(cfg.agents.map((a) => a.subnet));
   });
 
+  test("agent networks stop below the hub's, the published port's and Docket's (10.207.253-255)", () => {
+    const listed = (n: number) =>
+      Array.from({ length: n }, (_, i) => `[[agents]]\nid = "a${i}"\nowner = "sara@example.com"\n`).join('\n');
+    const head = BASE.slice(0, BASE.indexOf('[[agents]]'));
+    const full = resolve(head + listed(252));
+    expect(full.agents.map((a) => a.subnet).at(-1)).toBe('10.207.252.0/24');
+    expect(problems(head + listed(253))).toContain('at most 252 agents');
+  });
+
   test('pair_domain needs the id', () => {
     expect(problems(PUBLIC, { cluster__pair_domain: 't3.example.com' })).toContain('pair_domain');
     const cfg = resolve(PUBLIC, { cluster__pair_domain: '{id}-t3.example.com' });
@@ -330,6 +395,15 @@ google_client_secret_file = "/s/secret"
     expect([on.hooks_domain, on.publish_via_gate]).toEqual(['agents-hooks.example.com', true]);
     expect(problems(PUBLIC, { cluster__hooks_domain: 'not a host' })).toContain('hooks_domain');
     expect(problems(PUBLIC, { cluster__hooks_domain: 'agents.example.com' })).toContain('hooks_domain');
+  });
+
+  test("admins stay out of other people's agents and the edge keeps no access log, until the cluster says", () => {
+    const off = resolve(PUBLIC, {});
+    expect([off.auth.admin_open_agents, off.access_log]).toEqual([false, false]);
+    const on = resolve(PUBLIC, { auth__admin_open_agents: true, cluster__access_log: true });
+    expect([on.auth.admin_open_agents, on.access_log]).toEqual([true, true]);
+    expect(problems(PUBLIC, { auth__admin_open_agents: 'yes' })).toContain('admin_open_agents must be true or false');
+    expect(problems(PUBLIC, { cluster__access_log: 1 })).toContain('access_log must be true or false');
   });
 
   test('per-person storage', () => {

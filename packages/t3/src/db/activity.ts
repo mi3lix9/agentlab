@@ -9,6 +9,7 @@ import { Effect } from 'effect';
 import {
   dbError,
   epochMs,
+  hasStatus,
   isActive,
   isSubagent,
   isWorker,
@@ -196,7 +197,8 @@ function failedRuns(db: T3, cutoff: string): Effect.Effect<FailedRun[], T3DbErro
         })
         .from(Run)
         .innerJoin(Thread, eq(Thread.threadId, Run.threadId))
-        .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), eq(Run.status, 'failed')))
+        // failed runs are found on a status index, so the runs are not all read
+        .where(and(gt(Run.completedAt, cutoff), isNull(Thread.deletedAt), not(isSubagent()), hasStatus('failed')))
         .orderBy(desc(Run.completedAt))
         .all(),
     );

@@ -11,6 +11,7 @@ import type { Host } from '#backend/src/core/host-context.ts';
 import {
   buildCandidate,
   bunCandidate,
+  GIT_SUMS,
   GRACE_MS,
   imageCandidate,
   npmCandidate,
@@ -292,6 +293,55 @@ describe('images and build pins', () => {
     expect(await buildCandidate(src, 'simbox', 'gone', NOW)).toBe('c2');
   });
 
+  // answers the project's published checksum lists (url -> text), git's tags and ttyd's releases, else as `sources` does
+  function withLists(lists: Record<string, string>, tags: { name: string; days: number }[] = []): Sources {
+    const base = sources({}, { 'tsl0922/ttyd': [{ tag_name: '1.7.8', published_at: daysAgo(10) }] });
+    return {
+      ...base,
+      fetch: (url, init) => {
+        const list = lists[url];
+        if (list !== undefined) return Promise.resolve(new Response(list));
+        if (url === 'https://gh.test/repos/git/git/tags?per_page=100')
+          return Promise.resolve(Response.json(tags.map((t) => ({ name: t.name, commit: { sha: `sha-${t.name}` } }))));
+        const commit = /^https:\/\/gh\.test\/repos\/git\/git\/commits\/sha-(.+)$/.exec(url)?.[1];
+        const tag = tags.find((t) => t.name === commit);
+        if (tag) return Promise.resolve(Response.json({ commit: { committer: { date: daysAgo(tag.days) } } }));
+        return base.fetch(url, init);
+      },
+    };
+  }
+  const GIT_LIST = (file: string, sum: string): string =>
+    `-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n${sum}  ${file}\n${'0'.repeat(64)}  git-1.0.0.tar.xz\n`;
+
+  test('git moves on with the checksum kernel.org lists for its tarball, and none is taken without one', async () => {
+    const tags = [{ name: 'v2.52.0', days: 10 }];
+    const sum = 'a'.repeat(64);
+    const listed = withLists({ [GIT_SUMS]: GIT_LIST('git-2.52.0.tar.xz', sum) }, tags);
+    expect(await buildCandidate(listed, 'git', `2.50.1@sha256:${'b'.repeat(64)}`, NOW)).toBe(`2.52.0@sha256:${sum}`);
+    const unlisted = withLists({ [GIT_SUMS]: GIT_LIST('git-2.51.0.tar.xz', sum) }, tags);
+    expect(await buildCandidate(unlisted, 'git', `2.50.1@sha256:${'b'.repeat(64)}`, NOW)).toBeUndefined();
+    expect(await buildCandidate(withLists({}, tags), 'git', `2.50.1@sha256:${'b'.repeat(64)}`, NOW)).toBeUndefined();
+  });
+
+  test('a git pin from before checksums is offered again with its own version’s, and a checked one stays', async () => {
+    const sum = 'c'.repeat(64);
+    const src = withLists({ [GIT_SUMS]: GIT_LIST('git-2.50.1.tar.xz', sum) });
+    expect(await buildCandidate(src, 'git', '2.50.1', NOW)).toBe(`2.50.1@sha256:${sum}`);
+    expect(await buildCandidate(src, 'git', `2.50.1@sha256:${sum}`, NOW)).toBeUndefined();
+  });
+
+  test('ttyd moves on with the checksum its release lists for the x86_64 binary, and an old pin gets one', async () => {
+    const url = (v: string): string => `https://github.com/tsl0922/ttyd/releases/download/${v}/SHA256SUMS`;
+    const list = (sum: string): string => `${'0'.repeat(64)}  ttyd.aarch64\n${sum}  ttyd.x86_64\n`;
+    const src = withLists({ [url('1.7.8')]: list('d'.repeat(64)), [url('1.7.7')]: list('e'.repeat(64)) });
+    expect(await buildCandidate(src, 'ttyd', `1.7.7@sha256:${'e'.repeat(64)}`, NOW)).toBe(
+      `1.7.8@sha256:${'d'.repeat(64)}`,
+    );
+    expect(await buildCandidate(src, 'ttyd', `1.7.8@sha256:${'d'.repeat(64)}`, NOW)).toBeUndefined();
+    const same = withLists({ [url('1.7.7')]: list('e'.repeat(64)) });
+    expect(await buildCandidate(same, 'ttyd', '1.7.8', NOW)).toBeUndefined(); // no list for it: no checksum-less pin
+  });
+
   test('every build pin in versions.json has a source that moves it on', async () => {
     const pinned = JSON.parse(readFileSync(join(REPO, 'versions.json'), 'utf8')) as {
       builds: Record<string, string>;
@@ -359,7 +409,7 @@ test('the typecheck runs capped in the agents’ pool, unable to reach the netwo
     'ProtectSystem=strict',
     'RootDirectory=/data/state/deps/sandbox-root',
     'NoNewPrivileges=yes',
-    'SystemCallFilter=@system-service',
+    'SystemCallFilter=@system-service @pkey',
     'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
     'BindPaths=/data/state/deps/scratch:/run/deps-check',
     'BindReadOnlyPaths=/data/state/deps/bun/1.4.6/bun-linux-x64:/run/deps-bun',
@@ -370,7 +420,7 @@ test('the typecheck runs capped in the agents’ pool, unable to reach the netwo
   // root, as the tests run in CI (they chown to the agent's uid): no unit user, only the capabilities that needs
   expect(props.some((p) => p.startsWith('DynamicUser') || p.startsWith('User='))).toBe(false);
   expect(props.find((p) => p.startsWith('CapabilityBoundingSet='))).toBe(
-    'CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE',
+    'CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID',
   );
   expect(argv).toContain('PATH=/run/deps-bun:/usr/local/bin:/usr/bin:/bin');
   expect(argv.slice(-4)).toEqual(['/usr/bin/env', '/run/deps-bun/bun', 'run', 'typecheck']);
@@ -454,6 +504,15 @@ test('a test run on a real Valkey gets one of its own inside its sandbox, on a s
   expect(program[3]).toStartWith('/run/deps-valkey/valkey-server --port 0 --unixsocket /tmp/deps-queue.sock');
   expect(program.slice(-3)).toEqual(['/run/deps-bun/bun', 'test', 'apps/host']);
   expect(sandboxed('/d', '/s', '/b/bun', '.', ['test', 'apps/host'])).not.toContain('sh');
+});
+
+test('a test run that installs packages has the run’s Bun cache to write, as the sandbox has no network', () => {
+  const argv = sandboxed('/d', '/s', '/b/bun', '.', ['test', 'apps/host'], '', '/data/state/deps/bun-cache');
+  const props = argv.flatMap((a, i) => (argv[i - 1] === '-p' ? [a] : []));
+  expect(props).toContain('BindPaths=/data/state/deps/bun-cache:/run/deps-bun-cache');
+  expect(argv).toContain('BUN_INSTALL_CACHE_DIR=/run/deps-bun-cache');
+  const without = sandboxed('/d', '/s', '/b/bun', '.', ['test', 'apps/host']);
+  expect(without.some((a) => a.includes('bun-cache'))).toBe(false);
 });
 
 test('pinned versions across the workspace, the highest where two differ; links and the web app are not ours to move', () => {
@@ -763,6 +822,61 @@ describe('the upgrade, checked on this machine', () => {
     expect(events[0]?.detail).toContain('tests (tests/arch) fails on this machine without the upgrade too');
   });
 
+  test('a red test run keeps the end of its output in the job’s log: short, without colors, on the first run and on the base', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake, { tests: 'tests/host tests/arch', baseRed: ['tests/arch'] });
+    const steps: string[] = [];
+    env.step = (text) => steps.push(text);
+    const answer = fake.answer;
+    const out = [
+      ...Array.from({ length: 40 }, (_, i) => `noise ${i}`),
+      '\u001B[31merror: expected 1, received 2\u001B[0m',
+      '',
+      `(fail) ${'x'.repeat(400)}`,
+    ].join('\n');
+    fake.answer = (cmd, opts) =>
+      cmd.at(-4) === 'test' && cmd.at(-1) === './tests/arch' ? { code: 1, out } : answer(cmd, opts);
+    await reportOf(fake.host, env);
+    const heading = 'tests (tests/arch) failed, the end of its output:';
+    // the first run and the run on the base; the run again with the upgrade says it once, not a third time
+    expect(steps.filter((s) => s === heading)).toHaveLength(2);
+    const lines = steps.slice(steps.indexOf(heading) + 1, steps.indexOf(heading) + 21);
+    expect(lines.every((l) => l.startsWith('| '))).toBe(true);
+    expect(lines.slice(0, 2)).toEqual(['| noise 22', '| noise 23']);
+    expect(lines.at(-2)).toBe('| error: expected 1, received 2');
+    expect(lines.at(-1)).toBe(`| (fail) ${'x'.repeat(233)}…`); // cut at 240 characters
+    expect(steps.join('\n')).not.toContain('\u001B');
+    expect(steps).not.toContain('| noise 21');
+    expect(steps.some((s) => s.includes('tests (tests/host) failed'))).toBe(false);
+  });
+
+  test('a red test run keeps why its first failed test failed, not only the summary that names it', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake, { tests: 'tests/host tests/arch', baseRed: ['tests/arch'] });
+    const steps: string[] = [];
+    env.step = (text) => steps.push(text);
+    const answer = fake.answer;
+    const out = [
+      'error: expect(received).toBe(expected)',
+      'Received: 159',
+      '(fail) the template installs',
+      ...Array.from({ length: 30 }, (_, i) => `(pass) later ${i}`),
+      '1 tests failed:',
+      '(fail) the template installs',
+    ].join('\n');
+    fake.answer = (cmd, opts) =>
+      cmd.at(-4) === 'test' && cmd.at(-1) === './tests/arch' ? { code: 1, out } : answer(cmd, opts);
+    await reportOf(fake.host, env);
+    const heading = 'tests (tests/arch) failed, the end of its output:';
+    const at = steps.indexOf(heading);
+    expect(steps.slice(at + 1, at + 4)).toEqual([
+      '| error: expect(received).toBe(expected)',
+      '| Received: 159',
+      '| (fail) the template installs',
+    ]);
+    expect(steps).not.toContain('| (pass) later 0');
+  });
+
   test('a test already red on the base this run is the base’s at once, never run again on both', async () => {
     const fake = fakeHost();
     const env = envOf(fake, { tests: 'tests/host tests/arch', bad: { bullmq: '6.8.0' }, baseRed: ['tests/arch'] });
@@ -835,6 +949,40 @@ describe('the upgrade, checked on this machine', () => {
     expect(heldIn(env)['npm:zod']?.log).toStartWith(
       "1 code change needed:\napps/host/src/x.ts:3 zod's types moved (TS2322)\n\n",
     );
+  });
+
+  test('a failed typecheck keeps the end of its output in the job’s log', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake);
+    const steps: string[] = [];
+    env.step = (text) => steps.push(text);
+    const answer = fake.answer;
+    fake.answer = (cmd, opts) =>
+      cmd.at(-1) === 'typecheck' && pinned(String(opts.cwd ?? '')).get('zod') === '4.7.0'
+        ? { code: 2, out: "apps/host/src/x.ts(3,7): error TS2322: zod's types moved" }
+        : answer(cmd, opts);
+    await reportOf(fake.host, env);
+    const at = steps.indexOf('It failed the typecheck check, the end of its output:');
+    expect(at).toBeGreaterThan(-1);
+    expect(steps.slice(at + 1, at + 4)).toEqual([
+      '| 1 code change needed:',
+      "| apps/host/src/x.ts:3 zod's types moved (TS2322)",
+      "| apps/host/src/x.ts(3,7): error TS2322: zod's types moved",
+    ]);
+  });
+
+  test('the installs and the tests share the run’s Bun cache, which is gone when the run ends', async () => {
+    const fake = fakeHost();
+    const env = envOf(fake);
+    await reportOf(fake.host, env);
+    const cache = join(env.dir, 'bun-cache');
+    const installs = fake.calls.filter((c) => c.cmd.at(-1) === 'install' || c.cmd.at(-1) === '--frozen-lockfile');
+    expect(installs.length).toBeGreaterThan(0);
+    for (const install of installs) expect(install.opts.env).toEqual({ BUN_INSTALL_CACHE_DIR: cache });
+    const tests = fake.calls.filter((c) => c.cmd.at(-4) === 'test');
+    expect(tests.length).toBeGreaterThan(0);
+    for (const run of tests) expect(run.cmd).toContain(`BindPaths=${cache}:/run/deps-bun-cache`);
+    expect(existsSync(cache)).toBe(false);
   });
 
   test('a release it can’t read fails the run saying so, holds nothing and leaves no run behind', async () => {

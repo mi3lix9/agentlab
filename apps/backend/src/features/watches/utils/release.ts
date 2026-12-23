@@ -5,7 +5,7 @@
 import { shortSha } from '@agentlab/platform/utils/text';
 import { fromIso, SECOND_MS } from '@agentlab/platform/utils/time';
 import { checksOf, pulls, records as list, viewed } from '@/features/github/index.ts';
-import { trustOf, type Mcp } from './mcp-pool.ts';
+import { trustOf, type Mcp } from '@/features/connectors/index.ts';
 import { at, parsed } from './read.ts';
 import type { ReleaseSignal } from './spec.ts';
 
@@ -40,6 +40,7 @@ export type ReleaseSeen =
   | { kind: 'waiting'; saw: string }; // what it last saw, for the card
 
 const DEPLOYS = 8; // the newest deploys looked at
+const RELEASES = 50; // releases listed to find one app's among them
 
 async function api(gh: Gh, path: string): Promise<unknown> {
   const r = await gh(['api', '-H', 'Accept: application/vnd.github+json', path]);
@@ -162,9 +163,11 @@ export async function deploys(
       }));
     }
     case 'github-release': {
-      const found = list(await api(gh, `repos/${repo}/releases?per_page=${DEPLOYS}`)).filter(
-        (r) => r['draft'] !== true && r['prerelease'] !== true,
-      );
+      // newest by when it was published: GitHub lists the one marked latest first, whatever came after it
+      const found = list(await api(gh, `repos/${repo}/releases?per_page=${RELEASES}`))
+        .filter((r) => r['draft'] !== true && r['prerelease'] !== true && s(r['tag_name']).startsWith(signal.prefix))
+        .sort((a, b) => ms(b['published_at']) - ms(a['published_at']))
+        .slice(0, DEPLOYS);
       const out: Deploy[] = [];
       for (const r of found) {
         const commit = (await api(gh, `repos/${repo}/commits/${encodeURIComponent(s(r['tag_name']))}`)) as {
@@ -274,7 +277,7 @@ export function signalWords(signal: ReleaseSignal): string {
     case 'workflow':
       return `the ${signal.workflow} workflow succeeds on ${signal.branch}`;
     case 'github-release':
-      return 'a GitHub release ships it';
+      return signal.prefix ? `a GitHub release tagged ${signal.prefix}… ships it` : 'a GitHub release ships it';
     case 'tag':
       return signal.prefix ? `a tag starting ${signal.prefix} ships it` : 'a new tag ships it';
     case 'mcp':

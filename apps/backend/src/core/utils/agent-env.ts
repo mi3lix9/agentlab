@@ -7,7 +7,7 @@ export interface AgentEnv {
   owner: string;
   home: string;
   domain: string; // AGENTLAB_DOMAIN: the agent's own address, when it has one
-  hubDomain: string;
+  hubUrl: string; // AGENTLAB_HUB_URL: where people open the hub ('' unknown)
   scheme: string; // AGENTLAB_SCHEME: 'https', or 'http' where the tunnel is the encryption (NetBird)
   agentsPort: string; // AGENTLAB_AGENTS_PORT: the port of `domain` when it is not the scheme's own
   pairHost: string; // the T3 app's own address for this agent (pair_domain)
@@ -37,7 +37,7 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     owner: env['AGENT_OWNER'] ?? '',
     home,
     domain: env['AGENTLAB_DOMAIN'] ?? '',
-    hubDomain: env['AGENTLAB_HUB_DOMAIN'] ?? '',
+    hubUrl: env['AGENTLAB_HUB_URL'] ?? '',
     scheme: env['AGENTLAB_SCHEME'] === 'http' ? 'http' : 'https',
     agentsPort: env['AGENTLAB_AGENTS_PORT'] ?? '',
     pairHost: env['AGENTLAB_PAIR_HOST'] ?? '',
@@ -72,6 +72,7 @@ export interface Paths {
   mcpAuth: string;
   mcpRemote: string;
   mcpRemoteClient: string;
+  connectorHeaders: string; // the release's script that prints a connector's Authorization header
   codexConfig: string;
   codexAuth: string;
   claudeSettings: string;
@@ -94,6 +95,7 @@ export interface Paths {
   codeIndexPause: string; // why no index build runs (a program that could not start), until the setup changes
   throttleStatus: string;
   t3Update: string;
+  t3Connect: string; // whether T3 Connect is on and how many of its devices were revoked (the image's agent-t3-connect writes it)
   tools: string; // the tools updater's state: versions, and the releases it held back
   ghWired: string;
   flash: string;
@@ -121,6 +123,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     mcpAuth: join(home, '.mcp-auth'),
     mcpRemote: join(home, '.bun', 'bin', 'mcp-remote'),
     mcpRemoteClient: join(home, '.bun', 'bin', 'mcp-remote-client'),
+    connectorHeaders: '/opt/agentlab/releases/current/image/connector-headers',
     codexConfig: join(codexHome, 'config.toml'),
     codexAuth: join(codexHome, 'auth.json'),
     claudeSettings: join(home, '.claude', 'settings.json'),
@@ -142,6 +145,7 @@ export function pathsOf(home: string, codexHome = join(home, '.codex')): Paths {
     codeIndexPause: join(state, 'code-index-pause.json'),
     throttleStatus: join(home, '.local', 'state', 'agent-throttle', 'status.json'),
     t3Update: join(config, 't3-update.json'),
+    t3Connect: join(config, 't3-connect.json'),
     tools: join(config, 'tools.json'),
     ghWired: '/tmp/gh-post-done',
     flash: '/tmp/accounts-flash',

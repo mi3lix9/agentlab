@@ -2,7 +2,9 @@
 // adopting signed-in agents).
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -11,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { Lock } from '#agentctl/src/core/lock.ts';
 import { Failed, OUT, Plan, TimeoutExpired, Util, LOCK_HOLDER_ENV, type UtilApi } from '#agentctl/src/core/util.ts';
@@ -327,6 +329,41 @@ describe('Migration (operations)', () => {
     }
   });
 
+  test('every backup set is root-only through and through, the ones of earlier nights too', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = resolve(ONE, { cluster__data: d });
+      mkdirSync(`${d}/hub/data/sub`, { recursive: true });
+      writeFileSync(`${d}/hub/data/hub.db`, 'x', { mode: 0o644 });
+      writeFileSync(`${d}/hub/data/sub/n.json`, '{}', { mode: 0o644 });
+      writeFileSync(`${d}/cluster.toml`, ONE, { mode: 0o644 });
+      const earlier = `${d}/backups/2026-01-01`; // made by an older agentctl: open to everyone
+      mkdirSync(`${earlier}/hub`, { recursive: true, mode: 0o755 });
+      writeFileSync(`${earlier}/hub/hub.db`, 'x', { mode: 0o644 });
+      chmodSync(earlier, 0o755);
+      chmodSync(`${earlier}/hub`, 0o755);
+      const outside = `${d}/outside.txt`;
+      writeFileSync(outside, 'x', { mode: 0o644 });
+      symlinkSync(outside, `${earlier}/link`);
+      await Effect.runPromise(backupsOver(quietHost()).run.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2)));
+      const loose: string[] = [];
+      const walk = (path: string): void => {
+        const st = lstatSync(path);
+        if (st.isSymbolicLink()) return;
+        if (st.isDirectory()) {
+          if ((st.mode & 0o777) !== 0o700) loose.push(path);
+          for (const name of readdirSync(path)) walk(join(path, name));
+        } else if ((st.mode & 0o777) !== 0o600) loose.push(path);
+      };
+      walk(`${d}/backups/2026-01-02`);
+      expect(loose).toEqual([]);
+      expect(statSync(earlier).mode & 0o777).toBe(0o700); // closed at the top: nothing in it is reachable
+      expect(statSync(outside).mode & 0o777).toBe(0o644); // a link in a set is never followed
+    } finally {
+      done();
+    }
+  });
+
   test("a backup never copies a database an agent's link points to", async () => {
     const [d, done] = tempDir();
     try {
@@ -395,6 +432,23 @@ describe('Migration (operations)', () => {
         close();
       }
       expect(columnValues(`${d}/out/a.db`, 't', 'x')).toEqual([1, 2]);
+    } finally {
+      done();
+    }
+  });
+
+  test('a restore takes only a YYYY-MM-DD set, never a path out of the backups folder', async () => {
+    const [d, done] = tempDir();
+    try {
+      const { run } = backupsOver(quietHost());
+      const cfg = resolve(ONE.replace('data = "/srv/agentlab"', `data = "${d}"`));
+      mkdirSync(backup.root(cfg), { recursive: true });
+      mkdirSync(`${d}/outside/agents/sara/home/.t3`, { recursive: true });
+      writeFileSync(`${d}/outside/agents/sara/state.sqlite`, 'planted');
+      const climbing = relative(backup.root(cfg), `${d}/outside`);
+      const refused = await Effect.runPromise(Effect.flip(run.restore(cfg, climbing, 'sara', true)));
+      expect(refused.message).toContain('is no backup date');
+      expect(existsSync(`${cfg.agents[0]?.path}/home/.t3/state.sqlite`)).toBe(false);
     } finally {
       done();
     }

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { callingCode, compareNames, nameOf, parsePhone, phoneOfDigits } from '#packages/core/src/people-names.ts';
+import {
+  answersTo,
+  callingCode,
+  compareNames,
+  nameOf,
+  parsePhone,
+  phoneOfDigits,
+} from '#packages/core/src/people-names.ts';
 
 const compare = (a: string, b: string) => compareNames(nameOf(a), nameOf(b));
 
@@ -68,7 +75,8 @@ describe('names', () => {
     expect(compare('محمد خليل', 'Mohammed Khalil')).toBe('equal');
     expect(compare('عمر حداد', 'Omar Haddad')).toBe('equal');
     expect(compare('أحمد الخطيب', 'Ahmed Al-Khatib')).toBe('equal');
-    expect(compare('أحمد الخطيب', 'Ahmed Alkhatib')).toBe('none'); // an unknown name joined to its al- is a name of its own
+    expect(compare('أحمد الخطيب', 'Ahmed Alkhatib')).toBe('equal');
+    expect(compare('أحمد خطيب', 'Ahmed Alkhatib')).toBe('none'); // no al- beside it: a name of its own
     expect(compare('ليلى منصور', 'Laila Mansour')).toBe('equal');
     expect(compare('سارة عادل', 'Sarah Adel')).toBe('equal');
   });
@@ -85,6 +93,8 @@ describe('names', () => {
     expect(compare('omar al-hejazi', 'عمر الحجازي')).toBe('equal');
     expect(compare('Nader Al-Shukri', 'نادر الشكري')).toBe('equal');
     expect(compare('Ahmed Alsayed', 'Ahmad Sayed')).toBe('equal');
+    expect(compare('Omar Alkhatib', 'Omar Al-Khatib')).toBe('equal');
+    expect(compare('Omar Elkhatib', 'Omar El Khatib')).toBe('equal');
     expect(compare('Albert Rahal', 'Bert Rahal')).toBe('none');
   });
 
@@ -119,6 +129,26 @@ describe('names', () => {
     expect(compare('M. Khalil', 'Mohammed Khalil')).toBe('partial');
     expect(compare('Omar H.', 'Omar Haddad')).toBe('partial');
     expect(compare('J. Khalil', 'Mohammed Khalil')).toBe('none');
+  });
+
+  test('a person answers to a name when they have every word of it', () => {
+    const answers = (asked: string, listed: string) => answersTo(nameOf(asked), nameOf(listed));
+    for (const [asked, listed] of [
+      ['Omar', 'Omar Haddad'],
+      ['Omar Haddad', 'Omar Ali Haddad'],
+      ['Omar Haddad', 'Omar H.'],
+      ['M. Khalil', 'Mohammed Khalil'],
+    ] as const)
+      expect([asked, listed, answers(asked, listed)]).toEqual([asked, listed, true]);
+    for (const [asked, listed] of [
+      ['Omar Haddad', 'Omar'],
+      ['Omar Haddad', 'O'],
+      ['Omar Haddad', 'Omar H Khalil'],
+      ['Omar', 'O'],
+      ['O', 'Omar'],
+      ['', 'Omar'],
+    ] as const)
+      expect([asked, listed, answers(asked, listed)]).toEqual([asked, listed, false]);
   });
 
   test('an empty name matches nothing', () => {

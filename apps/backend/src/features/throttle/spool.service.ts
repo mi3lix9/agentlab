@@ -1,14 +1,15 @@
 // The agents' spool folders on disk: the shim's own end of one (the agent's folder, written whole or not at all), the
 // broker's way into each agent's (through SafeFolder: the folder is the agent's), and which agents have one.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
-import { writeJsonAtomic } from '@agentlab/platform/files';
+import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { rm } from '@agentlab/platform/files/fs';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { edge } from '@agentlab/platform/io/edge';
 import { SPOOL_DIR } from '@agentlab/platform/requests/spool';
 import { Context, Effect, Layer } from 'effect';
+import { HISTORY_FILE, HISTORY_KEEP, HISTORY_MAX_BYTES, type JobRecord } from './utils/history.ts';
 import { homes } from './utils/homes.ts';
 import type { SpoolDir } from './utils/spool.ts';
 
@@ -19,6 +20,8 @@ interface Spool {
   readonly present: (cfg: Pick<ClusterJson, 'agents'>) => Effect.Effect<Map<string, string>>;
   // `work` on the agent's spool, opened through SafeFolder and closed after.
   readonly inSpool: <T>(home: string, work: (dir: SpoolDir) => T) => Effect.Effect<T>;
+  // The shim's end: one more line in the history at `path`, trimmed to the newest once too big.
+  readonly record: (path: string, entry: JobRecord) => Effect.Effect<void>;
 }
 
 export class ThrottleSpoolService extends Context.Service<ThrottleSpoolService, Spool>()(
@@ -74,6 +77,14 @@ export class ThrottleSpoolService extends Context.Service<ThrottleSpoolService, 
         Effect.sync(() => {
           using folder = new SafeFolder(home, SPOOL_DIR, { create: true });
           return work(folder);
+        }),
+      record: (path, entry) =>
+        Effect.sync(() => {
+          const file = join(path, HISTORY_FILE);
+          appendFileSync(file, `${JSON.stringify(entry)}\n`);
+          if (statSync(file).size <= HISTORY_MAX_BYTES) return;
+          const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+          writeFileAtomic(file, `${lines.slice(-HISTORY_KEEP).join('\n')}\n`);
         }),
     };
   }

@@ -1,0 +1,111 @@
+#!/bin/bash
+# Prints the address of a test browser that stays open for the agent's scripts, starting it when it is off: scripts connect
+# to it (Playwright: chromium.connectOverCDP) and open a context of their own, which costs far less than a Chrome each.
+# `qa-browser run <command>` runs a script with that address in QA_BROWSER, once one of the QA_BROWSER_SLOTS is free: more
+# scripts at once than the machine can draw pages for makes every one of them slower, and their waits time out.
+# Each slot has a Chrome of its own, kept for the next script: Playwright follows every page of the Chrome it connects to,
+# so scripts that share one do the work of each other's pages too.
+# Scripts get a slot in the order they came. Up to QA_BROWSER_MAX run while processors sit idle: many scripts mostly wait.
+# It ends the command after QA_BROWSER_LIMIT seconds: past that a script loads page after page that it could resize.
+# `qa-browser page <name>` runs a step against a page that stays open between steps, in a Chrome of its own (qa-page.ts). The
+# step that opens it takes a slot; the ones after it only take turns when there are more of them than processors.
+# `qa-browser check <file>` runs all the checks of a file at once on pages it keeps open for the next run (qa-check.ts).
+# `qa-browser shots <plan.json>` takes pictures of pages at every width, language and theme in one go (qa-shots.ts).
+PORT=${QA_BROWSER_PORT:-9333}
+up() { curl -fs -m 2 -o /dev/null "http://127.0.0.1:$1/json/version"; }
+
+# Chrome on this port, started when it is off. It holds none of the locks: it outlives the script.
+chrome_on() {
+  local port=$1
+  exec 9>"/tmp/qa-browser-${port}.lock"
+  flock 9
+  if ! up "${port}"; then
+    # T3 stops what a chat left listening once that chat ends, found by its T3CODE_THREAD_ID or, in a
+    # Claude chat, T3CODE_CLAUDE_CLI: this one serves them all.
+    # The flags are the ones Playwright starts its own with, so pages that are not in front run at full speed.
+    env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI setsid /opt/google/chrome/chrome --headless=new --no-sandbox --no-first-run --no-default-browser-check \
+      --disable-dev-shm-usage --disable-extensions --disable-background-networking --disable-component-update \
+      --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
+      --disable-back-forward-cache --disable-features=Translate,PaintHolding --mute-audio --hide-scrollbars \
+      --enable-unsafe-swiftshader --remote-debugging-port="${port}" --user-data-dir="/tmp/qa-browser-${port}" \
+      about:blank >"${HOME}/logs/qa-browser-${port}.log" 2>&1 7>&- 8>&- 9>&- &
+    for _ in {1..60}; do up "${port}" && break; sleep 0.25; done
+  fi
+  up "${port}" || { echo "qa-browser: Chrome did not start, see ~/logs/qa-browser-${port}.log" >&2; exit 1; }
+  exec 9>&-
+}
+
+mode=${1:-}
+[[ "${mode}" == run || "${mode}" == shots || "${mode}" == page || "${mode}" == check ]] || { chrome_on "${PORT}"; echo "http://127.0.0.1:${PORT}"; exit; }
+
+shift
+QA_BROWSER_SELF=$(readlink -f "$0")
+export QA_BROWSER_SELF
+limit=${QA_BROWSER_LIMIT:-120}
+# a run of checks is a step on pages of its own, which belong to its file
+if [[ "${mode}" == check ]]; then
+  # stopped halfway, a run loses its last results and every open page, and the next one starts cold
+  if [[ "$(cat "/proc/${PPID}/comm" 2>/dev/null)" == timeout ]]; then
+    echo "qa-browser: not run. Start it again without \`timeout\`: it prints each result as it comes and ends by itself." >&2
+    exit 2
+  fi
+  file=$(readlink -f "${1:-}") || file=
+  mode=page limit=600
+  set -- "check-$(cksum <<<"${file}" | cut -d' ' -f1)" --check "${file}" "${@:2}"
+fi
+[[ "${mode}" == run ]] || set -- node "${QA_BROWSER_LIB:-${QA_BROWSER_SELF%/*}/../lib/agentlab}/qa-${mode}.ts" "$@"
+[[ $# -gt 0 ]] || { echo "usage: qa-browser [run <command> | check <file> | page <name> | shots <plan.json>]" >&2; exit 2; }
+page_ended() { echo "qa-browser: the step ran over ${limit} s, so its page was closed. Send small steps." >&2; }
+[[ "${mode}" != shots ]] || limit=900 # a big plan is many pages, each loaded once
+# one set of slots for all scripts, whichever port they ask for: a second Chrome does not bring more processors
+slot=${QA_BROWSER_SLOT:-/tmp/qa-browser.slot}
+slots=${QA_BROWSER_SLOTS:-$(($(nproc) / 2))}
+((slots > 1)) || slots=2
+max=${QA_BROWSER_MAX:-$(nproc)}
+# steps on pages that are open already take turns among themselves, one per processor: they never wait for a page to load
+if [[ "${mode}" == page && -S "${QA_PAGE_DIR:-/tmp/qa-page}/${3:-}.sock" ]]; then
+  slot+=-step slots=${QA_PAGE_STEPS:-$(nproc)} max=0
+fi
+# processor ticks so far, a hundredth of a second of one processor each: idle ones
+idle_ticks() { awk 'NR == 1 { print $5 }' "${QA_BROWSER_STAT:-/proc/stat}"; }
+since=${SECONDS} told=''
+# The queue: one waiter at a time holds it and looks for a free slot. The kernel hands it on in the order they came.
+exec 7>"${slot}-queue"
+if ! flock -n 7; then
+  echo "qa-browser: all ${slots} slots are busy, yours comes after the scripts already waiting (the wait counts in a timeout around this)" >&2
+  told=1
+  flock 7
+fi
+open=${slots} looked=${EPOCHREALTIME/[.,]/} idle=$(idle_ticks)
+while :; do
+  for ((n = 1; n <= open; n++)); do
+    exec 8>"${slot}-${n}"
+    if flock -n 8; then
+      exec 7>&-
+      ((SECONDS - since < 5)) || echo "qa-browser: waited $((SECONDS - since)) s for one of ${slots} slots" >&2
+      port=$((PORT + n - 1))
+      [[ "${mode}" == page ]] || chrome_on "${port}" # a page has its own
+      # the command holds the slot until it ends
+      QA_BROWSER=http://127.0.0.1:${port} timeout --foreground -k 5 "${limit}" "$@" <&0 &
+      child=$!
+      trap 'kill "${child}"' TERM INT # stopped from outside, the command goes too
+      wait "${child}"
+      rc=$?
+      [[ ${rc} -ne 124 || "${mode}" != page ]] || { page_ended; exit 124; }
+      [[ ${rc} -ne 124 ]] || echo "qa-browser: ended after ${limit} s, others wait for this slot. Take pictures and" \
+        "measure pages at several widths, languages or copies with 'qa-browser shots <plan.json>' (without a plan it" \
+        "says how): one load each, then it resizes. Use and try things on an open page, step by step: 'qa-browser page <name>'." >&2
+      exit "${rc}"
+    fi
+  done
+  [[ -n "${told}" ]] || echo "qa-browser: all ${slots} slots are busy, waiting for one (the wait counts in a timeout around this)" >&2
+  told=1
+  sleep 0.3
+  # one and a half processors idle over the last 3 s: room for one script more
+  now=${EPOCHREALTIME/[.,]/}
+  if ((now - looked >= 3000000)); then
+    ticks=$(idle_ticks)
+    open=$(((ticks - idle) * 10000 >= (now - looked) * 3 / 2 && max > slots ? max : slots))
+    looked=${now} idle=${ticks}
+  fi
+done

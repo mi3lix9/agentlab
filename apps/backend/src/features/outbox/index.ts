@@ -12,7 +12,7 @@ export const OutboxLayer = (root: string) => Layer.mergeAll(OutboxService.layer(
 export * as gate from './utils/gate.ts';
 export { useHost as useOutboxHost, type Host as OutboxHost } from './utils/host.ts';
 export { DeliverData, OUTBOX_QUEUE, deliverId, deliverJob } from './utils/deliver.ts';
-export { OutboxFolderService, type OutboxFolders } from './folder.service.ts';
+export { OutboxFolderService, type OutboxFolders, type Swept } from './folder.service.ts';
 export { OutboxJobs } from './jobs.ts';
 export { OutboxService } from './service.ts';
 export * as notices from './utils/notices.ts';

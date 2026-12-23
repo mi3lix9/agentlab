@@ -11,6 +11,7 @@ import {
   PageSheet,
   press,
   Row,
+  say,
   SegmentedControl,
   SegmentedControlItem,
   SkeletonRows,
@@ -215,8 +216,10 @@ function Connected({ agent, computer, onAnother }: { agent: string; computer: Co
     void act(
       `/api/agents/${agent}/accounts/act`,
       { action: 'mcp-custom', name: computer.name, url: computer.address, token: computer.token },
-      { quiet: false },
-    );
+      { refusal: true },
+    ).then((ok) => {
+      if (ok) say(`${computer.name} added for Claude and Codex. Start a new chat to use it.`);
+    });
   const forget = () =>
     void act(
       `/api/agents/${agent}/computer/forget`,

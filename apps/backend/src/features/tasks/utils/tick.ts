@@ -141,6 +141,16 @@ async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   await errands.replaceHeldReply(task, 'you told the agent something new in T3');
 }
 
+// What the owner typed in T3 when the chat's latest ask is theirs; null when the companion sent it, or when a bare
+// "continue" only carries the companion's turn on. Read from T3 now, never from the turn's record: a turn typed in T3 can
+// write its messages, and even end, before a pass has seen it, and the record then still holds the chat app's last turn.
+export async function typedInT3(task: Task): Promise<string | null> {
+  if (!task.thread) return null;
+  const { typed } = await t3.snapshot(task.thread, '9999');
+  if (typed === null || (machine.running(task) && !machine.inT3(task) && GO_ON.test(typed))) return null;
+  return typed;
+}
+
 export const ESCALATE_GRACE_MS = 90 * SECOND_MS; // how long an escalated chat's next run gets to start before its turn ends as it stands
 
 // The standard model handed the task on and the default model's run has yet to start: the turn is not over, and the

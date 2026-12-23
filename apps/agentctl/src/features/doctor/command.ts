@@ -30,6 +30,8 @@ export interface DoctorRun {
   readonly runAll: (cfg: Cluster) => Effect.Effect<Check[], Fails>;
   // the cluster's own checks: agent folders, the host's units, backups, safeguards, updates, the firewall, networks, stacks
   readonly cluster: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
+  // whether each of the host's units runs (part of the cluster's checks)
+  readonly unitChecks: (c: Checks) => Effect.Effect<void, Fails>;
   // the gate reads each agent's Accounts key through its group; `gid` is the running gate's group (looked up when not given)
   readonly gateKeys: (cfg: Cluster, c: Checks, gid?: number | null) => Effect.Effect<void, Fails>;
   // the last update's outcome, and whether nightly updates are on
@@ -94,6 +96,18 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         for (const fact of updateFacts(cfg.updates.agentlab, last)) c.add(...fact);
       });
 
+    // a unit that is not running says what state it is in (auto-restart: it starts and dies) and where its log is
+    const unitChecks = (c: Checks): Effect.Effect<void, Fails> =>
+      Effect.gen(function* unitsRunning() {
+        for (const unit of UNITS) {
+          const active = yield* probe.active(unit);
+          const state = active
+            ? 'active'
+            : `${(yield* probe.show(unit, 'SubState')) || 'not active'} (journalctl -u ${unit})`;
+          c.add(`unit-${unit}`, active, `${unit} ${state}`, 'agentctl install');
+        }
+      });
+
     const cluster = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* clustering() {
         for (const a of cfg.agents) {
@@ -104,9 +118,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
             'agentctl apply',
           );
         }
-        for (const unit of UNITS) {
-          c.add(`unit-${unit}`, yield* probe.active(unit), `${unit} active`, 'agentctl install');
-        }
+        yield* unitChecks(c);
         yield* storage.backups(cfg, c);
         yield* safeguards.safeguards(cfg, c);
         yield* updatesCheck(cfg, c);
@@ -141,6 +153,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
           );
         }
         yield* stacks.stacks(cfg, c);
+        yield* stacks.t3Connect(cfg, c);
         yield* gateKeys(cfg, c);
       });
 
@@ -160,6 +173,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         }
         yield* host.android(cfg, c);
         yield* host.ios(cfg, c);
+        yield* host.gpu(cfg, c);
         yield* storage.volumes(cfg, c);
         yield* network.access(cfg, c);
         yield* hostAgent.checks(cfg, c);
@@ -169,7 +183,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         return c.items;
       });
 
-    return { runAll, cluster, gateKeys, updates: updatesCheck };
+    return { runAll, cluster, unitChecks, gateKeys, updates: updatesCheck };
   }
 
   static layer: Layer.Layer<

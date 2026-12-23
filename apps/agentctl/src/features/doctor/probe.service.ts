@@ -2,7 +2,7 @@
 import type { Budget } from '@agentlab/core/storage';
 import { publicCluster } from '@agentlab/platform/cluster';
 import { readDirectory, readExposure, type Directory, type ExposedBy } from '@agentlab/platform/netbird';
-import { measure, placesOf } from '@agentlab/platform/storage/measure';
+import { freshStored, measure, placesOf } from '@agentlab/platform/storage/measure';
 import { Context, Effect, Layer } from 'effect';
 import { accessSync, readFileSync, statSync, constants } from 'node:fs';
 import { release } from 'node:os';
@@ -71,7 +71,10 @@ export class DoctorProbeService extends Context.Service<DoctorProbeService, Doct
       osRelease: util.readText('/etc/os-release'),
       memTotal: Effect.sync(() => config.ramBytes()),
       isWsl: wslhost.isWsl,
-      budget: (cfg) => Effect.sync(() => measure(placesOf(publicCluster(cfg)), measuring(util))),
+      budget: (cfg) =>
+        Effect.map(disks.stored(cfg), ([stored, at]) =>
+          measure(placesOf(publicCluster(cfg)), measuring(util), undefined, freshStored(stored, at * 1000)),
+        ),
       dockerRoot: Effect.gen(function* rooting() {
         const [rc, out] = yield* util.run(['docker', 'info', '-f', '{{.DockerRootDir}}'], {
           check: false,

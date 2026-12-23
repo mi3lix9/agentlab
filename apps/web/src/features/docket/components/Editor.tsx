@@ -41,6 +41,7 @@ import {
 } from '@/features/docket/utils/editing';
 import { AgentMark, PersonMark } from '@agentlab/ui';
 import { Markdown } from '@/shared/components/Markdown';
+import { randomUuid } from '@/shared/utils/uuid';
 
 // Markdown written in a plain text area, Linear's way, for an issue's description and its comments.
 
@@ -261,7 +262,7 @@ export function Editor({
     const el = preview || !typedIn.current ? null : area.current;
     let at = el ? [el.selectionStart, el.selectionEnd] : [latest.current.length, latest.current.length];
     for (const file of files) {
-      const id = crypto.randomUUID().slice(0, 8);
+      const id = randomUuid().slice(0, 8);
       const name = file.name || 'file';
       if (file.size > UPLOAD_MAX) {
         setSending((list) => [...list, { id, name, done: 0, error: 'A file is at most 10 MB.' }]);

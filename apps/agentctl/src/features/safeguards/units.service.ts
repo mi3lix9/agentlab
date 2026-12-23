@@ -33,6 +33,7 @@ import {
   trimService,
   trimTimer,
   watchdogConf,
+  wslFreeKb,
   ZRAM,
   zramScript,
   zramService,
@@ -56,7 +57,7 @@ export interface SafeguardsUnits {
   // the paths fstrim's script trims: the root, every mounted disk of agentlab's, the host agent's folder
   readonly trimPaths: (cfg: Cluster) => Effect.Effect<string[], Failure>;
   readonly ensureAutoheal: (cfg: Pick<Cluster, 'data'>, plan: Plan) => Effect.Effect<void, Failure>;
-  readonly ensureZram: (plan: Plan) => Effect.Effect<void, Failure>;
+  readonly ensureZram: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureCacheTrim: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
   readonly ensureReserve: (plan: Plan) => Effect.Effect<void, Failure>;
   readonly ensureWatchdog: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
@@ -101,7 +102,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
       });
 
     // A safeguard as systemd units: the hand-made one it replaces stopped, disabled and removed, its files written, and
-    // its unit (a timer, or a boot-time service) enabled and running.
+    // its unit (a timer, or a boot-time service, run again when its files changed) enabled and running.
     const ensureUnits = (
       plan: Plan,
       unit: string,
@@ -128,7 +129,11 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
           yield* plan.change(`write ${path} (${what})`, null, util.writeIfChanged(path, text, mode));
         }
         if (changed || found.length) yield* plan.change('reload systemd', null, systemctl('daemon-reload'));
-        if ((yield* host.enabled(unit)) && (yield* host.active(unit))) return;
+        if ((yield* host.enabled(unit)) && (yield* host.active(unit))) {
+          if (changed && unit.endsWith('.service'))
+            yield* plan.change(`run ${unit} again`, null, systemctl('restart', unit));
+          return;
+        }
         yield* plan.change(`enable and start ${unit}`, null, systemctl('enable', '--now', unit));
       });
 
@@ -148,7 +153,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         ],
       );
 
-    const ensureZram = (plan: Plan): Effect.Effect<void, Failure> =>
+    const ensureZram = (plan: Plan, wsl: boolean): Effect.Effect<void, Failure> =>
       Effect.gen(function* zramming() {
         const ram = yield* host.ramBytes;
         const size = zramSize(ram);
@@ -161,7 +166,12 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
             paths: [files.handZramService, files.handZramScript],
           },
           [
-            [files.zramScript, zramScript(ram), 0o755, `a zram swap of ${size} unless one is on, swappiness 100`],
+            [
+              files.zramScript,
+              zramScript(ram, wsl),
+              0o755,
+              `a zram swap of ${size} unless one is on, swappiness 100${wsl ? `, ${wslFreeKb(ram) >> 10} MB kept free` : ''}`,
+            ],
             [files.zramService, zramService(), 0o644, 'runs the script at boot, capped at 128M'],
           ],
         );
@@ -182,7 +192,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
                 files.trimScript,
                 trimScript(),
                 0o755,
-                `drops the file cache above ${CACHE_KEEP_MB} MB, logs what it released`,
+                `gives back file cache above ${CACHE_KEEP_MB} MB, logs what it released`,
               ],
               [files.trimService, trimService(), 0o644, 'runs the script, capped at 128M'],
               [files.trimTimer, trimTimer(), 0o644, 'every 15 minutes, from 10 minutes after boot'],
@@ -331,7 +341,7 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         yield* ensureAutoheal(cfg, plan);
         yield* ensureReserve(plan);
         yield* ensureWatchdog(plan, wsl);
-        yield* ensureZram(plan);
+        yield* ensureZram(plan, wsl);
         yield* ensureCacheTrim(plan, wsl);
         yield* ensureJournald(plan);
         yield* ensureBuildkitGc(cfg, plan);

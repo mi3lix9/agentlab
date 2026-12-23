@@ -1,5 +1,6 @@
 // The read-only doctor facts about the Cloudflare account: what the client, the private names, private HTTPS and
 // enrollment need, each with its fix.
+import { t3FrontendAccess } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { privateHttps, privateNetwork, type Cluster } from '@/core/config.ts';
 import { Plan, type Json } from '@/core/util.ts';
@@ -8,9 +9,21 @@ import { NetworkApiService, type NetworkApi } from './api.service.ts';
 import { NetworkClientService, type NetworkClient } from './client.service.ts';
 import { NetworkGateService, type NetworkGate } from './gate.service.ts';
 import { NetworkProbeService, type NetworkProbe } from './probe.service.ts';
-import { named, type Cloud, type CloudflareApi } from './utils/cloud.ts';
+import { isOurs, named, type Cloud, type CloudflareApi } from './utils/cloud.ts';
+import { wanted as gatewayRules } from './utils/gateway.ts';
 import { covered443, obj, objs, s, same } from './utils/json.ts';
-import { CALLBACK, CERT_WARN_DAYS, gateDir, GATE_FILES, privateHosts, signedInHosts } from './utils/names.ts';
+import {
+  CALLBACK,
+  CERT_WARN_DAYS,
+  frontendCidrs,
+  FRONTEND_PORT,
+  gateDir,
+  GATE_FILES,
+  ownCidr,
+  privateHosts,
+  signedInHosts,
+  warpOn,
+} from './utils/names.ts';
 import { parseNetwork, netText, within, type Net } from './utils/net.ts';
 import { CLIENT_SESSION_FIX, GATEWAY_PROXY_FIX, PERMISSIONS } from './utils/permissions.ts';
 import { REAUTH, routedThrough } from './utils/reauth.ts';
@@ -194,6 +207,118 @@ export class NetworkChecksService extends Context.Service<NetworkChecksService, 
         return out;
       });
 
+    // The T3 desktop's two addresses over WARP (the frontend's and the hub's, plain http on port 80): their tunnel routes,
+    // the Access application's destinations, Gateway's rule, and the device profiles that must send them through the client.
+    const frontend = (cloud: Cloud, app: Json | undefined): Effect.Effect<Fact[]> =>
+      Effect.gen(function* checking() {
+        const { cfg, api: cloudflare, account } = cloud;
+        const cidrs = frontendCidrs(cfg);
+        const both = cidrs.join(' and ');
+        const out: Fact[] = [];
+        const routes = yield* tryRead(cloudflare.list('GET', `/accounts/${account}/teamnet/routes?is_deleted=false`));
+        const unrouted = cidrs.filter(
+          (cidr) => !routes?.some((r) => r['network'] === cidr && r['comment'] === cloud.name),
+        );
+        out.push([
+          'frontend-route',
+          routes === undefined || !unrouted.length,
+          routes === undefined
+            ? `couldn't read the tunnel IP routes with this token: check ${both} are routed over the tunnel`
+            : unrouted.length
+              ? `${unrouted.join(' and ')} not routed over the tunnel (the T3 desktop's frontend and hub)`
+              : `${both} are routed over the tunnel (the T3 desktop's frontend and hub)`,
+          `agentctl cloudflare setup (add "${PERMISSIONS.routes}" to the token if it refuses)`,
+          routes === undefined ? 'info' : 'error',
+        ]);
+        const destinations = objs(app?.['destinations']).filter((d) => d['type'] === 'private' && ownCidr(d['cidr']));
+        const uncovered = cidrs.filter(
+          (cidr) => !destinations.some((d) => d['cidr'] === cidr && d['port_range'] === String(FRONTEND_PORT)),
+        );
+        out.push([
+          'frontend-access',
+          !uncovered.length,
+          uncovered.length
+            ? `the Access application does not cover ${uncovered.join(' and ')} on port ${FRONTEND_PORT} (Access adds its token to plain http on port ${FRONTEND_PORT} only, without TLS decryption)`
+            : `the Access application covers ${both} on port ${FRONTEND_PORT} (the T3 desktop's frontend and hub)`,
+          'agentctl cloudflare setup',
+          'error',
+        ]);
+        const strays = destinations.filter((d) => d['port_range'] !== String(FRONTEND_PORT));
+        out.push([
+          'frontend-port',
+          !strays.length,
+          strays.length
+            ? `the Access application still has ${strays.map((d) => `${s(d['cidr'])} on port ${s(d['port_range'])}`).join(', ')}: Access sends no token there without TLS decryption`
+            : `the T3 desktop's addresses are configured on port ${FRONTEND_PORT} only`,
+          'agentctl cloudflare setup (removes it)',
+          'error',
+        ]);
+        const rules = yield* tryRead(cloudflare.list('GET', `/accounts/${account}/gateway/rules`));
+        const want = gatewayRules(cfg)[0]?.traffic;
+        out.push([
+          'frontend-gateway',
+          rules === undefined || rules.some((r) => isOurs(cloud, r) && r['traffic'] === want),
+          rules === undefined
+            ? `couldn't read the Gateway rules with this token: check agentlab's rule allows port ${FRONTEND_PORT} at ${both}`
+            : `agentlab's Gateway rule allows port ${FRONTEND_PORT} at ${both}`,
+          'agentctl cloudflare setup',
+          rules === undefined ? 'info' : 'error',
+        ]);
+        const profiles = yield* tryRead(client.frontendGaps(cfg, cloudflare, account));
+        if (profiles === undefined) {
+          out.push(['frontend-profile', true, "couldn't read the device profiles with this token", '', 'info']);
+          return out;
+        }
+        const short = profiles.filter((g) => g.add.length);
+        out.push([
+          'frontend-profile',
+          !short.length,
+          short.length
+            ? short
+                .map((g) => `the ${g.profile} device profile is in Include mode without ${g.add.join(' and ')}`)
+                .join('; ') + ": the T3 desktop's frontend and hub do not go through the client"
+            : `Include-mode device profiles send ${both} through the client`,
+          'agentctl cloudflare setup',
+          'error',
+        ]);
+        const excluded = profiles.filter((g) => g.excluded.length);
+        if (excluded.length) {
+          out.push([
+            'frontend-excluded',
+            false,
+            excluded.map((g) => `the ${g.profile} device profile excludes ${g.excluded.join(', ')}`).join('; ') +
+              `: ${both} stay outside the client, so the T3 desktop's frontend and hub are not reached`,
+            'remove or narrow that entry in Zero Trust → Team & Resources → Devices → Device profiles → Split Tunnels ' +
+              `(agentlab never edits an Exclude list), e.g. exclude only the ranges you need around ${both}`,
+            'error',
+          ]);
+        }
+        return out;
+      });
+
+    // What the config says about the desktop's route, with no Cloudflare read: the old way to turn it on, and a route
+    // asked for that cannot be served.
+    const frontendConfig = (cfg: Cluster): Fact[] => {
+      const access = t3FrontendAccess(cfg);
+      if (cfg.hub.t3_frontend_warp_legacy) {
+        return [
+          [
+            'frontend-config',
+            false,
+            'the T3 desktop over WARP is on only because [hub] t3_frontend_https_port is set; it no longer uses that ' +
+              `port (it is plain http on port ${FRONTEND_PORT})`,
+            'in cluster.toml set [hub] t3_frontend_warp = true and remove t3_frontend_https_port, then agentctl apply and ' +
+              'agentctl cloudflare setup (which removes the old Access destination and Gateway port)',
+            'warning',
+          ],
+        ];
+      }
+      if (cfg.hub.t3_frontend_warp && access.route === 'off') {
+        return [['frontend-config', false, access.note, 'edit cluster.toml, then agentctl apply', 'warning']];
+      }
+      return [];
+    };
+
     const clientOnly = (cfg: Cluster, fetcher?: Fetch): Effect.Effect<Fact[], NetworkFailure> =>
       Effect.gen(function* checking() {
         const cloudflare = yield* api.open(cfg, fetcher);
@@ -201,6 +326,7 @@ export class NetworkChecksService extends Context.Service<NetworkChecksService, 
         const cloud = api.session(cfg, cloudflare, new Plan(true));
         const out: Fact[] = [];
         const priv = privateNetwork(cfg);
+        if (priv) out.push(...frontendConfig(cfg));
         const settings = yield* tryRead(cloudflare.object('GET', `/accounts/${account}/devices/settings`));
         if (settings) {
           out.push([
@@ -347,6 +473,7 @@ export class NetworkChecksService extends Context.Service<NetworkChecksService, 
             'error',
           ]);
           out.push(...(yield* enrollmentExposure(cfg, cloudflare, account, apps, cloud.name)));
+          if (warpOn(cfg)) out.push(...(yield* frontend(cloud, app)));
         }
         if (privateHttps(cfg)) out.push(...(yield* https(cloud, apps, app, orgSignIn)));
         if (cfg.auth.cloudflare.require_warp) {

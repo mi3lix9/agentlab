@@ -1,1 +1,1 @@
-export { registerWorker } from './api/push';
+export { installed, registerWorker } from './api/push';

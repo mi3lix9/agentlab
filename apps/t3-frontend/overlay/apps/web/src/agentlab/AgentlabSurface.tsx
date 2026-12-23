@@ -1,6 +1,6 @@
 import { scopeThreadRef } from '@t3tools/client-runtime/environment';
 import { EnvironmentId, ThreadId } from '@t3tools/contracts';
-import { useNavigate } from '@tanstack/react-router';
+import { useMatch, useNavigate } from '@tanstack/react-router';
 import { PlugZapIcon } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
@@ -93,8 +93,9 @@ function Unreachable({ children, retry }: { children: string; retry: (() => void
   );
 }
 
-/** The hub's own page, in a frame that fills the content area, kept in step with T3's route, theme and threads. */
-export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: string | undefined }) {
+/** The hub's own page, in a frame that fills the content area, kept in step with T3's route, theme and threads. Not
+ * `active`, it is hidden and stays loaded: the frame's own moves then never move T3. */
+function AgentlabSurface({ splat, q, active }: { splat: string | undefined; q: string | undefined; active: boolean }) {
   const state = useAgentlabState();
   const hub = state.config?.hub;
   // read when a wait starts: a hub the polls reach gets longer to show its page
@@ -141,7 +142,7 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
         setSlow(false);
         setHubSignal({ reachable: true });
         sendTheme(true);
-        if (shown.current !== hubPath) {
+        if (active && shown.current !== hubPath) {
           shown.current = hubPath;
           send(goMessage(hubPath));
         }
@@ -154,7 +155,7 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
         break;
       case 'navigate': {
         shown.current = message.path;
-        if (message.path === hubPath) break;
+        if (!active || message.path === hubPath) break;
         const next = routeFromHubPath(message.path);
         void navigate({
           to: '/agentlab/$',
@@ -189,10 +190,10 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
   // the route moved without the frame (sidebar, palette, Back, Forward): the frame follows
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the frame where the route went
   useEffect(() => {
-    if (!ready || shown.current === hubPath) return;
+    if (!active || !ready || shown.current === hubPath) return;
     shown.current = hubPath;
     send(goMessage(hubPath));
-  }, [hubPath, ready]);
+  }, [active, hubPath, ready]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows T3's theme into the frame
   useEffect(() => {
@@ -235,16 +236,35 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
   const heading = (title?.path === hubPath ? title.text : undefined) ?? place?.label ?? 'Agentlab';
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the window title follows the page
   useEffect(() => {
+    if (!active) return;
     const before = document.title;
     document.title = `${heading} · Agentlab`;
     return () => {
       document.title = before;
     };
-  }, [heading]);
+  }, [active, heading]);
+
+  const tryAgain = () => {
+    firstPath.current = hubPath;
+    shown.current = hubPath;
+    setAttempt((n) => n + 1);
+  };
+  const onOpen = useEffectEvent(() => {
+    if (slow && !ready) tryAgain();
+  });
+  // a hub that did not answer while the page was hidden is asked again when it opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the page opened
+  useEffect(() => {
+    if (active) onOpen();
+  }, [active]);
 
   const missing = state.config === null;
   return (
-    <SidebarInset {...workspaceAreaProps('agentlab', 1)} className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset
+      {...(active ? workspaceAreaProps('agentlab', 1) : {})}
+      className={active ? 'h-dvh min-h-0 overflow-hidden overscroll-y-none' : 'hidden'}
+      aria-hidden={!active}
+    >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <WorkspaceBreadcrumb ariaLabel="Agentlab breadcrumb" className="flex-1">
@@ -283,13 +303,7 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
               Connecting to Agentlab…
             </div>
           ) : slow && !ready ? (
-            <Unreachable
-              retry={() => {
-                firstPath.current = hubPath;
-                shown.current = hubPath;
-                setAttempt((n) => n + 1);
-              }}
-            >
+            <Unreachable retry={tryAgain}>
               The hub did not answer. Check that it is running and that this device can reach it.
             </Unreachable>
           ) : null}
@@ -297,4 +311,26 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
       </div>
     </SidebarInset>
   );
+}
+
+// How long after T3 starts the hub's page loads behind it, so T3's own start has the network to itself.
+const WARM_AFTER_MS = 3000;
+
+/** The hub's page beside T3's chats: loaded once T3 has started, and kept, so opening Agentlab shows it at once. */
+export function AgentlabHost() {
+  const match = useMatch({ from: '/_chat/agentlab/$', shouldThrow: false });
+  const splat = match?.params._splat;
+  const q = match?.search.q;
+  const active = match !== undefined;
+  const [last, setLast] = useState({ splat, q });
+  if (active && (last.splat !== splat || last.q !== q)) setLast({ splat, q });
+  const [warm, setWarm] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for T3's own start
+  useEffect(() => {
+    const timer = setTimeout(() => setWarm(true), WARM_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  // once opened it stays, even when that was before the wait was over
+  if (active && !warm) setWarm(true);
+  return active || warm ? <AgentlabSurface {...last} active={active} /> : null;
 }

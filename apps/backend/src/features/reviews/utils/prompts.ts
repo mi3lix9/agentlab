@@ -1,6 +1,6 @@
 // What the companion says to a review's chats: the brief of its lead chat, and the two reminders it may send it.
 import type { Facts } from './pulls.ts';
-import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/platform/review/brief';
+import { UNTRUSTED, advisedOf, planNote, steps, type Models } from '@agentlab/platform/review/brief';
 import type { Plan } from '@agentlab/platform/review/triage';
 
 const WORDING = `How a finding reads (it is posted as is):
@@ -52,8 +52,20 @@ export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, m
       ? 'Do the work yourself in this chat, verify what you find, then hand the result'
       : 'Do the work through T3 child threads, verify what they find, then hand the result';
   const advised = plan
-    ? '\nAdd "advised": <the number of questions you put to the deep-tier advisor, 0 for none> and "escalations" (every climb: {"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, [] for none) to review.json.'
+    ? `\nAdd "advised": <${advisedOf(plan)}> and "escalations" (every climb: {"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, [] for none) to review.json.`
     : '';
+  const early =
+    !plan || plan.lanes.some((l) => l.id === 'd')
+      ? `The moment steps 5 and 6 are done and nothing blocks, so QA starts, write ${box}/code.json: {"head": "${f.head}", "findings": [...], "threads": [...]}, in
+the shapes of step 7. The companion posts it at once: nobody waits for QA to read the code review. Do it with no findings
+too, and never wait for QA with it. A candidate that only the running app can settle holds nothing back: write code.json
+without it; QA checks it first, and it goes in review.json. Then go on with QA. When something blocks there is no QA and
+no code.json: go straight to step 7. Step 7 stays whole:
+review.json has every finding again, the ones of code.json word for word, and QA's beside them; what is posted already
+is not posted twice.
+
+`
+      : '';
   return `Review and QA pull request ${repo}#${n}: "${f.title}" by ${f.author}, for ${owner}. ${f.url}
 Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again}
 
@@ -86,7 +98,7 @@ briefly), "update" (still a problem but its details changed: give the whole rewr
 comment in place), or leave it out when it stands as written. Never report one of these again as a new finding, and
 never call one fixed just because a commit message says so.
 
-## 7. Hand it to the companion
+${early}## 7. Hand it to the companion
 This step always runs and ends your turn, in this order: qa.md (when QA ran), review.json, settle, the one-line
 summary. Without review.json nothing reaches the PR and the review counts as failed, however clean it was.
 
@@ -134,7 +146,8 @@ Then write ${box}/review.json LAST:
    "qa" | "removed behaviour" | "<other lane name>", "path": "<file>", "line": <PR-side line>, "start_line": <first line of a range>,
    "body": "...", "suggestion": "<exact replacement, only when it fully fixes it>"}],
  "qa": {"verdict": "pass" (every claim passed) | "fail" (any failed) | "partial" (some blocked, not run or
-   inconclusive) | "skipped" (nothing runnable changed), "report": "qa.md", "images": ["<file names>"]},
+   inconclusive) | "skipped" (nothing runnable changed) | "waiting" (something blocks, so it did not run: no report, no
+   images), "report": "qa.md", "images": ["<file names>"]},
  "threads": [{"id": "<thread id>", "action": "fixed" | "retract" | "update", "note": "<one or two sentences>",
    "finding": {"title": "...", "severity": "...", "lane": "...", "body": "..."} (only with "update")}],
  "limitation": "<only if part of the PR could not be reviewed or run: one or two plain sentences for the PR author,
@@ -150,7 +163,7 @@ threadId (it applies when your turn ends). Settle only once review.json is writt
 could not finish stays unsettled.
 
 Only then end your turn with one short line, for example "2 findings (1 blocking) · QA: 3 of 4 claims pass, 1 blocked"
-or "No findings · QA: 7 of 7 claims pass". That line is never the hand-over: if review.json is not written yet, write
+or "2 findings (1 blocking) · QA waits for the fixes". That line is never the hand-over: if review.json is not written yet, write
 it first.`;
 }
 

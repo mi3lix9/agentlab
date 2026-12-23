@@ -7,6 +7,7 @@ const place = (channel: string): string => `#${chat.channelName(channel) || chan
 // '' for an item that has not gone out (or is not a message).
 export function reach(task: Task, it: Item): string {
   if (it.kind !== 'message' || it.state !== 'sent') return '';
+  if (it.change?.['deleted']) return 'Deleted since; nobody can see it any more';
   const who = task.party?.user ? chat.name(task.party.user) : '';
   switch (it.to ?? '') {
     case 'thread':

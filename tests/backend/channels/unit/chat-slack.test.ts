@@ -13,7 +13,8 @@ import {
 import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { AGENT_FILES, FILES } from '#tests/backend/support/companion/env.ts';
 import { asks, publish, routing } from '#backend/src/features/companions/index.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
@@ -798,3 +799,47 @@ test('the agent is told the whole thread only where the app gives it', () => {
 function noTelegram(): void {
   chat.unuse('telegram');
 }
+
+// --- files --------------------------------------------------------------------------------------------------------
+
+function pasted(id: string, name = 'image.png'): Json {
+  return { id, name, url_private: `https://files.example.com/${id}` };
+}
+
+function serveBytes(): void {
+  spyOn(globalThis, 'fetch').mockImplementation(((url: string) =>
+    Promise.resolve(
+      new Response(`bytes of ${url.split('/').pop()}`, { headers: { 'content-type': 'image/png' } }),
+    )) as unknown as typeof fetch);
+}
+
+test('two files of one name in a thread are both kept, the second with a suffix', async () => {
+  serveBytes();
+  const msg = s().threadMessage({
+    ts: '1.0',
+    user: 'U_ALEX',
+    text: 'two shots',
+    files: [pasted('F1'), pasted('F2')],
+  });
+  const [lines, paths] = await chat.transcript([msg], 'same-name');
+  expect(paths).toEqual([`${AGENT_FILES}/same-name/image.png`, `${AGENT_FILES}/same-name/image_2.png`]);
+  expect(lines.at(-1)).toBe('    attached: image.png, image_2.png');
+  expect(readFileSync(join(FILES, 'same-name', 'image.png'), 'utf8')).toBe('bytes of F1');
+  expect(readFileSync(join(FILES, 'same-name', 'image_2.png'), 'utf8')).toBe('bytes of F2');
+});
+
+test('same-named files of two messages in one transcript stay apart', async () => {
+  serveBytes();
+  const first = s().threadMessage({ ts: '1.0', user: 'U_ALEX', text: 'a', files: [pasted('F1')] });
+  const second = s().threadMessage({ ts: '2.0', user: 'U_ALEX', text: 'b', files: [pasted('F2')] });
+  const [, paths] = await chat.transcript([first, second], 'two-messages');
+  expect(paths).toEqual([`${AGENT_FILES}/two-messages/image.png`, `${AGENT_FILES}/two-messages/image_2.png`]);
+});
+
+test('a file fetched again keeps its copy, not a new one', async () => {
+  serveBytes();
+  const [first] = await s().fetchFile(pasted('F1'), 'again');
+  const [again] = await s().fetchFile(pasted('F1'), 'again');
+  const [other] = await s().fetchFile(pasted('F2'), 'again');
+  expect([basename(first), basename(again), basename(other)]).toEqual(['image.png', 'image.png', 'image_2.png']);
+});

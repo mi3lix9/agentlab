@@ -111,6 +111,20 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
             }),
           );
         }
+        // the gate writes its audit log as its own uid, in a folder of its own that nothing else can open
+        const gateAudit = `${data}/${render.AUDIT_DIR}/gate`;
+        const audit = yield* Effect.sync(() => lstatSync(gateAudit, { throwIfNoEntry: false }));
+        if ((yield* util.isRoot) && audit?.isDirectory() && audit.uid !== render.GATE_UID)
+          yield* plan.change(
+            `give ${gateAudit} to the gate`,
+            null,
+            Effect.gen(function* giving() {
+              yield* util.chown(gateAudit, render.GATE_UID);
+              yield* Effect.sync(() => {
+                chmodSync(gateAudit, 0o700);
+              });
+            }),
+          );
         // earlier applies made it the agent user's; it holds every agent's File Browser folder, so it is root's
         const files = yield* Effect.sync(() => lstatSync(`${data}/files`, { throwIfNoEntry: false }));
         if (files?.isDirectory() && files.uid !== 0)

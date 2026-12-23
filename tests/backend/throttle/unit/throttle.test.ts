@@ -27,6 +27,7 @@ import { ThrottleSpoolService } from '#backend/src/features/throttle/spool.servi
 import { toAdmit, type MemoryUse, type ThrottleJob } from '#backend/src/features/throttle/utils/scheduler.ts';
 import {
   ADMIT_GAP_MS,
+  LIGHT_MB,
   ALIVE_EVERY_MS,
   DEFAULT_MB,
   IO_PRESSURE_DEFAULT,
@@ -141,6 +142,14 @@ describe('admission', () => {
     const running = job('omar', 0, 2 * GB, { admitted: true });
     expect(admit([running, job('sara', 1)], { gap: ADMIT_GAP_MS - 1 })).toEqual([]);
     expect(admit([running, job('sara', 1)])).toEqual(['sara-1']);
+  });
+
+  test('a job known to be light does not wait for the gap, one never measured does', () => {
+    const running = job('omar', 0, 2 * GB, { admitted: true });
+    const soon = { gap: ADMIT_GAP_MS - 1 };
+    expect(admit([running, job('sara', 1), job('sara', 2, LIGHT_MB)], soon)).toEqual(['sara-2']);
+    expect(admit([running, job('sara', 1, LIGHT_MB, { known: false })], soon)).toEqual([]);
+    expect(admit([running, job('sara', 1, LIGHT_MB)], { ...soon, memory: MEMORY_PRESSURE_MAX + 1 })).toEqual([]);
   });
 
   test('disk and memory pressure hold new jobs', () => {
@@ -300,6 +309,29 @@ describe('the spool', () => {
     const alive = JSON.parse(readFileSync(join(sara, 'broker.alive'), 'utf8')) as { at: number };
     expect(alive.at).toBeGreaterThan(now - 5);
   });
+});
+
+test('two docker builds of one image run side by side, though docker never reports a peak', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'broker-'));
+  try {
+    const c = clusterIn(d);
+    const sara = join(c.agents[0]?.path ?? '', 'home', SPOOL_DIR);
+    for (const a of c.agents) mkdirSync(join(a.path, 'home', SPOOL_DIR), { recursive: true });
+    const build = { signature: 'docker build @ shop', tool: 'docker', label: 'docker build', created: 1 };
+    for (const name of ['a.job', 'b.job']) writeFileSync(join(sara, name), JSON.stringify(build));
+    const facts: Facts = {
+      pool: Effect.succeed([1000, 64_000]),
+      agent: () => Effect.succeed([500, 12_000]),
+      memoryPressure: Effect.succeed(0),
+      ioPressure: Effect.succeed(0),
+      refused: () => Effect.succeed(new Map()),
+    };
+    await tick(c, join(d, 'peaks'), facts);
+    await tick(c, join(d, 'peaks'), facts);
+    expect(['a.go', 'b.go'].map((name) => existsSync(join(sara, name)))).toEqual([true, true]);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
 });
 
 describe('the disk budget', () => {

@@ -16,6 +16,7 @@ import { restore, save, type RunSnapshot, type SavedRun } from '@/features/deps/
 import {
   BASE,
   baseTree,
+  CACHE,
   LOCK,
   RUN,
   SPLIT_OVER_FILES,
@@ -86,6 +87,8 @@ export interface DepsTree {
   readonly writeStatus: (env: DepsEnv, status: Record<string, unknown>) => Effect.Effect<void, FsError>;
   // The empty folder a sandbox takes as its /, made when it is missing.
   readonly sandboxRoot: (env: DepsEnv) => Effect.Effect<string, FsError>;
+  // The folder of the run's package cache, made when it is missing.
+  readonly cacheDir: (env: DepsEnv) => Effect.Effect<string, FsError>;
   // The test runs of the folders: each as it is, or, for a big one, its feature folders (and any test file beside them).
   readonly testUnits: (root: string, folders: readonly string[]) => Effect.Effect<string[]>;
   // Every folder under tests/ with bun tests (the web app's are Vitest's, tests/support the harness).
@@ -229,6 +232,12 @@ export class DepsTreeService extends Context.Service<DepsTreeService, DepsTree>(
           const root = join(env.dir, 'sandbox-root');
           yield* fs.mkdir(root, { recursive: true });
           return root;
+        }),
+      cacheDir: (env) =>
+        Effect.gen(function* caching() {
+          const cache = join(env.dir, CACHE);
+          yield* fs.mkdir(cache, { recursive: true });
+          return cache;
         }),
       testUnits: (root, folders) =>
         Effect.sync(() =>

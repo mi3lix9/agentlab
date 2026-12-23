@@ -4,6 +4,7 @@
 // Slack markup (or a shortcode, or an unconverted Markdown heading deeper than Discord's) may have reached Discord.
 import './env.ts';
 import { fresh as freshCompanion, setSettings, t3Quiet } from '#tests/backend/support/companion/harness.ts';
+import { outboxTick } from '#tests/backend/support/companion/outbox-pass.ts';
 import { afterEach, expect, spyOn } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -115,7 +116,7 @@ export async function agentSends(task: Task, items: unknown[], raw?: unknown): P
   const box = join(outbox.outboxFolder(), String(task.outbox));
   mkdirSync(box, { recursive: true });
   writeFileSync(join(box, 'send.json'), JSON.stringify(raw !== undefined ? raw : items));
-  await outbox.tick(task);
+  await outboxTick(task);
   await settled();
   return box;
 }

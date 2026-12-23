@@ -4,9 +4,15 @@
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
-import { REVIEW_ENDS, reviewState } from '@/features/reviews/review.machine.ts';
+import { REVIEW_ENDS, reviewState, type WaitWhy } from '@/features/reviews/review.machine.ts';
 import { state } from './host.ts';
 import { now } from './lookup.ts';
+
+// Why a review whose chat is paused waits, by the task's pause.
+export const PAUSED_WHY: Readonly<Record<string, WaitWhy>> = { limit: 'limit', signin: 'sign_in', slot: 'slot' };
+
+// Whether the entry was stopped for a newer review of its PR.
+export const superseded = (e: ReviewEntry): boolean => e.state === 'stopped' && Boolean(e.replaced_by);
 
 // The batch's entry for this PR while it is queued or running, or null.
 export function going(prId: string): ReviewEntry | null {

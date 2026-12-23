@@ -25,6 +25,9 @@ export interface Tool {
 
 export const version = (text: string | undefined): string => /(\d+\.\d+\.\d+[\w.-]*)/.exec(text ?? '')?.[1] ?? '';
 
+// A word for bash -c as one literal argument.
+const quoted = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`;
+
 const plain = (list: Published[]): Published[] => list.filter((p) => /^\d+\.\d+\.\d+$/.test(p.version));
 
 // A global package Bun installed.
@@ -62,7 +65,7 @@ export const TOOLS: Tool[] = [
     label: 'herdr',
     feed: (feeds) => githubReleases(feeds, 'herdrdev/herdr', { asset: `herdr-linux-${ARCH}` }),
     installed: { command: 'herdr' },
-    install: (p) => `install_herdr ${p.version} ${p.digest?.replace(/^sha256:/, '') ?? ''}`,
+    install: (p) => `install_herdr ${quoted(p.version)} ${quoted(p.digest?.replace(/^sha256:/, '') ?? '')}`,
     versionCmd: 'herdr',
   },
   {

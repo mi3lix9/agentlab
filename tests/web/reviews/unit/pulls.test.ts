@@ -219,6 +219,8 @@ describe('pull requests', () => {
     expect(planLine({ ...plan, sized: 'deep', reviewer: 'deep' })).toBe('Deep sized it · Deep lead');
     expect(planLine({ ...plan, sized: 'fixed', reviewer: 'deep' })).toBe('Fixed tier · Deep lead');
     expect(planLine({ ...plan, sized: 'none', reviewer: 'deep' })).toBe('Sizing failed · Deep lead');
+    const orchestrated = { ...plan, sized: 'standard', reviewer: 'deep', mode: 'orchestrator', advised: 1 } as const;
+    expect(planLine(orchestrated)).toBe('Standard sized it · Deep lead (orchestrator) · Top model advised 1×');
   });
 
   it('says what a review was sized as', () => {

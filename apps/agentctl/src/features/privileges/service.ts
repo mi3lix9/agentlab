@@ -4,7 +4,7 @@ import { Context, Effect, Layer } from 'effect';
 import { accessSync, constants, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { Config, type Cluster, type ConfigApi } from '@/core/config.ts';
-import { Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { LAUNCHER, Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import type { Args } from '@/core/utils/args.ts';
 import { backup } from '@/features/backups/index.ts';
 import { needsSudo, quote, sudoCommand } from './utils/sudo.ts';
@@ -130,7 +130,8 @@ export class PrivilegesService extends Context.Service<PrivilegesService, Privil
         if ((yield* util.isRoot) || !(yield* needsRoot(args))) return;
         const shown = `sudo agentctl ${argv.map(quote).join(' ')}`;
         if (!(yield* util.which('sudo'))) return yield* needsSudo(shown, 'sudo is not installed');
-        if (!(yield* interactive(args)) && (yield* util.run(['sudo', '-n', 'true'], { check: false }))[0]) {
+        // asked of the launcher itself, not `true`: a sudoers that allows only agentctl refuses `true`
+        if (!(yield* interactive(args)) && (yield* util.run(['sudo', '-n', '-l', LAUNCHER], { check: false }))[0]) {
           return yield* needsSudo(shown, 'it needs root and sudo asks for a password');
         }
         yield* execute(yield* sudoArgv(args, argv));

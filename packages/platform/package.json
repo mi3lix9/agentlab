@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./audit": "./src/audit/index.ts",
     "./auth": "./src/auth/index.ts",
     "./auth/approval": "./src/auth/approval.ts",
     "./changes": "./src/changes/index.ts",

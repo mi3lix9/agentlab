@@ -107,7 +107,11 @@ test('the script writes one JSON line per restart, and leaves the checks’ own 
 
 // Runs the autoheal script over a fake docker whose one unhealthy container is the agent sara's, with `streak` failed
 // checks; the restarts asked of docker, and what the script said.
-function heal(streak: number, stall: 'fresh' | 'old' | 'none'): { restarted: string[]; said: string } {
+function heal(
+  streak: number,
+  stall: 'fresh' | 'old' | 'none',
+  deployed: 'compose' | 'coolify' = 'compose',
+): { restarted: string[]; said: string } {
   const root = mkdtempSync(join(tmpdir(), 'heal-'));
   try {
     const bin = join(root, 'bin');
@@ -123,7 +127,9 @@ function heal(streak: number, stall: 'fresh' | 'old' | 'none'): { restarted: str
         '  inspect) case "$3" in',
         `    *FailingStreak*) echo ${streak} ;;`,
         '    *.Name*) echo /sara-agent ;;',
-        '    *compose.project*) echo agentlab-agent-sara ;;',
+        // Coolify: the project is the service's uuid, the stack's name is in coolify.resourceName
+        `    *compose.project*) echo ${deployed === 'coolify' ? 'azvccopkhmw4rzclmnmy' : 'agentlab-agent-sara'} ;;`,
+        `    *coolify.resourceName*) echo ${deployed === 'coolify' ? 'agentlab-agent-sara' : ''} ;;`,
         '    *compose.service*) echo agent ;;',
         '    *Health.Log*) printf "curl: (28) timed out\\n\\n" ;;',
         '  esac ;;',
@@ -172,6 +178,13 @@ test('an agent is restarted only after an hour of failed checks, and never while
   expect(heal(90, 'old').restarted).toEqual(['abc']);
 });
 
+test('an agent deployed by Coolify, its project named by uuid, gets the same hour of failed checks', () => {
+  const early = heal(10, 'none', 'coolify');
+  expect(early.restarted).toEqual([]);
+  expect(early.said).toContain('not restarting sara-agent yet: an agent, unhealthy for 10 checks');
+  expect(heal(guards.AGENT_FAILED_CHECKS, 'none', 'coolify').restarted).toEqual(['abc']);
+});
+
 test('apply replaces the hand-made autoheal, writes its own and turns the timer on; again changes nothing', async () => {
   const { calls, files, plan, service } = hostWith({ timer: false });
   writeFileSync(files.handTimer, '[Timer]\n');
@@ -207,7 +220,7 @@ test('zram is a quarter of the RAM, at most 8 GiB, and leaves a zram swap alread
   expect(guards.zramSize(8 * 2 ** 30)).toBe('2048M');
   expect(guards.zramSize(32 * 2 ** 30)).toBe('8192M');
   expect(guards.zramSize(128 * 2 ** 30)).toBe('8192M');
-  const text = guards.zramScript(16 * 2 ** 30);
+  const text = guards.zramScript(16 * 2 ** 30, true);
   expect(text).toContain("if ! grep -q '^/\\(dev/\\)\\?zram' /proc/swaps; then");
   expect(text).toContain('--size 4096M');
   expect(text).toContain('swapon -p 100 /dev/zram$n');
@@ -217,31 +230,68 @@ test('zram is a quarter of the RAM, at most 8 GiB, and leaves a zram swap alread
   expect(p.exitCode).toBe(0);
 });
 
-test('the cache trim drops the cache only above 4 GiB and logs what it released', () => {
-  const bin = join(dir, 'bin');
-  mkdirSync(bin);
-  // a free whose cache column drops from 6000 MB to 1500 MB; the script's drop_caches write and its log go to files here
-  writeFileSync(
-    join(bin, 'free'),
-    `#!/bin/bash\nf=${dir}/ran; if [ -e $f ]; then c=1500; else c=6000; touch $f; fi\necho "Mem: 1 2 3 4 $c 6"\n`,
+test('on WSL the boot script keeps 512 MiB free for Windows’ connections, less on a small one, none elsewhere', () => {
+  expect(guards.wslFreeKb(32 * 2 ** 30)).toBe(524_288);
+  expect(guards.wslFreeKb(128 * 2 ** 30)).toBe(524_288);
+  expect(guards.wslFreeKb(8 * 2 ** 30)).toBe(262_144);
+  expect(guards.zramScript(32 * 2 ** 30, true)).toContain('sysctl -q vm.min_free_kbytes=524288');
+  expect(guards.zramScript(32 * 2 ** 30, true)).toContain(
+    'sysctl -qe vm.watermark_scale_factor=200 vm.compaction_proactiveness=90',
   );
-  writeFileSync(join(bin, 'sync'), '#!/bin/bash\n');
-  for (const f of ['free', 'sync']) chmodSync(join(bin, f), 0o755);
-  const log = join(dir, 'trim.log');
+  expect(guards.zramScript(32 * 2 ** 30, false)).not.toContain('min_free_kbytes');
+});
+
+test('a boot script that changed runs again now, not at the next boot', async () => {
+  const { calls, files, plan, service } = hostWith({ timer: true });
+  writeFileSync(files.zramScript, guards.zramScript(32 * 2 ** 30, false));
+  writeFileSync(files.zramService, guards.zramService());
+  await Effect.runPromise(service.ensureZram(plan(false), true));
+  expect(readFileSync(files.zramScript, 'utf8')).toBe(guards.zramScript(32 * 2 ** 30, true));
+  expect(calls).toEqual([
+    ['systemctl', 'daemon-reload'],
+    ['systemctl', 'restart', 'agentlab-zram.service'],
+  ]);
+});
+
+// Runs the trim script over a free whose cache starts at `from` MB and loses `step` MB at each reading after the first;
+// reclaim, drop_caches and the log are files here. Returns the readings made, what was dropped and the log.
+function trimmed(from: number, step: number, reclaims: boolean) {
+  const at = mkdtempSync(join(dir, 'trim-'));
+  const path = (name: string) => join(at, name);
+  const read = (name: string) => (existsSync(path(name)) ? readFileSync(path(name), 'utf8') : '');
+  writeFileSync(
+    path('free'),
+    `#!/bin/bash\nn=$(cat ${at}/n 2>/dev/null || echo 0); echo $((n + 1)) >${at}/n\necho "Mem: 1 2 3 4 $((${from} - n * ${step})) 6"\n`,
+  );
+  writeFileSync(path('sync'), '#!/bin/bash\n');
+  for (const f of ['free', 'sync']) chmodSync(path(f), 0o755);
   const text = guards
     .trimScript()
-    .replace('/proc/sys/vm/drop_caches', join(dir, 'drop'))
-    .replaceAll(guards.files.trimLog, log);
-  writeFileSync(join(dir, 'trim'), text);
-  const p = Bun.spawnSync(['bash', join(dir, 'trim')], {
-    env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
-  });
+    .replace('/proc/sys/vm/drop_caches', path('drop'))
+    .replace(guards.files.reclaim, reclaims ? path('reclaim') : path('none/reclaim'))
+    .replaceAll(guards.files.trimLog, path('log'));
+  writeFileSync(path('trim'), text);
+  const p = Bun.spawnSync(['bash', path('trim')], { env: { ...process.env, PATH: `${at}:${process.env['PATH']}` } });
   expect(p.exitCode).toBe(0);
-  expect(readFileSync(join(dir, 'drop'), 'utf8').trim()).toBe('1');
-  expect(readFileSync(log, 'utf8')).toMatch(
-    /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cache 6000 MB -> 1500 MB: released 4500 MB\n$/,
-  );
+  return { readings: Number(read('n')), drop: read('drop').trim(), reclaim: read('reclaim').trim(), log: read('log') };
+}
+
+test('the cache trim gives back the least used cache in steps, 3 GiB at most a run, and never drops it whole', () => {
+  const r = trimmed(20_000, 256, true);
+  expect(r).toMatchObject({ readings: 14, drop: '', reclaim: '256M swappiness=0' }); // before, 12 steps, after
+  expect(r.log).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cache 20000 MB -> 16672 MB: released 3328 MB\n$/);
   expect(guards.trimTimer()).toContain('OnUnitActiveSec=15min');
+});
+
+test('the cache trim stops at 8 GiB, and leaves a smaller cache alone', () => {
+  expect(trimmed(8600, 256, true).readings).toBe(4); // before, 8344, 8088 (stops), after
+  expect(trimmed(8192, 256, true)).toEqual({ readings: 1, drop: '', reclaim: '', log: '' });
+});
+
+test('on a kernel that cannot reclaim by use the cache trim drops the cache whole', () => {
+  const r = trimmed(9000, 7500, false);
+  expect(r.drop).toBe('1');
+  expect(r.log).toEndWith('cache 9000 MB -> 1500 MB: released 7500 MB\n');
 });
 
 test('apply replaces the hand-made zram and cache trim with its own; the trim only on WSL', async () => {
@@ -257,12 +307,12 @@ test('apply replaces the hand-made zram and cache trim with its own; the trim on
   }
   await Effect.runPromise(service.ensureCacheTrim(plan(false), false));
   expect(calls).toEqual([]);
-  await Effect.runPromise(service.ensureZram(plan(false)));
+  await Effect.runPromise(service.ensureZram(plan(false), true));
   await Effect.runPromise(service.ensureCacheTrim(plan(false), true));
   for (const f of Object.entries(files).filter(([k]) => /^hand(Zram|Trim)/.test(k))) {
     expect(existsSync(f[1])).toBe(false);
   }
-  expect(readFileSync(files.zramScript, 'utf8')).toBe(guards.zramScript(32 * 2 ** 30));
+  expect(readFileSync(files.zramScript, 'utf8')).toBe(guards.zramScript(32 * 2 ** 30, true));
   expect(readFileSync(files.trimScript, 'utf8')).toBe(guards.trimScript());
   expect(calls).toEqual([
     ['systemctl', 'disable', '--now', 'homelab-zram.service'],
@@ -274,7 +324,7 @@ test('apply replaces the hand-made zram and cache trim with its own; the trim on
   ]);
   calls.length = 0;
   OUT.changes = [];
-  await Effect.runPromise(service.ensureZram(plan(false)));
+  await Effect.runPromise(service.ensureZram(plan(false), true));
   await Effect.runPromise(service.ensureCacheTrim(plan(false), true));
   expect(calls).toEqual([]);
   expect(OUT.changes).toEqual([]);

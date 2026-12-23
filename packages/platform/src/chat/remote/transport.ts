@@ -757,5 +757,6 @@ function look(opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'>): 
     ...(opts.buttons !== undefined ? { buttons: opts.buttons ? opts.buttons.map((b) => [...b] as const) : null } : {}),
     ...(opts.aloud !== undefined ? { aloud: opts.aloud } : {}),
     ...(opts.firstPiece ? { firstPiece: true } : {}),
+    ...(opts.color ? { color: opts.color } : {}),
   };
 }

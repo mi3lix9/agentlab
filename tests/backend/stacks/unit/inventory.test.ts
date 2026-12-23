@@ -157,15 +157,8 @@ test('the core services are joined to every agent network they miss; a failed jo
   expect(fix).toEqual({ container: 'gate-1', service: 'gate', connect: ['agentlab-omar'], disconnect: [], agent: '' });
   if (!fix) throw new Error('no fix');
   expect((await rejection(applyFix(fake.host, fix))).message).toContain('no such network');
-  expect(fake.calls.at(-1)?.cmd).toEqual([
-    'docker',
-    'network',
-    'connect',
-    '--alias',
-    'gate',
-    'agentlab-omar',
-    'gate-1',
-  ]);
+  // no alias: the edge finds `gate` on the edge network alone, the only address the gate answers
+  expect(fake.calls.at(-1)?.cmd).toEqual(['docker', 'network', 'connect', 'agentlab-omar', 'gate-1']);
 });
 
 test('the inventory tags containers by Compose project (or Coolify uuid)', () => {

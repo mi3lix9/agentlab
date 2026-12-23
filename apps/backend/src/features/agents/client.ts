@@ -1,7 +1,7 @@
 // Each agent's Accounts app (contracts' `accounts`, :8790 on the agent's network): its card, its Accounts page and
-// buttons. The hub scopes every call to the agent's owner before it makes it. An agent's card is slow to make (CLI
-// calls), so the hub keeps each answer: one younger than SUMMARY_FRESH is used as is, one younger than SUMMARY_KEEP
-// answers at once while a new one is fetched behind it; any change made through the hub drops it.
+// buttons. The hub scopes every call to the agent's owner before it makes it. What is slow to make (CLI calls, its
+// chats' databases) is kept (core/utils/kept.ts): the last answer comes at once while a new one is fetched behind it, `changed`
+// is told when that one differs, and any change made through the hub drops it.
 import { client, CallError, type Client, type Input, type Output } from '@agentlab/core';
 import { accounts, KEY_HEADER, summaryFromWire, type Summary } from '@agentlab/core/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
@@ -16,19 +16,28 @@ import {
 } from '@agentlab/core/runtime';
 import { Context, Layer } from 'effect';
 import { Refusal } from '@/core/answer.ts';
+import { KeptAnswers } from '@/core/utils/kept.ts';
+import { sameCard } from './utils/summary.ts';
 import { readFromWire } from './utils/wire.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms
 export const SUMMARY_KEEP = 600_000; // ms
+export const PAGE_FRESH = 2_000; // ms: what a page of the agent shows, asked again behind every look
 export const ASKS_TIMEOUT = 2_000; // ms: an agent that hangs never holds the menu's Needs you number
 
 type Calls = typeof accounts;
 export type { Summary };
 
-interface Kept {
-  asked: number; // when it was asked for
-  summary: Summary | null;
-}
+// The reads that are slow to make, each with the screens that show it (the names /api/events tells a tab).
+const KEPT_READS: readonly (readonly [keyof Calls, readonly string[]])[] = [
+  ['page', ['accounts']],
+  ['devices', ['devices', 't3-apps']],
+  ['models', ['models']],
+  ['keepalive', ['keepalive']],
+];
+
+// Told when the agent has something newer to show on these screens.
+export type AgentChanged = (agent: string, screens: readonly string[]) => void;
 
 export interface AgentsApi {
   asksTimeoutMs: number;
@@ -67,17 +76,32 @@ export interface AgentsApi {
   t3Thread(agent: string, thread: string): Promise<ThreadIssue | null>;
   // a browser's sign-in to the agent's T3 web app: T3's Set-Cookie, [] when it is signed in already or can't be asked
   t3Session(agent: string, browser: Input<typeof accounts.browserSession>): Promise<string[]>;
+  // everything kept of the agent's
   forget(agent: string): void;
 }
 
 export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('agentlab/agents/AgentsClient') {
-  static make(urlOf: (agent: string) => string, keyOf: (agent: string) => string, fetcher?: typeof fetch): AgentsApi {
-    const kept = new Map<string, Kept>();
-    const forgotten = new Map<string, number>(); // agent -> when its kept summary was dropped
-    const refreshing = new Map<string, Promise<Summary | null>>();
-    const asks = new Map<string, { asked: number; n: number }>(); // agent -> its PR watches' asks
-    const asksDropped = new Map<string, number>();
-    const counting = new Map<string, Promise<number>>();
+  static make(
+    urlOf: (agent: string) => string,
+    keyOf: (agent: string) => string,
+    fetcher?: typeof fetch,
+    changed: AgentChanged = () => undefined,
+  ): AgentsApi {
+    // an answer kept by agent, shown on these screens
+    const keptFor = <T>(screens: readonly string[], freshMs = PAGE_FRESH, same?: (a: T, b: T) => boolean) =>
+      new KeptAnswers<T>({
+        freshMs,
+        keepMs: SUMMARY_KEEP,
+        changed: (agent) => {
+          changed(agent, screens);
+        },
+        ...(same ? { same } : {}),
+      });
+    const cards = keptFor<Summary | null>(['overview', 'nav'], SUMMARY_FRESH, sameCard);
+    const asks = keptFor<number>(['nav'], SUMMARY_FRESH); // its PR watches' asks
+    const failedJobs = keptFor<JobView[]>(['overview']);
+    const watchLists = keptFor<Output<typeof watchOwner.list>>(['watches', 'overview', 'nav']);
+    const reads = new Map(KEPT_READS.map(([call, screens]) => [call, keptFor<unknown>(screens)]));
 
     // Each call carries the agent's Accounts key: the companions on its network have none.
     const options = (agent: string, timeoutMs: number) => ({
@@ -88,49 +112,35 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
     });
     const api = (agent: string, timeoutMs = 60_000): Client<Calls> => client(accounts, options(agent, timeoutMs));
 
-    const fetchSummary = (agent: string): Promise<Summary | null> => {
-      const running = refreshing.get(agent);
-      if (running) return running;
-      const asked = performance.now();
-      const made = api(agent)
-        .summary({})
-        .then(
-          (s) => summaryFromWire(s),
-          () => null,
-        )
-        .then((s) => {
-          if (asked >= (forgotten.get(agent) ?? -Infinity)) kept.set(agent, { asked, summary: s });
-          return s;
-        })
-        .finally(() => {
-          refreshing.delete(agent);
-        });
-      refreshing.set(agent, made);
-      return made;
-    };
-
-    const summary = async (agent: string): Promise<Summary | null> => {
-      const held = kept.get(agent);
-      const age = held ? performance.now() - held.asked : Infinity;
-      if (held && age < SUMMARY_FRESH) return held.summary;
-      if (held && age < SUMMARY_KEEP) {
-        void fetchSummary(agent);
-        return held.summary;
-      }
-      return fetchSummary(agent);
-    };
+    const summary = (agent: string): Promise<Summary | null> =>
+      cards.get(agent, () =>
+        api(agent)
+          .summary({})
+          .then(
+            (s) => summaryFromWire(s),
+            () => null,
+          ),
+      );
 
     const forget = (agent: string): void => {
-      kept.delete(agent);
-      forgotten.set(agent, performance.now());
+      cards.forget(agent);
+      for (const held of reads.values()) held.forget(agent);
+    };
+    const forgetWatches = (agent: string): void => {
+      asks.forget(agent);
+      watchLists.forget(agent);
     };
 
     const self: AgentsApi = {
       asksTimeoutMs: ASKS_TIMEOUT,
       get: async (agent, call, input) => {
-        try {
+        const ask = async (): Promise<Output<Calls[typeof call]>> => {
           const fn = api(agent)[call] as (i: typeof input) => Promise<Output<Calls[typeof call]>>;
           return readFromWire(call, await fn(input));
+        };
+        const held = reads.get(call) as KeptAnswers<Output<Calls[typeof call]>> | undefined;
+        try {
+          return await (held ? held.get(agent, ask) : ask());
         } catch (error) {
           throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
         }
@@ -153,13 +163,17 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
         const answers = await Promise.all(agents.map((a) => summary(a)));
         return new Map(agents.map((a, i) => [a, answers[i] ?? null]));
       },
-      jobs: async (agent, state) => {
-        try {
-          const own = client(jobs, options(agent, 10_000));
-          return (await own.list(state ? { state } : {})).jobs;
-        } catch {
-          return [];
-        }
+      jobs: (agent, state) => {
+        const list = async (): Promise<JobView[]> => {
+          try {
+            const own = client(jobs, options(agent, 10_000));
+            return (await own.list(state ? { state } : {})).jobs;
+          } catch {
+            return [];
+          }
+        };
+        // the failed ones are asked for by every look at Home
+        return state === 'failed' ? failedJobs.get(agent, list) : list();
       },
       jobsApi: (agent) => client(jobs, options(agent, 15_000)),
       job: async (agent, act, queue, id) => {
@@ -170,40 +184,27 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
           if (error instanceof CallError && error.status >= 400 && error.status < 500)
             throw new Refusal(error.message, { cause: error });
           throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
+        } finally {
+          failedJobs.forget(agent);
         }
       },
       watches: async (agent) => {
         try {
-          return await client(watchOwner, options(agent, 15_000)).list({});
+          return await watchLists.get(agent, () => client(watchOwner, options(agent, 15_000)).list({}));
         } catch (error) {
           throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
         }
       },
-      watchAsks: async (agent) => {
-        const held = asks.get(agent);
-        const age = held ? performance.now() - held.asked : Infinity;
-        if (held && age < SUMMARY_FRESH) return held.n;
-        const counted = ((): Promise<number> => {
-          const running = counting.get(agent);
-          if (running) return running;
-          const asked = performance.now();
-          const made = client(watchOwner, options(agent, self.asksTimeoutMs))
+      watchAsks: (agent) => {
+        const before = asks.last(agent) ?? 0;
+        return asks.get(agent, () =>
+          client(watchOwner, options(agent, self.asksTimeoutMs))
             .needs({})
             .then(
               (r) => r.asks,
-              () => asks.get(agent)?.n ?? 0,
-            )
-            .then((n) => {
-              if (asked >= (asksDropped.get(agent) ?? -Infinity)) asks.set(agent, { asked, n });
-              return n;
-            })
-            .finally(() => {
-              counting.delete(agent);
-            });
-          counting.set(agent, made);
-          return made;
-        })();
-        return held && age < SUMMARY_KEEP ? held.n : counted;
+              () => before,
+            ),
+        );
       },
       watch: async (agent, input) => {
         const own = client(watchOwner, options(agent, 30_000));
@@ -225,8 +226,7 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
           }
           throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
         } finally {
-          asks.delete(agent);
-          asksDropped.set(agent, performance.now());
+          forgetWatches(agent);
         }
       },
       t3Activity: async (agent) => activityFromWire(await client(runtime, options(agent, 10_000)).activity({})),
@@ -245,7 +245,11 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
           return [];
         }
       },
-      forget,
+      forget: (agent) => {
+        forget(agent);
+        forgetWatches(agent);
+        failedJobs.forget(agent);
+      },
     };
     return self;
   }

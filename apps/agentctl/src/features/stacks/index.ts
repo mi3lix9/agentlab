@@ -42,6 +42,7 @@ export type { StacksQueueFolders } from './queuefolders.service.ts';
 export type { StacksQueues } from './queues.service.ts';
 export type { StacksRelease } from './release.service.ts';
 export type { StacksRender } from './render.service.ts';
+export { GPU_DEVICE } from './utils/compose.ts';
 export { type StackKind } from './utils/coolify.ts';
 export { Checks, type Check } from './utils/health.ts';
 export { HOST_QUEUE, HOST_QUEUE_SOCKET } from './utils/queues.ts';

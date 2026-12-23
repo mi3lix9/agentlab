@@ -125,10 +125,10 @@ describe('a board’s closed issues', () => {
       { id: 'd', type: 'completed', role: 'done' },
     ] as Parameters<typeof countsOf>[0];
     const live = [
-      issue({ id: '1', status: 'r' }),
-      issue({ id: '2', status: 'w' }),
-      issue({ id: '3', status: 'v', start: { state: 'ask' } }),
-      issue({ id: '4', status: 'd' }),
+      { id: '1', board: 'b1', status: 'r', asks: false },
+      { id: '2', board: 'b1', status: 'w', asks: false },
+      { id: '3', board: 'b1', status: 'v', asks: true },
+      { id: '4', board: 'b1', status: 'd', asks: false },
     ];
     expect(countsOf(statuses, live, new Map())).toEqual({ open: 3, ready: 1, working: 1, review: 1, waiting: 1 });
   });

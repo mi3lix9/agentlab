@@ -45,7 +45,11 @@ const USE_ICONS: Record<Use, string> = {
   reviews: 'eye',
 };
 const tierOptions = TIERS.map((t) => ({ value: t, label: TIER_WORDS[t].title }));
-const reviewOptions = [{ value: 'ladder' as const, label: 'Ladder' }, ...tierOptions];
+const reviewOptions = [
+  { value: 'orchestrator' as const, label: 'Orchestrator' },
+  { value: 'ladder' as const, label: 'Ladder' },
+  ...tierOptions,
+];
 
 /** Which model each kind of work runs on: one switch (Token efficiency mode), the three tiers as T3 reports them, and
  * which tier each kind of work uses. */

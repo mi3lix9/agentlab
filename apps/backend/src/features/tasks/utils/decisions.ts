@@ -111,6 +111,7 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
     case 'login':
       return row(id, 'login', at, `Send ${it.label || who} their login?`, md, who, k, 'Send login', "Don't send");
     case 'edit':
+      if (it.change?.['delete']) return row(id, 'edit', at, 'Delete your message?', md, who, k, 'Delete it', 'Keep it');
       return row(id, 'edit', at, 'Edit your message?', md, who, k, 'Edit it', "Don't edit");
     case 'post': {
       const toPeople = Boolean(it.post?.to?.length);

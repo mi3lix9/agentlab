@@ -15,6 +15,7 @@ import {
   ladder,
   ladderLine,
   modelsLine,
+  orchestrate,
   parse,
   parseVerdict,
   Plan,
@@ -79,6 +80,7 @@ const sized = (complexity: Size, over: Partial<Sized> = {}): Sized => ({
   guard: false,
   runnable: true,
   removes: false,
+  code: true,
   ...over,
 });
 
@@ -339,6 +341,7 @@ describe('the models and lanes for each size', () => {
                   guard,
                   runnable,
                   removes,
+                  code: true,
                   ...(escalate ? { escalate } : {}),
                 });
                 const work = [
@@ -572,6 +575,9 @@ describe('what it says about a plan', () => {
       '**Models:** Quick sized it · Standard lead · lead lowest · one pass',
     );
     expect(closing([], '', 'pass', '')).toBe('');
+    expect(closing([], '', 'waiting', '')).toBe(
+      '**QA:** not run yet. Fix what blocks, ask for another review, and it runs then.',
+    );
   });
 });
 
@@ -748,6 +754,37 @@ describe('the brief', () => {
     const text = lead(facts(), { ...opts, plan: choose(sized('small', { runnable: false })) });
     expect(text).toContain('No QA lane runs on this PR: leave "qa" out of review.json');
     expect(text).not.toContain('The QA child thread reports');
+    expect(text).not.toContain('## QA in parallel');
+  });
+
+  test('QA is set up once, then checked by several children at once on lane d’s model, in either mode', () => {
+    const plans = [choose(sized('large')), orchestrate(sized('large'))];
+    for (const plan of plans) {
+      const text = lead(facts(), { ...opts, plan });
+      const extra = text.slice(text.indexOf('## QA in parallel'), text.indexOf('## 5. Verify'));
+      expect(extra).toContain(`${opts.box}/qa-plan.md`);
+      expect(extra.match(/target\.model "m-sonnet"/g)).toHaveLength(2); // the setup child and the groups
+      expect(extra.indexOf('no waitForTimeout')).toBeGreaterThan(0);
+      expect(extra).toContain('The kit never makes twice what did not change');
+      expect(extra).toContain('qa-browser page <name>'); // things are tried on one open page, not a script per try
+      expect(extra).toContain('qa-browser run node'); // a Chrome that is open already, not one per case
+      expect(extra).toContain('qa-browser shots'); // one load per page, not one per width
+      expect(flat(extra)).toContain('may stop and delete everything this review itself started or made for its QA');
+      expect(flat(extra)).toContain('It does not try claims, probe pages'); // setup is short, the groups run at once
+      expect(extra).toContain('env -u T3CODE_THREAD_ID -u T3CODE_CLAUDE_CLI'); // T3 kills by either marker
+      expect(flat(extra)).toContain("It does not cover another review's copies");
+      expect(text.indexOf('d. QA, only when')).toBeLessThan(text.indexOf('## QA in parallel')); // the core lane first
+    }
+  });
+
+  test('QA runs last, and only when nothing blocks', () => {
+    for (const plan of [choose(sized('large')), orchestrate(sized('large'))]) {
+      const text = flat(lead(facts(), { ...opts, plan }));
+      expect(text).toContain('QA comes last, and only on code that checks out');
+      expect(text).toContain('started the moment nothing blocks');
+      expect(text).toContain('Non-blocking findings never hold it back');
+      expect(text).toContain('When something blocks there is no QA and no code.json: go straight to step 7');
+    }
   });
 
   test('repository instructions set the standard only, in the companion brief and in Docket brief, with or without a plan', () => {

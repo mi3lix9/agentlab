@@ -275,7 +275,7 @@ test('a T3 chat is opened, settled and made active by chat-state alone', () => {
   ]);
 });
 
-test('the agent-side chat owners are exactly the files of its own watch, mention and run records', () => {
+test('the agent-side chat owners are exactly the files of its own watch, mention, run and QA kit records', () => {
   const body = 'export const f = () => [chats.start(a, b, c), d.t3.settle(a), t3.settle(a)];\n';
   const r = tree({
     'apps/backend/src/features/watches/index.ts': 'export {};\n',
@@ -289,6 +289,7 @@ test('the agent-side chat owners are exactly the files of its own watch, mention
   });
   expect([...AGENT_CHAT_OWNERS].toSorted()).toEqual([
     'mentions/service.ts',
+    'qa-kits/service.ts',
     'runs/utils/effects.ts',
     'watches/utils/check-chats.ts',
   ]);

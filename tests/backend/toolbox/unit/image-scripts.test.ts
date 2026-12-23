@@ -314,6 +314,16 @@ test('the managed settings deny the tools and hook them to the script, where use
   expect(docker).toContain('image/use-t3-threads /usr/local/bin/');
 });
 
+test('a folder a 644 COPY writes into is made first: COPY would make it 644 too, closed to the agent user', () => {
+  const docker = readFileSync(join(IMAGE, 'Dockerfile'), 'utf8');
+  const made = /install -d -m 755 (.+?) \\/.exec(docker)?.[1]?.split(' ') ?? [];
+  const there = new Set(['/etc', '/etc/profile.d', ...made]); // the first two are in the base image already
+  const targets = [...docker.matchAll(/^COPY --chmod=644 .* (\/\S+)$/gm)].map((m) => m[1] ?? '');
+  const folders = targets.map((t) => t.slice(0, t.lastIndexOf('/')));
+  expect(folders).toContain('/etc/codex');
+  expect(folders.filter((f) => !there.has(f))).toEqual([]);
+});
+
 test('Claude Code and Codex hook every shell and MCP call to the review guard', () => {
   const claude = managed().hooks.PreToolUse[1];
   const toml = Bun.TOML.parse(readFileSync(join(IMAGE, 'codex-requirements.toml'), 'utf8')) as {

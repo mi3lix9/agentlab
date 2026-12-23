@@ -44,7 +44,8 @@ export type WatchFor = z.output<typeof WatchFor>;
 export const ReleaseSignal = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('github-deployment'), environment: z.string().min(1).default('production') }),
   z.object({ kind: z.literal('workflow'), workflow: z.string().min(1), branch: z.string().min(1).default('main') }),
-  z.object({ kind: z.literal('github-release') }),
+  // prefix: the tags of one app's releases, in a repository that ships several
+  z.object({ kind: z.literal('github-release'), prefix: z.string().default('') }),
   z.object({ kind: z.literal('tag'), prefix: z.string().default('') }),
   z.object({
     kind: z.literal('mcp'),
@@ -86,7 +87,7 @@ export const Handover = z.object({
   no_signal: z.array(z.string().max(300)).max(20).default([]), // parts of the diff with no log or error signal
   learned: z.string().max(4000).default(''),
   production: z.array(ProductionTag).max(MAX_TAGS).default([]), // how each source the checks read names production
-  release: ReleaseSignal.optional(), // how production deploys show, for a repository with no approved signal yet
+  release: ReleaseSignal.optional(), // how this PR's production deploys show, where the repository's known signal is not it
   cannot_see: z.string().max(500).default(''), // nothing connected can see production: what it looked at
 });
 export type Handover = z.output<typeof Handover>;

@@ -5,7 +5,8 @@ import type { Queue } from 'bullmq';
 import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
 import { AgentCtx, type Ctx } from '#backend/src/core/agent-ctx.ts';
-import { Database, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { Pause } from '#backend/src/core/pause.ts';
 import { AgentQueue, IndexQueue } from '#backend/src/core/queue.ts';
 import { Runner } from '#backend/src/core/runner.ts';
@@ -27,7 +28,16 @@ import {
   type Cancelled,
 } from '#backend/src/features/chats/index.ts';
 import { CodeIndexService } from '#backend/src/features/code-index/index.ts';
-import { ConnectorsService } from '#backend/src/features/connectors/index.ts';
+import {
+  ConnectorsMcpClient,
+  ConnectorsService,
+  ConnectorsSigninRepository,
+  ConnectorsSigninService,
+  SigninKeeper,
+  type Mcp,
+  type SigninJobs,
+  type Spec,
+} from '#backend/src/features/connectors/index.ts';
 import { DocketMcpController, DocketMcpRegisterService } from '#backend/src/features/docket-mcp/index.ts';
 import { MentionHost, MentionsService, type MentionHostApi } from '#backend/src/features/mentions/index.ts';
 import { ModelsController, ModelsLayer, ModelsService } from '#backend/src/features/models/index.ts';
@@ -40,10 +50,8 @@ import {
   WatchesController,
   WatchesFolderService,
   WatchesHostService,
-  WatchesMcpClient,
   WatchesRepository,
   WatchesService,
-  type Spec,
   type WatchDeps,
 } from '#backend/src/features/watches/index.ts';
 import { WorkspaceHost, WorkspaceService } from '#backend/src/features/workspace/index.ts';
@@ -126,6 +134,7 @@ export interface AppFeatures {
   signIns: Context.Service.Shape<typeof SignInsService>;
   signInsController: Context.Service.Shape<typeof SignInsController>;
   connectors: Context.Service.Shape<typeof ConnectorsService>;
+  signin: Context.Service.Shape<typeof ConnectorsSigninService>;
   codeIndex: Context.Service.Shape<typeof CodeIndexService>;
   agentsController: Context.Service.Shape<typeof AgentsController>;
   linkEndpoint: Context.Service.Shape<typeof AgentLinkEndpointController>;
@@ -134,10 +143,19 @@ export interface AppFeatures {
   chatsTriage: Context.Service.Shape<typeof ChatsTriageService>;
 }
 
+// A queue with no schedulers, and none made.
+const noQueue = {
+  getJobScheduler: () => Promise.resolve(undefined),
+  getJobSchedulers: () => Promise.resolve([]),
+  upsertJobScheduler: () => Promise.resolve(undefined),
+  removeJobScheduler: () => Promise.resolve(false),
+} as unknown as Queue;
+
 export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
   const services = Layer.mergeAll(
     SignInsService.layer,
     ConnectorsService.layer,
+    ConnectorsSigninService.layer,
     CodeIndexService.layer,
     ChatsTriageService.layer,
   );
@@ -152,7 +170,16 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
   ).pipe(
     Layer.provide(SignInsCardService.asCard),
     Layer.provideMerge(services),
-    Layer.provide(Layer.mergeAll(AgentCtx.layer(ctx), Layer.succeed(IndexQueue, indexQueue), Runner.layer(Effect))),
+    Layer.provide(
+      Layer.mergeAll(
+        AgentCtx.layer(ctx),
+        Layer.succeed(IndexQueue, indexQueue),
+        Runner.layer(Effect),
+        // the connectors' sign-in keeper: its rows and its schedule, which no test of these features runs
+        Database.layer(openMigrated('', MIGRATIONS.accounts).db),
+        Layer.succeed(AgentQueue, noQueue),
+      ),
+    ),
   );
   const built = Effect.gen(function* built() {
     return {
@@ -161,6 +188,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
       signIns: yield* SignInsService,
       signInsController: yield* SignInsController,
       connectors: yield* ConnectorsService,
+      signin: yield* ConnectorsSigninService,
       codeIndex: yield* CodeIndexService,
       agentsController: yield* AgentsController,
       linkEndpoint: yield* AgentLinkEndpointController,
@@ -210,13 +238,29 @@ export function watchPartsOf(db: Db, specFor: (server: string) => Spec | 'not_si
   const parts = Effect.gen(function* parts() {
     const repository = yield* WatchesRepository;
     const folders = yield* WatchesFolderService;
-    const mcp = yield* WatchesMcpClient;
+    const mcp = yield* ConnectorsMcpClient;
     return { repo: repository.store, files: folders.files, mcp: mcp.pool(specFor) };
   });
-  const layer = Layer.mergeAll(WatchesRepository.layer, WatchesFolderService.layer, WatchesMcpClient.layer).pipe(
+  const layer = Layer.mergeAll(WatchesRepository.layer, WatchesFolderService.layer, ConnectorsMcpClient.layer).pipe(
     Layer.provide(Database.layer(db)),
   );
   return Effect.runSync(parts.pipe(Effect.provide(layer)));
+}
+
+// The connectors' sign-in keeper over runs.db's rows, on a test's context, pool and schedule (no queue).
+export function keeperOf(
+  db: Db,
+  ctx: Ctx,
+  mcp: Pick<Mcp, 'tools'>,
+  jobs: SigninJobs,
+  mtimeMs: (file: string) => number,
+): SigninKeeper {
+  const { store } = Effect.runSync(
+    Effect.service(ConnectorsSigninRepository).pipe(
+      Effect.provide(ConnectorsSigninRepository.layer.pipe(Layer.provide(Database.layer(db)))),
+    ),
+  );
+  return SigninKeeper.make({ ctx, store, mcp, jobs, mtimeMs });
 }
 
 // The watches' service and routes, on what a test runs them with (its context, runs.db, chats, T3, queue).

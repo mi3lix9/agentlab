@@ -1,6 +1,6 @@
 // Sizes a run's pull request on the review ladder (the companion's, `@agentlab/platform/review`) and writes its review chat's brief.
-import type { Tier } from '@agentlab/core/models';
-import { UNTRUSTED, planNote, steps, type Models } from '@agentlab/platform/review/brief';
+import type { ModelSettings } from '@agentlab/core/models';
+import { UNTRUSTED, advisedOf, planNote, steps, type Models } from '@agentlab/platform/review/brief';
 import {
   MAX_DIFF,
   MAX_FILES_SHOWN,
@@ -14,6 +14,7 @@ import {
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 
 type Gh = (args: string[]) => Promise<{ code: number; out: string }>;
+type Reviews = ModelSettings['uses']['reviews'];
 
 interface Pr {
   repo: string;
@@ -67,19 +68,19 @@ async function diffOf(gh: Gh, pr: Pr, first: Record<string, unknown>[], cap: num
   }
 }
 
-// The review's plan: the ladder's, or the owner's one tier. A PR that cannot be read is sized as nothing known: the
-// standard tier leads it with every lane.
-export async function size(gh: Gh, ask: Ask, pr: Pr, reviews: 'ladder' | Tier = 'ladder'): Promise<Plan> {
-  if (reviews !== 'ladder') return fixed(reviews);
+// The review's plan: the orchestrator's or the ladder's, or the owner's one tier. A PR that cannot be read is sized as
+// nothing known: every lane, led by the deep tier (orchestrator) or the standard tier (ladder).
+export async function size(gh: Gh, ask: Ask, pr: Pr, reviews: Reviews = 'orchestrator'): Promise<Plan> {
+  if (reviews !== 'ladder' && reviews !== 'orchestrator') return fixed(reviews);
   let first: Record<string, unknown>[] = [];
   let facts: Facts;
   try {
     first = await filesOf(gh, pr, 1);
     facts = await factsOf(gh, pr, first);
   } catch {
-    return everything();
+    return everything(reviews);
   }
-  return ladder(facts, ask, () => diffOf(gh, pr, first, MAX_DIFF));
+  return ladder(facts, ask, () => diffOf(gh, pr, first, MAX_DIFF), reviews);
 }
 
 export interface BriefOptions {
@@ -130,7 +131,7 @@ ${steps(plan, models, box, 'the PR head')}
 Write ${box}/review.json LAST (there is no qa.md here: what QA found goes in the findings, lane "qa", and the summary):
 {"verdict": "approve" | "changes", "summary": "<one or two sentences>",
  "findings": [{"title": "...", "path": "<file>", "line": <PR-side line>, "body": "..."}],
- "advised": <the number of questions you put to the deep-tier advisor, 0 for none>,
+ "advised": <${advisedOf(plan)}>,
  "escalations": [{"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, ...; empty when nothing climbed]}
 "changes" when any finding is blocking under the repository's rules, a documented contract or the PR's own scope;
 otherwise "approve" (non-blocking findings listed all the same). Approve only what you would merge. Then end your turn

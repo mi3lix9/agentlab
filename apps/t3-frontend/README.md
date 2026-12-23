@@ -12,6 +12,7 @@ desktop app runs.
 ```
 apps/t3-frontend/
   overlay/apps/web/src/   new files, copied into T3's web app (agentlab/ and routes/_chat.agentlab.$.tsx)
+  overlay/apps/web/vite/  what the build adds to T3's Vite config (the startup chunk)
   patches/*.patch         the edits to T3's own files (git apply), in name order
   build.ts                fetches T3 at a tag, applies overlay and patches, builds in a pinned node image
 ```
@@ -20,10 +21,26 @@ The overlay follows T3's conventions (`~/` imports, its UI kit and its lint rule
 `overlay/` (`.oxlintrc.json`) and arch-check skips the app. `bridge.logic.ts` has no T3 imports and is tested in
 `tests/t3-frontend`.
 
+## Reaching it
+
+The desktop accepts a frontend address only when its hostname is private (a tailnet or `.lan` name, or a private IP
+literal) and fetches it without cookies, so the hub's card gives the address that fits the access method: the tailnet
+name over `tailscale serve` (Tailscale), the machine's NetBird IP (NetBird), `http://10.207.0.2` over the Cloudflare
+One client (Cloudflare's private network, `[hub] t3_frontend_warp = true`), or the published port. A public name
+(Cloudflare's public network, tinyauth) is not served. `docs/architecture.md`, "The T3 desktop frontend", has the table
+and what each mode sets up.
+
+Over Cloudflare's private network the address is plain http on port 80 on purpose. The client encrypts it, and port 80
+is the only port where Cloudflare Access adds its signed `Cf-Access-Jwt-Assertion` to every request without Gateway
+decrypting TLS; the gate checks that token and never redirects. The overlay's Agentlab pages are frames of the hub, and
+a frame inside `t3code://app` can't send the hub's SameSite=Lax sign-in cookie, so `/agentlab.json` gives the hub its own
+private address too (`http://10.207.253.2`, the same port and the same token). Both are IP literals because the
+desktop's resolver often can't resolve a private name.
+
 ## Build
 
 ```sh
-bun apps/t3-frontend/build.ts --tag v0.1.16 --out /path/to/frontend
+bun apps/t3-frontend/build.ts --tag v0.1.17 --out /path/to/frontend
 ```
 
 It shallow-fetches `https://github.com/pingdotgg/t3code` at the tag into the cache (`~/.cache/agentlab/t3-frontend`,
@@ -35,6 +52,18 @@ runs at a time (it uses up to 8 GB of memory in its container).
 
 The server that serves the folder adds `/agentlab.json` (`{ "hub": "<hub origin>", "version": "…" }`); the build holds no
 address. Without it, or with the hub down, the Agentlab group says "Agentlab hub not reachable" (its tooltip says why: a timeout, an HTTP status, a network error) and nothing else changes. The page never fetches the hub across origins: the Needs-you count and a thread's chip are read from the frontend server's own `/agentlab/nav` and `/agentlab/thread`, which ask the hub (Chromium blocks a fetch from `t3code://app` to a private address); the frames are navigations and are not affected. One missed poll does not say it: three in a row over 20 s do, polls then retry every 5 s (15 s once down), and window focus, coming back online or any answer clears it.
+
+## Fast to start
+
+The desktop reads every file from this server over the network, each signed for its own request, never cached and a few at
+a time, at every start. So the build differs from T3's own, whose server is on the same machine:
+
+- What the first screen runs is one chunk (`startup`, and `startup-base` for what the book preview shares), asked for
+  with index.html's first script, instead of about 140 files in several rounds (`vite/agentlabStartup.ts`).
+- No source maps, and each text file has a `.br` and a `.gz` beside it. The server sends the one the desktop accepts and
+  signs the file's own hash, which is what the desktop checks.
+- The hub's page is one frame beside the chats (`AgentlabHost`), loaded a few seconds after T3 starts and kept: opening
+  Agentlab shows it at once, and leaving hides it.
 
 ## Update to a new T3 tag
 
@@ -53,6 +82,8 @@ The tag is `v` and the installed desktop app's version (About T3 Code).
 |                              | `components/sidebar/mainAppLocation.ts`  | `/agentlab…` is a utility page (shows Back)      |
 | `0002-command-palette.patch` | `components/CommandPalette.tsx`          | adds the five "Agentlab: …" actions              |
 | `0003-thread-chip.patch`     | `components/chat/ThreadDetailsPanel.tsx` | renders `<AgentlabThreadChip />` under issues    |
+| `0004-startup-chunk.patch`   | `vite.config.ts`                         | adds the startup chunk's group and plugin        |
+| `0005-agentlab-host.patch`   | `routes/_chat.tsx`                       | renders `<AgentlabHost />` beside the page       |
 
 The route `/_chat/agentlab/$` is a new file; the route tree is generated at build. Desktop keeps hash routing, so an
 Agentlab page is `#/agentlab/docket/NZ-7` and reloads and Back/Forward return to it.

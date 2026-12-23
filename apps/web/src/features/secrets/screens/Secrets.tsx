@@ -185,7 +185,7 @@ export default function Secrets() {
                     {
                       confirm: {
                         title: `Delete ${s.name}?`,
-                        text: 'A copy stays in its versions.',
+                        text: 'Its earlier versions are deleted too. This can’t be undone.',
                         confirm: 'Delete',
                         danger: true,
                       },

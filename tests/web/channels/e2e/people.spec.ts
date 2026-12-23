@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
+  asksAll,
   fakeKeyboard,
   group,
   guard,
@@ -85,6 +86,7 @@ const OTHERS = [
  * do lands in the returned list. */
 async function people(page: Page, list: object = FULL, others: object[] = OTHERS) {
   const asked: Record<string, unknown>[] = [];
+  await asksAll(page);
   await page.route(/\/api\/people(\?.*)?$/, (route) => {
     if (route.request().method() === 'GET') {
       const find = (new URL(route.request().url()).searchParams.get('find') ?? '').toLowerCase();

@@ -1,13 +1,14 @@
 // A companion's companion.db, read-only for the hub (the companion writes it all the time; its schema is
-// @agentlab/platform/companion's): each read opens it, reads, and closes it. A database that is missing or can't be read
-// right now reads as empty: the screens show the companion without its work rather than fail.
+// @agentlab/platform/companion's): each read opens it, reads, and closes it. The board, which every list screen reads, is
+// kept until the database changes. A database that is missing or can't be read right now reads as
+// empty: the screens show the companion without its work rather than fail.
 import { Database as Sqlite } from 'bun:sqlite';
 import { events, messages, type Label } from '@agentlab/platform/companion';
 import { TEAM_EVENT_KINDS, VACATION_EVENT_KINDS } from '@agentlab/core/vacation-rules';
 import { and, asc, count, desc, eq, inArray, isNull, ne, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Context, Effect, Layer } from 'effect';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database, type Db } from '@/core/database.ts';
 import { Runner } from '@/core/runner.ts';
@@ -53,7 +54,7 @@ export interface CompanionReads {
   readonly path: string;
   // the companion's settings as stored (its settings table), with their version; none for a companion that never ran
   settings(): { values: Record<string, unknown>; version: number };
-  // everything list screens need (with `detail`, each task's ledger and conversation too)
+  // everything list screens need (with `detail`, each task's ledger and conversation too): one answer for all, not to change
   board(detail: boolean): Board;
   // what waits for the owner's yes or no (and how the hub's answers turned out), oldest first
   decisions(): ReturnType<typeof decisionRow>[];
@@ -87,6 +88,15 @@ export interface CompanionReads {
   // the task whose T3 chat this is, undefined when none
   taskOfThread(chat: string): { id: string; title: string } | undefined;
 }
+
+// A database's board as last read, and how its files looked then.
+interface KeptBoard {
+  readonly files: string;
+  readonly boards: Map<boolean, Board>; // by `detail`
+}
+
+// Files changed this short a time ago may change again without their time saying so.
+const SETTLED_MS = 50;
 
 export class CompanionsReaderRepository extends Context.Service<
   CompanionsReaderRepository,
@@ -256,6 +266,49 @@ export class CompanionsReaderRepository extends Context.Service<
       }
     };
 
+    const readBoard = (detail: boolean) =>
+      Effect.gen(function* boarding(): Effect.fn.Return<Board, never, Database> {
+        const db = yield* Database;
+        return {
+          tasks: yield* readTasks(detail, undefined, TASKS_SHOWN, 0),
+          events: yield* readEvents,
+          vacation: yield* readVacation,
+          sent: yield* readSent,
+          polls: yield* readPolls,
+          pulls: yield* readPulls,
+          decisions: db
+            .select()
+            .from(decisions)
+            .where(inArray(decisions.state, ['waiting', 'deciding']))
+            .orderBy(asc(decisions.atMs))
+            .all()
+            .map(decisionRow),
+          taskCount: db.select({ n: count() }).from(tasks).get()?.n ?? 0,
+        };
+      });
+
+    const kept = new Map<string, KeptBoard>();
+
+    // What a commit changes: the database's file, or the log SQLite writes it to first. '' while they still change.
+    const filesOf = (path: string): string => {
+      const files = [path, `${path}-wal`].map((f) => statSync(f, { throwIfNoEntry: false }));
+      const settled = files.every((f) => !f || Date.now() - f.mtimeMs > SETTLED_MS);
+      return settled ? files.map((f) => (f ? `${f.dev}:${f.ino}:${f.size}:${f.mtimeMs}` : '')).join(' ') : '';
+    };
+
+    // The board at `path`, read again only when the database changed since.
+    const keptBoard = (path: string, detail: boolean): Board => {
+      const files = filesOf(path);
+      let held = kept.get(path);
+      if (!held || !files || held.files !== files) {
+        held = { files, boards: new Map() };
+        kept.set(path, held);
+      }
+      const board = held.boards.get(detail) ?? read(path, null, readBoard(detail));
+      if (board) held.boards.set(detail, board);
+      return board ?? EMPTY;
+    };
+
     // The steps the chat state manager recorded on the task `id`: its chat settled or made active, and why.
     const readChatSteps = (id: string) =>
       Effect.gen(function* chatting() {
@@ -360,30 +413,7 @@ export class CompanionsReaderRepository extends Context.Service<
               };
             }),
           ),
-        board: (detail) =>
-          read(
-            path,
-            EMPTY,
-            Effect.gen(function* boarding() {
-              const db = yield* Database;
-              return {
-                tasks: yield* readTasks(detail, undefined, TASKS_SHOWN, 0),
-                events: yield* readEvents,
-                vacation: yield* readVacation,
-                sent: yield* readSent,
-                polls: yield* readPolls,
-                pulls: yield* readPulls,
-                decisions: db
-                  .select()
-                  .from(decisions)
-                  .where(inArray(decisions.state, ['waiting', 'deciding']))
-                  .orderBy(asc(decisions.atMs))
-                  .all()
-                  .map(decisionRow),
-                taskCount: db.select({ n: count() }).from(tasks).get()?.n ?? 0,
-              };
-            }),
-          ),
+        board: (detail) => keptBoard(path, detail),
         decisions: () =>
           read(
             path,

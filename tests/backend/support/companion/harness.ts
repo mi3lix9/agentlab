@@ -191,7 +191,8 @@ export async function press(body: Json): Promise<void> {
 export async function click(actionId: string, who: string = OWNER, nth = -1): Promise<string> {
   const found: [number, Json][] = [];
   bot.messages.forEach((m, i) => {
-    for (const b of (m['blocks'] as Json[] | undefined) ?? []) {
+    const cards = (m['attachments'] as Json[] | undefined) ?? [];
+    for (const b of [m, ...cards].flatMap((x) => (x['blocks'] as Json[] | undefined) ?? [])) {
       if (b['type'] !== 'actions') continue;
       for (const e of b['elements'] as Json[]) if (e['action_id'] === actionId) found.push([i, e]);
     }

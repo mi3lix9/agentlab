@@ -55,6 +55,7 @@ import {
   key,
   LEFTOVERS,
   named,
+  outputTail,
   PINS,
   sandboxed,
   testName,
@@ -91,6 +92,13 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           Effect.sync(() => {
             env.step?.(text);
           });
+      // The end of a failed check's output in the job's log, a line to a step (a step is one line of it).
+      const sayTail = (env: DepsEnv, heading: string, output: string): Effect.Effect<void> =>
+        Effect.gen(function* saying() {
+          const step = stepOf(env);
+          yield* step(heading);
+          for (const line of outputTail(output)) yield* step(`| ${line}`);
+        });
       const warn = (text: string): Effect.Effect<void> =>
         Effect.sync(() => {
           host.log.warn(text);
@@ -230,6 +238,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
         bun: string,
         folders: readonly string[],
         doing = 'Running',
+        logTail = true,
       ): Effect.Effect<Failure, FsError> =>
         Effect.gen(function* testing() {
           const step = stepOf(env);
@@ -239,13 +248,16 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           for (const [i, folder] of folders.entries()) {
             yield* step(`${doing} ${folder} (${i + 1} of ${folders.length})`);
             const root = yield* tree.sandboxRoot(env);
+            const cache = yield* tree.cacheDir(env);
             // `./`: Bun reads a bare name as a filter, so `scripts` would also run another app's tests
             const ran = yield* sh(
-              sandboxed(root, where, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey),
+              sandboxed(root, where, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey, cache),
               { cwd: where, timeoutMs: 960_000 },
             );
             jobs.push({ name: testName(folder), ok: ran.code === 0 });
-            if (ran.code !== 0) logs.push(`${testName(folder)}:\n${whyFailed(ran.out) || why(ran)}`);
+            if (ran.code === 0) continue;
+            logs.push(`${testName(folder)}:\n${whyFailed(ran.out) || why(ran)}`);
+            if (logTail) yield* sayTail(env, `${testName(folder)} failed, the end of its output:`, ran.out);
           }
           return { log: logs.join('\n\n'), jobs };
         });
@@ -258,6 +270,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           const ran = yield* sh(capped([env.bun, 'install', '--frozen-lockfile']), {
             cwd: base,
             timeoutMs: INSTALL_MS + MINUTE_MS,
+            env: { BUN_INSTALL_CACHE_DIR: yield* tree.cacheDir(env) },
           });
           if (ran.code !== 0) {
             yield* fs.rm(join(base, 'node_modules'), { recursive: true, force: true });
@@ -283,7 +296,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           const again = folders.filter((f) => red.includes(testName(f)) && !baseRed.includes(testName(f)));
           if (!again.length) return { upgrade: [], log: '', flakes: known, baseRed: [] };
           yield* step(`${again.map(testName).join(', ')} failed: running again with and without the upgrade`);
-          const rerun = yield* runTests(env, scratch, bun, again, 'Running again with the upgrade:');
+          const rerun = yield* runTests(env, scratch, bun, again, 'Running again with the upgrade:', false);
           const notInstalled = yield* installBase(env);
           const control: Failure = notInstalled
             ? { log: `the base could not be installed: ${notInstalled}`, jobs: [] }
@@ -322,6 +335,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           const install = yield* sh(capped([bun, 'install']), {
             cwd: scratch,
             timeoutMs: INSTALL_MS + MINUTE_MS,
+            env: { BUN_INSTALL_CACHE_DIR: yield* tree.cacheDir(env) },
           });
           if (install.code !== 0) return { ok: false, check: 'install', log: why(install) };
           if (set.some(checked)) {
@@ -465,7 +479,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
                 if (!(yield* tree.exists(baseTree(env)))) yield* buildBase(env);
                 const outcome = yield* tryOut(env, c.trying, c.baseRed);
                 if (!outcome.ok) {
-                  yield* step(`It failed the ${outcome.check} check`);
+                  yield* sayTail(env, `It failed the ${outcome.check} check, the end of its output:`, outcome.log);
                   yield* send({ type: 'check_failed', check: outcome.check, log: outcome.log });
                   break;
                 }

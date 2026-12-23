@@ -15,6 +15,7 @@ import {
 } from '#backend/src/features/tasks/index.ts';
 import { ROUTE } from './env.ts';
 import { slack } from './harness.ts';
+import { outboxTick } from './outbox-pass.ts';
 
 // The Slack transport for the Slack-only features (main.ts does this at start; the harness doesn't yet).
 useSlack(slack);
@@ -24,7 +25,7 @@ export async function agentSends(task: Task, items: unknown[], raw?: unknown): P
   const box = join(outbox.outboxFolder(), task.outbox);
   mkdirSync(box, { recursive: true });
   writeFileSync(join(box, 'send.json'), JSON.stringify(raw !== undefined ? raw : items));
-  await outbox.tick(task);
+  await outboxTick(task);
   await settled();
   return box;
 }

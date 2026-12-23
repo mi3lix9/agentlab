@@ -1,7 +1,7 @@
 // What the gate reads from cluster.json, normalised once per version: hostnames and emails lowercased, a team name
 // that can safely go into a URL, and the decisions every request makes from them.
 import { CLOUDFLARE_TEAM } from '@agentlab/core/names';
-import type { ClusterJson } from '@agentlab/platform/cluster';
+import { HUB_WARP_IP, t3FrontendAccess, type ClusterJson } from '@agentlab/platform/cluster';
 import type { Rules } from '@agentlab/platform/netbird';
 
 export const GATE = 'gate'; // X-Agentlab-Agent for the gate's own pages
@@ -71,11 +71,16 @@ export class Config {
   readonly https: boolean;
   readonly hubPort: string;
   readonly admins: ReadonlySet<string>;
+  readonly adminOpen: boolean; // admins may open agents they don't own (auth.mode none has no "someone else")
   readonly agents: ReadonlyMap<string, GateAgent>;
   readonly domain: string;
   readonly hubDomain: string;
   readonly coolifyDomain: string;
   readonly hooksDomain: string; // '' keeps webhooks off
+  // The addresses the T3 desktop is given when they are not names of ours: the frontend's (the edge's address on
+  // Cloudflare's private network, this machine's NetBird address) and, over WARP, the hub's own. Each is the hub's site
+  // over plain http and never an HTTPS sign-in or its redirect.
+  readonly frontendHosts: ReadonlySet<string>;
   readonly publishViaGate: boolean; // off keeps the published port's apps trusting their bind address
   readonly publishedOwner: string; // the person the published port serves: the first agent's owner
   readonly name: string;
@@ -89,6 +94,7 @@ export class Config {
     this.https = this.mode === 'cloudflare-access' && cf.https;
     this.hubPort = String(raw.auth.hub_port || 8443);
     this.admins = new Set(raw.auth.admins.map(email).filter(Boolean));
+    this.adminOpen = raw.auth.admin_open_agents || this.mode === 'none';
     const agents = raw.agents
       .filter((a) => a.id)
       .map((a) => ({ id: a.id, owner: email(a.owner), upstream: a.upstream }));
@@ -108,6 +114,11 @@ export class Config {
     this.hubDomain = hostOf(raw.hub_domain);
     this.coolifyDomain = hostOf(raw.coolify_domain);
     this.hooksDomain = hostOf(raw.hooks_domain);
+    const frontend = t3FrontendAccess(raw);
+    const addresses =
+      frontend.route === 'edge' || frontend.route === 'warp' ? [hostOf(new URL(frontend.url).host)] : [];
+    if (frontend.route === 'warp') addresses.push(HUB_WARP_IP);
+    this.frontendHosts = new Set(addresses.filter((host) => host && host !== this.domain));
     this.publishViaGate = raw.publish_via_gate;
     this.name = raw.name || 'agentlab';
   }
@@ -135,7 +146,12 @@ export class Config {
   }
 
   mayOpen(who: string, admin: boolean): string[] {
-    return admin ? [...this.agents.keys()] : this.owned(who);
+    return admin && this.adminOpen ? [...this.agents.keys()] : this.owned(who);
+  }
+
+  // An admin looking inside an agent that is not theirs: what the audit log records.
+  isOthers(who: string, agent: string): boolean {
+    return this.mode !== 'none' && this.agents.has(agent) && !this.owned(who).includes(agent);
   }
 
   // The agentlab_view cookie's agent if you may open it, else your only agent, else '' (the picker).
@@ -151,6 +167,7 @@ export class Config {
     const place = SITES[site?.trim().toLowerCase() ?? ''] ?? '';
     if (place === 'published') return this.publishViaGate && this.publishedOwner ? 'published' : '';
     const host = hostOf(rawHost);
+    if (this.frontendHosts.has(host)) return place === 'hub' ? 'hub' : '';
     const names = new Set([this.domain, this.hubDomain, this.coolifyDomain, this.hooksDomain].filter(Boolean));
     if (!host || !names.has(host)) return '';
     if (site !== undefined) {

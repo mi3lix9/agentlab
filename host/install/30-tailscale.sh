@@ -12,11 +12,13 @@ ts=tailscale
 windows="/mnt/c/Program Files/Tailscale/tailscale.exe"
 if ! have tailscale && grep -qi microsoft /proc/version && [ -x "${windows}" ]; then ts=${windows}; fi
 if [ "${ts}" = tailscale ] && ! have tailscale; then
-  curl -fsSL https://tailscale.com/install.sh | sh >/tmp/tailscale-install.log 2>&1 || {
-    tail -20 /tmp/tailscale-install.log
-    exit 1
-  }
-  changed "installed Tailscale"
+  # Tailscale's signed apt repository (what its install script sets up), not the script piped to a shell
+  # shellcheck disable=SC1091
+  . /etc/os-release
+  apt_repo tailscale "https://pkgs.tailscale.com/stable/${ID}/${VERSION_CODENAME}.noarmor.gpg" \
+    "https://pkgs.tailscale.com/stable/${ID}" "${VERSION_CODENAME}" main
+  apt_install tailscale tailscale-archive-keyring
+  systemctl enable --now tailscaled 2>/dev/null || true
 fi
 running() { "${ts}" status --json 2>/dev/null | jq -e '.BackendState == "Running"' >/dev/null; }
 if ! running; then

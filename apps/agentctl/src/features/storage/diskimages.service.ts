@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { Failed, Needs, Util, type UtilApi } from '@/core/util.ts';
+import { PrivilegesFoldersService } from '@/features/privileges/index.ts';
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
 import { StorageEventsService, type StorageEvents } from './events.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
@@ -46,6 +47,7 @@ export class StorageDiskimagesService extends Context.Service<StorageDiskimagesS
   'agentlab/storage/StorageDiskimagesService',
 ) {
   static make(util: UtilApi, disks: StorageDisks, events: StorageEvents): StorageDiskimages {
+    const privileged = PrivilegesFoldersService.make(util);
     const listing = (cfg: Cluster): Effect.Effect<Image[]> =>
       Effect.gen(function* listing() {
         const folder = `${cfg.data}/disks`;
@@ -117,6 +119,7 @@ export class StorageDiskimagesService extends Context.Service<StorageDiskimagesS
           const image = yield* orphan(cfg, name);
           const what = `${image.path} (${gib(image.real)} on disk, last changed ${day(image.changed)})`;
           yield* util.say(`  ${archive ? 'move' : 'DELETE'} ${what}${archive ? ` into ${archive}` : ''}`);
+          if (archive) yield* privileged.requireRootOnly('the archive folder', archive);
           if (dry) return image;
           if (!yes)
             return yield* new Needs(`this ${archive ? 'moves' : 'deletes'} the ${name} disk: re-run with --yes`);

@@ -1,6 +1,7 @@
-// The hub's Accounts page buttons: each action names a sign-in, a connector, code mode, the code index or a pool account.
+// The hub's Accounts page buttons: each action names a sign-in, a connector, a switch (code mode, claude.ai connectors,
+// the code index) or a pool account.
 import { codeindex } from '@/features/code-index/index.ts';
-import { codemode, connectors } from '@/features/connectors/index.ts';
+import { claudeai, codemode, connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import { UnknownAction } from '@/features/sign-ins/errors.ts';
 import { openCallback } from './callback.ts';
@@ -16,6 +17,7 @@ export async function act(ctx: Ctx, signIns: signin.SignIns, body: Record<string
     return (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '').trim();
   };
   if (action === 'code-mode') return codemode.turn(ctx, Boolean(body['on']));
+  if (action === 'claudeai-connectors') return claudeai.turn(ctx, Boolean(body['on']));
   if (action === 'code-index') return codeindex.turn(ctx, Boolean(body['on']));
   if (action === 'token' && target === 'github') return signin.saveGithubToken(ctx, signIns, text('token'));
   try {

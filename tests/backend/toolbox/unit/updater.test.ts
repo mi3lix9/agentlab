@@ -33,6 +33,8 @@ class FakeT3 {
   running: boolean;
   answers: boolean;
   unreadable: boolean;
+  asked = 0;
+  upAfter = 0; // the asks it takes to answer: a release that upgrades its database first
   constructor(running = false, answers = true, unreadable = false) {
     this.running = running;
     this.answers = answers;
@@ -49,21 +51,28 @@ class FakeT3 {
       restart: Effect.sync(() => {
         this.restarts += 1;
       }),
-      up: Effect.sync(() => this.answers),
+      up: Effect.sync(() => {
+        this.asked += 1;
+        return this.answers && this.asked > this.upAfter;
+      }),
     }),
   );
 }
 
-// Stands in for running commands: answers `t3 --version`, records everything else.
+// Stands in for running commands: answers `t3 --version` and supervisord's pid of t3 (each ask the next of `pids`, then
+// the last), records everything else.
 class Runner {
   calls: string[][] = [];
   t3: string;
+  pids: string[] = [];
   constructor(t3 = 't3 v0.1.6') {
     this.t3 = t3;
   }
   run = (cmd: readonly string[]): Effect.Effect<Ran> =>
     Effect.sync(() => {
       this.calls.push([...cmd]);
+      if (cmd.at(-2) === 'pid' && cmd.at(-1) === 't3')
+        return { code: 0, stdout: `${(this.pids.length > 1 ? this.pids.shift() : this.pids[0]) ?? ''}\n` };
       return { code: 0, stdout: cmd.at(-1) === 't3 --version' ? this.t3 : '' };
     });
 }
@@ -89,7 +98,7 @@ function world<A, E>(
 ): Promise<A> {
   const exec = Layer.succeed(ToolboxExecService, ToolboxExecService.of({ run: r.run }));
   const base = Layer.mergeAll(exec, t3.layer, ToolboxToolsService.layer.pipe(Layer.provide(exec)));
-  const updater = ToolboxUpdaterService.layer({ pollMs: 0 }).pipe(Layer.provide(base));
+  const updater = ToolboxUpdaterService.layer({ pollMs: 0, startMs: 50 }).pipe(Layer.provide(base));
   const waiter = ToolboxWaiterService.layer(settings, { path: waiterPath, clock: clock.now }).pipe(
     Layer.provide(updater),
   );
@@ -120,6 +129,42 @@ test('a T3 that does not answer after its restart goes back to the version befor
   expect(t3.restarts).toBe(2);
   const held = JSON.parse(readFileSync(state, 'utf8')) as { held: Record<string, unknown> };
   expect(held.held['t3']).toMatchObject({ version: '0.1.6', previous: '0.1.5', check: 'server' });
+});
+
+test('a restarted T3 still running is waited for past a minute, as a release upgrading its database is', async () => {
+  const r = new Runner();
+  r.pids = ['4117'];
+  const t3 = new FakeT3();
+  t3.upAfter = 30; // 30 asks: 2.5 minutes at the 5 seconds between them
+  const state = join(dir, 'tools-slow.json');
+  expect(await world(r, t3, ({ updater }) => updater.alignT3(PS_015, waiting, state))).toBe('restarted');
+  expect(t3.restarts).toBe(1);
+  expect(r.calls.some((c) => c.at(-1)?.includes('install_t3'))).toBe(false);
+  expect(existsSync(state)).toBe(false);
+});
+
+test('a restarted T3 that never answers while it runs is held once its time to start is up', async () => {
+  const r = new Runner();
+  r.pids = ['4117'];
+  const t3 = new FakeT3(false, false);
+  const state = join(dir, 'tools-silent.json');
+  await world(r, t3, ({ updater }) => updater.alignT3(PS_015, waiting, state));
+  expect(t3.restarts).toBe(2);
+  expect(t3.asked).toBeGreaterThan(30);
+  const held = JSON.parse(readFileSync(state, 'utf8')) as { held: Record<string, unknown> };
+  expect(held.held['t3']).toMatchObject({ version: '0.1.6', previous: '0.1.5', check: 'server' });
+});
+
+test('a restarted T3 that exits and is started again is held at once, without waiting out its time to start', async () => {
+  const r = new Runner();
+  r.pids = ['4117', '4117', '4130'];
+  const t3 = new FakeT3(false, false);
+  const state = join(dir, 'tools-crash.json');
+  await world(r, t3, ({ updater }) => updater.alignT3(PS_015, waiting, state));
+  expect(t3.asked).toBe(2);
+  expect(t3.restarts).toBe(2);
+  const held = JSON.parse(readFileSync(state, 'utf8')) as { held: Record<string, unknown> };
+  expect(held.held['t3']).toMatchObject({ version: '0.1.6', check: 'server' });
 });
 
 test('never restarts mid-turn', async () => {

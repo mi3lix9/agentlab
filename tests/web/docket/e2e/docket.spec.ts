@@ -1,5 +1,14 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { fakeKeyboard, isPhone, keyboard, menuItem, sheetsSettled, shots, toast } from '#tests/web/support/e2e.ts';
+import {
+  asksAll,
+  fakeKeyboard,
+  isPhone,
+  keyboard,
+  menuItem,
+  sheetsSettled,
+  shots,
+  toast,
+} from '#tests/web/support/e2e.ts';
 
 // Docket over each hub's own real Docket service (tests/docket/support/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a
@@ -728,6 +737,7 @@ for (const phone of [false, true]) {
       await expect(page.getByRole('main').getByRole('button', { name: 'Resume' })).toBeVisible();
       if (shots) await page.screenshot({ path: `${shots}/issue-resume-${width}-${theme}.png`, fullPage: true });
     }
+    await asksAll(page);
     await page.route(/\/api\/overview$/, async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, json: { ...((await res.json()) as object), needs: [] } });

@@ -203,6 +203,16 @@ export const localChanges = (checkout: string, branch: string, files: string): s
 export const cannotFastForward = (checkout: string, branch: string): string =>
   `${checkout} has commits that origin/${branch} does not: it cannot fast-forward, so nothing changed`;
 
+export const noSignersFile = (file: string): string =>
+  `[updates] signers_file ${file} cannot be read: nothing was updated; fix the path or empty the setting`;
+
+export const notSshSigned = (branch: string, commit: string): string =>
+  `origin/${branch} (${commit}) has no SSH signature: nothing was updated; [updates] signers_file takes SSH-signed ` +
+  `commits only (GPG signatures, including GitHub's web-flow merge signature, are refused)`;
+
+export const notSigned = (branch: string, commit: string, file: string, why: string): string =>
+  `origin/${branch} (${commit}) is not signed by a key in ${file}: nothing was updated` + (why ? ` (git: ${why})` : '');
+
 // The result of the pull step: "abc1234 current" or "abc1234 → def5678".
 export const pullResult = ([before, after]: [string, string]): string =>
   before === after ? `${after} current` : `${before} → ${after}`;

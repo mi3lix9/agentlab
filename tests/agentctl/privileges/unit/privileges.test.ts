@@ -14,7 +14,7 @@ import { fakeLock, fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 let tmp: string;
 let done: () => void;
 let path: string;
-let sudoOk: boolean; // what `sudo -n true` answers
+let sudoOk: boolean; // whether sudo lets this user run the launcher without a password (the one-rule sudoers: only that)
 let asRoot: boolean;
 let dockerUp: boolean;
 let tty: boolean;
@@ -28,7 +28,7 @@ const service = (): typeof PrivilegesService.Service => {
     run: fakeRun((cmd) => {
       const line = cmd.join(' ');
       if (line.startsWith('docker info')) return [dockerUp ? 0 : 1, ''];
-      return [line === 'sudo -n true' && sudoOk ? 0 : 1, ''];
+      return [line === `sudo -n -l ${LAUNCHER}` && sudoOk ? 0 : 1, ''];
     }, asked),
   });
   return PrivilegesService.make(
@@ -160,6 +160,9 @@ describe('Privileges', () => {
     }
     expect(error).toBeInstanceOf(Needs);
     expect((error as Needs).result).toEqual({ needs: 'sudo', command: 'sudo agentctl --json apply' });
+    // the sudoers line it suggests says what such a one-rule sudoers needs of the checkout and the config
+    expect((error as Needs).message).toContain(`NOPASSWD: ${LAUNCHER} *`);
+    expect((error as Needs).message).toContain("root's and closed to writes by others");
   });
 
   test('needing sudo is exit 2 JSON from main', async () => {
@@ -188,6 +191,14 @@ describe('Privileges', () => {
     const cmd = elevate('--json', 'apply') ?? [];
     expect(cmd.slice(0, 3)).toEqual(['sudo', '-n', LAUNCHER]);
     expect(cmd.slice(-4)).toEqual(['--config', resolvePath(path), '--json', 'apply']);
+  });
+
+  test('a sudoers that allows only the launcher is asked about the launcher, not `true`, which it would refuse', () => {
+    sudoOk = true;
+    elevate('--json', 'apply');
+    expect(asked.filter((cmd) => cmd[0] === 'sudo').map((cmd) => cmd.join(' '))).toEqual([`sudo -n -l ${LAUNCHER}`]);
+    sudoOk = false;
+    expect(() => elevate('--json', 'apply')).toThrow(Needs);
   });
 
   test('a person at a terminal gets the password prompt', () => {

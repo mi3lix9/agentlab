@@ -5,7 +5,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { IllegalStateError, restore, statesOf } from '@agentlab/platform/utils/machine';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import {
   isOpen,
   moveWait,
@@ -88,7 +89,7 @@ describe('the repository moves a wait only through its machine', () => {
   });
 
   function repo(): { db: Db; move: (run: string, event: WaitEvent, atMs?: number) => string | undefined } {
-    const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
+    const { db, close } = openMigrated(':memory:', MIGRATIONS.accounts);
     closers.push(close);
     const service = Effect.runSync(
       Effect.service(WaitsRepository).pipe(Effect.provide(WaitsRepository.layer), Effect.provide(Database.layer(db))),

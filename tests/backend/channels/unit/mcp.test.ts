@@ -451,14 +451,24 @@ test("only the agent's own chats get the channels tools, with this agent's key",
       ),
     ),
   );
-  const call = (thread: string, auth = key) =>
+  const call = (thread: string, auth = key, method = 'tools/call') =>
     app.inject({
       method: 'POST',
       url: '/mcp/channels',
       headers: { authorization: `Bearer ${auth}`, [THREAD_HEADER]: thread },
-      payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list', arguments: {} } },
+      payload: {
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params: { name: 'list', arguments: {}, protocolVersion: '2025-06-18' },
+      },
     });
   expect((await call('t-own', 'f'.repeat(64))).statusCode).toBe(401);
+  // a companion's chat starts the server (no failed server in its chat) and is offered no tools
+  const started = (await call('t-companion', key, 'initialize')).json<{ result: { serverInfo: { name: string } } }>();
+  expect(started.result.serverInfo.name).toBe('channels');
+  const listed = (await call('t-companion', key, 'tools/list')).json<{ result: { tools: unknown[] } }>();
+  expect(listed.result.tools).toEqual([]);
   const companion = (await call('t-companion')).json<{ error: { message: string } }>();
   expect(companion.error.message).toContain("not a companion's");
   const recordless = (await call('t-recordless')).json<{ error: { message: string } }>();

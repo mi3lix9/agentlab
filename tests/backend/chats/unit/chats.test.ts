@@ -4,7 +4,8 @@ import { Effect } from 'effect';
 import { chats } from '#tests/support/accounts/tables.ts';
 import { ChatsService, START_KEPT_MS } from '#backend/src/features/chats/index.ts';
 import type { ChatsShape } from '#tests/support/accounts/layers.ts';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 
 const closers: (() => void)[] = [];
 afterEach(() => {
@@ -12,7 +13,7 @@ afterEach(() => {
 });
 
 function opened(): { owners: ChatsShape; db: Db } {
-  const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
+  const { db, close } = openMigrated(':memory:', MIGRATIONS.accounts);
   closers.push(close);
   const owners = Effect.runSync(
     ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(db))),

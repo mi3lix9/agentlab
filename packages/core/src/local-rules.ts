@@ -3,7 +3,8 @@
 
 export const LOCAL_REPO = 'Radwan-Albahrani/agentlab';
 export const LOCAL_BIN = 'agentlab-local';
-// a release of the CLI is tagged local-v<version>; its assets are the binaries, the install scripts and SHA256SUMS
+// a release of the CLI is tagged local-v<version>; its assets are the binaries, the install scripts, SHA256SUMS and
+// attestations.jsonl (the build provenance)
 export const LOCAL_TAG_PREFIX = 'local-v';
 // the release the hub's command installs: the scripts and the binary both come from this tag, never from main. It
 // moves with apps/local/package.json and the TAG line of both install scripts (a test holds the three together).

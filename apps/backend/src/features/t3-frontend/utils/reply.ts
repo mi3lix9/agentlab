@@ -2,7 +2,8 @@
 import { T3_THREAD_PATH } from '@agentlab/core/embed-rules';
 import type { FrontendConfig } from '@agentlab/core/t3-frontend';
 import { INDEX_TYPE, isAsset, typeOf } from './assets.ts';
-import { CHALLENGE, HEADER, WATCH_PATH, fileHeaders, isProxiedPath, type Identity } from './protocol.ts';
+import type { Served } from './files.ts';
+import { CHALLENGE, HEADER, WATCH_PATH, fileHeaders, isProxiedPath, sha256Hex, type Identity } from './protocol.ts';
 
 export const CONFIG_PATH = '/agentlab.json';
 // The hub's two reads the overlay makes, answered from here so the page never fetches across origins.
@@ -61,12 +62,13 @@ export function reply(
   type: string,
   body: Uint8Array,
   cache = 'no-cache', // a signed reply is always no-store
+  digest = sha256Hex(body),
 ): Reply {
   const { identity, instance, challenge, url } = signing;
   if (challenge === null) return { status, headers: { 'Content-Type': type, 'Cache-Control': cache }, body };
   return {
     status,
-    headers: fileHeaders(identity, instance, challenge, url.pathname + url.search, status, type, body),
+    headers: fileHeaders(identity, instance, challenge, url.pathname + url.search, status, type, digest),
     body,
   };
 }
@@ -77,14 +79,21 @@ export const configReply = (signing: Signing, config: FrontendConfig): Reply =>
 export const textReply = (signing: Signing, status: number, text: string): Reply =>
   reply(signing, status, 'text/plain; charset=utf-8', new TextEncoder().encode(text));
 
+// A file as it is sent: compressed, when it is, for the asker's browser to open before the proof is checked.
+function servedReply(signing: Signing, type: string, file: Served): Reply {
+  const made = reply(signing, 200, type, file.body, 'no-cache', file.digest);
+  const encoded = file.encoding ? { 'Content-Encoding': file.encoding } : {};
+  return { ...made, headers: { ...made.headers, ...encoded, Vary: 'Accept-Encoding' } };
+}
+
 // The reply to a file that was read (undefined: no such file): a missing asset is a 404, any other missing path is the page.
 export function fileReply(
   signing: Signing,
   pathname: string,
-  file: Uint8Array | undefined,
-  page: Uint8Array | undefined,
+  file: Served | undefined,
+  page: Served | undefined,
 ): Reply {
-  if (file) return reply(signing, 200, typeOf(pathname), file);
+  if (file) return servedReply(signing, typeOf(pathname), file);
   if (isAsset(pathname) || !page) return textReply(signing, 404, 'not found');
-  return reply(signing, 200, INDEX_TYPE, page);
+  return servedReply(signing, INDEX_TYPE, page);
 }

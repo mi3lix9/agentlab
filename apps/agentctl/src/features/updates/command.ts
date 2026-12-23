@@ -59,7 +59,10 @@ import {
   logPath,
   nextStepsOf,
   NOTHING,
+  noSignersFile,
   notCheckout,
+  notSigned,
+  notSshSigned,
   OTHER_STEPS,
   pullResult,
   signInsMatter,
@@ -182,7 +185,13 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
     const git = (args: string[], check = true): Effect.Effect<[number, string], Fails> =>
       util.run(['git', '-C', CHECKOUT, ...args], { check });
 
-    const head = Effect.suspend(() => Effect.map(git(['rev-parse', '--short', 'HEAD']), ([, out]) => out.trim()));
+    // read-only on the checkout, which is root's: a caller who is not root is not told it has "dubious ownership"
+    const head = Effect.suspend(() =>
+      Effect.map(
+        util.run(['git', '-c', `safe.directory=${CHECKOUT}`, '-C', CHECKOUT, 'rev-parse', '--short', 'HEAD']),
+        ([, out]) => out.trim(),
+      ),
+    );
 
     // the commit the checkout is at, '' when it can't be told
     const safeHead = Effect.catchTag(head, 'Failed', () => Effect.succeed(''));
@@ -219,12 +228,33 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         yield* git(['fetch', '--quiet', 'origin', branch]);
       });
 
+    // with [updates] signers_file set, a commit the checkout would move to must carry an SSH signature from one of its keys
+    const verifySigned = (branch: string, cfg: Cluster): Effect.Effect<void, Fails> =>
+      Effect.gen(function* verifying() {
+        const file = cfg.updates.signers_file;
+        if (!file) return;
+        const target = `origin/${branch}`;
+        const tip = (yield* git(['rev-parse', target]))[1].trim();
+        if (tip === (yield* git(['rev-parse', 'HEAD']))[1].trim()) return;
+        if ((yield* util.readText(file)) === undefined) return yield* new Failed(noSignersFile(file));
+        // allowedSignersFile limits SSH signatures only: a GPG one would pass against root's own keyring
+        const header = (yield* git(['cat-file', 'commit', target]))[1].split('\n\n')[0] ?? '';
+        if (!/^gpgsig -----BEGIN SSH SIGNATURE-----$/m.test(header))
+          return yield* new Failed(notSshSigned(branch, tip.slice(0, 7)));
+        const [rc, out] = yield* git(
+          ['-c', 'gpg.format=ssh', '-c', `gpg.ssh.allowedSignersFile=${file}`, 'verify-commit', target],
+          false,
+        );
+        if (rc) return yield* new Failed(notSigned(branch, tip.slice(0, 7), file, out.trim().split('\n').at(-1) ?? ''));
+      });
+
     const pull = (branch: string, cfg?: Cluster): Effect.Effect<[string, string], Fails> =>
       Effect.gen(function* pulling() {
         if ((yield* git(['rev-parse', '--is-inside-work-tree'], false))[0])
           return yield* new Failed(notCheckout(CHECKOUT));
         const before = yield* head;
         yield* fetch(branch, cfg);
+        if (cfg) yield* verifySigned(branch, cfg);
         const changed = (yield* git(['diff', '--name-only', 'HEAD']))[1].split('\n').filter((p) => p.trim());
         if (changed.length && (yield* git(['diff', '--quiet', `origin/${branch}`, '--', ...changed], false))[0])
           return yield* new Failed(localChanges(CHECKOUT, branch, changed.join(' ')));
@@ -384,6 +414,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
       release: string = join(safe.releasesDir, 'current'),
     ): Effect.Effect<void, unknown> =>
       Effect.gen(function* again() {
+        if (cfg.updates.deps === 'off') return;
         const dir = join(deps.dir(cfg), 'overlay');
         const skipped = Object.keys(yield* overlay.skippedIn(release, dir));
         if (!skipped.length) return;

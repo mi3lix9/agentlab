@@ -98,7 +98,7 @@ describe('stored review entries', () => {
       'failed',
       'stopped',
     ]);
-    expect(cardOf(batch).join('\n')).toContain('feat: one');
+    expect(cardOf(batch).join('\n')).toContain('pull/71) one');
     for (const e of prs) expect(line(e)).not.toBe('');
     expect(standing(prs[1] as Entry).status?.why).toContain('Paused for the usage limit');
     expect(standing(prs[2] as Entry).status?.why).toContain('sign in again');

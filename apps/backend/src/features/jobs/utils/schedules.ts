@@ -45,7 +45,12 @@ export function plans(cfg: ClusterJson): Record<ScheduleName, Plan> {
       pattern: cfg.updates.agentlab === 'daily' ? daily(cfg.updates.time) : undefined,
       data: {},
     },
-    'deps-upgrade': { queue: CHORES, def: depsJob, pattern: DEPS_CRON, data: {} },
+    'deps-upgrade': {
+      queue: CHORES,
+      def: depsJob,
+      pattern: cfg.updates.deps === 'daily' ? DEPS_CRON : undefined,
+      data: {},
+    },
   };
 }
 

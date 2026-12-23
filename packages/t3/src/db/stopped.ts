@@ -82,7 +82,13 @@ export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect
           rn: sql<number>`row_number() over (partition by ${Run.threadId} order by ${Run.completedAt} desc)`.as('rn'),
         })
         .from(Run)
-        .where(isNotNull(Run.completedAt))
+        // only chats with a run that ended since: the rest are never ranked, so their rows are never read
+        .where(
+          and(
+            isNotNull(Run.completedAt),
+            inArray(Run.threadId, db.select({ thread: Run.threadId }).from(Run).where(gte(Run.completedAt, since))),
+          ),
+        )
         .as('ranked');
       const going = db
         .select({ thread: Run.threadId })

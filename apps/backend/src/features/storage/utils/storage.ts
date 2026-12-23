@@ -13,6 +13,8 @@ import {
   JANITOR_AT,
   MAIN,
   REARM_BELOW,
+  SCAN_EVERY_MS,
+  SCAN_HOLD_MS,
   SCAN_MIN_BYTES,
 } from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
@@ -90,6 +92,13 @@ export function cleanedSince(host: Host, at: number): boolean {
     if (e.kind === 'cleanup' && (e.title.startsWith('Cleanup freed') || e.title.startsWith('Cleanup: '))) return true;
   }
   return false;
+}
+
+// Whether the breakdown is walked again now. The walk keeps a processor busy for minutes, so on a server with more work
+// than processors it waits for a quiet moment, up to SCAN_HOLD_MS.
+export function scanDue(scan: { age: number; cleaned: boolean }, server: { load: number; cores: number }): boolean {
+  if (scan.age > SCAN_HOLD_MS) return true;
+  return server.load <= server.cores && (scan.age > SCAN_EVERY_MS || scan.cleaned);
 }
 
 export function startScan(host: Host): Promise<void> {
@@ -199,8 +208,8 @@ export function scannedRows(store: WatchStore): [string, string, number][] {
 export function measureBudget(host: Host): void {
   const at = now();
   const scan = usageOf(host.store)?.scan;
-  const rows = scan?.stored ? scan.items.filter((i) => i.path === '').map((i) => i.bytes) : [];
-  const stored = scan ? freshStored(rows, scan.at, at) : undefined;
+  const rows = scan?.stored ? scan.items.filter((i) => i.path === '') : [];
+  const stored = freshStored(new Map(rows.map((i) => [i.agent, i.bytes])), scan?.at ?? 0, at);
   const budget = measure(placesOf(host.cluster()), undefined, at, stored);
   saveUsage(host.store, { ...usageOf(host.store), budget });
 }

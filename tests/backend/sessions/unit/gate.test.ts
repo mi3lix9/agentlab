@@ -4,14 +4,25 @@ import { createPublicKey } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readCluster } from '@agentlab/platform/cluster';
-import { check, keyBytes } from '@agentlab/platform/auth';
+import { check, keyBytes, proof, TTL_MS } from '@agentlab/platform/auth';
 import { fromEnv } from '#backend/src/entry/gate.ts';
-import { Config, hostOf, portOf, safeNext, SessionsTokensService } from '#backend/src/features/sessions/index.ts';
+import {
+  Config,
+  hostOf,
+  portOf,
+  parseRange,
+  safeNext,
+  SessionsEdgeService,
+  SessionsOidcService,
+  SessionsTokensService,
+  USE_WINDOW_MS,
+} from '#backend/src/features/sessions/index.ts';
 import {
   cluster,
   COOLIFY,
   DOMAIN,
   forged,
+  GATE_KEY,
   Harness,
   HUB,
   KEY1,
@@ -27,6 +38,11 @@ let open: Harness | undefined; // the harness this test made, if it made one
 const fresh = (o?: ConstructorParameters<typeof Harness>[0]): void => {
   g = new Harness(o);
   open = g;
+};
+// A gate where `auth.admin_open_agents` is on (the harness's default is off, as cluster.json's is).
+const adminOpens = async (): Promise<void> => {
+  await open?.close();
+  fresh({ adminOpen: true });
 };
 afterEach(async () => {
   await open?.close();
@@ -71,6 +87,7 @@ describe('cloudflare-access', () => {
   });
 
   test("an admin's view cookie", async () => {
+    await adminOpens();
     const r = await g.verify({ tok: token('admin@example.com'), view: 'sara' });
     expect(r.header('x-agentlab-admin')).toBe('1');
     expect(r.header('x-agentlab-agent')).toBe('sara');
@@ -289,6 +306,36 @@ describe('tailscale', () => {
     expect(await g.agentOf(g.verify({ host, port: '443', login: 'new@example.com' }))).toBe('gate');
   });
 
+  test('a page of another site cannot reach the terminal, the browser view or the files', async () => {
+    for (const tool of ['terminal/ws', 'browser/websockify', 'files/api/resources']) {
+      const uri = `/_agentlab/${tool}`;
+      for (const origin of ['https://evil.example', 'null', `https://${host}:8443`, `https://x${host}`]) {
+        const r = await g.verify({ host, uri, login: 'sara@example.com', origin });
+        expect([uri, origin, r.status]).toEqual([uri, origin, 403]);
+      }
+    }
+  });
+
+  test('its own pages, and clients that send no Origin, still reach the tools', async () => {
+    const login = 'sara@example.com';
+    for (const uri of ['/_agentlab/terminal/ws', '/_agentlab/browser/websockify', '/_agentlab/files/api/resources']) {
+      expect((await g.verify({ host, uri, login, origin: `https://${host}` })).status).toBe(200);
+      expect((await g.verify({ host, uri, login, origin: `HTTPS://${host.toUpperCase()}` })).status).toBe(200);
+      expect((await g.verify({ host, uri, login })).status).toBe(200);
+    }
+    expect(
+      (await g.verify({ host: `${host}:8443`, uri: '/_agentlab/files/', login, origin: `https://${host}:8443` }))
+        .status,
+    ).toBe(200);
+  });
+
+  test('T3 and the rest of the site are not held to the tool rule', async () => {
+    for (const uri of ['/', '/api/auth/session', '/_agentlab/terminal-other']) {
+      const r = await g.verify({ host, uri, login: 'sara@example.com', origin: 'https://evil.example' });
+      expect([uri, r.status]).toEqual([uri, 200]);
+    }
+  });
+
   test('the onboarding link uses the hub port', async () => {
     g.done['sara'] = false;
     const r = await g.verify({ host, login: 'sara@example.com' });
@@ -395,6 +442,7 @@ describe('onboarding', () => {
   });
 
   test("an admin viewing someone else's agent is not sent there", async () => {
+    await adminOpens();
     g.done['sara'] = false;
     expect(await g.agentOf(g.verify({ tok: token('admin@example.com'), view: 'sara' }))).toBe('sara');
   });
@@ -501,10 +549,119 @@ describe('several agents', () => {
   });
 
   test("an admin's picker is grouped by owner", async () => {
+    const data = cluster({ adminOpen: true });
+    const first = data.agents[0];
+    if (!first) throw new Error('no agent');
+    data.agents.push({ ...first, id: 'sara-lab', owner: 'sara@example.com', upstream: 'http://agent-sara-lab' });
+    g.write(data);
     const { body } = await g.page('/_agentlab/', { user: 'boss@example.com', agent: 'gate', admin: '1' });
     expect(body).toContain('sara@example.com');
     expect(body).toContain('omar@example.com');
     expect(body).toContain('/_agentlab/view/sara-lab');
+  });
+});
+
+describe("admins and other people's agents", () => {
+  const ADMIN = 'admin@example.com';
+  const BOSS = 'boss@example.com'; // an admin with no agent
+  const ELSEWHERE = '203.0.113.7, 10.0.0.1';
+
+  describe('by default (auth.admin_open_agents off)', () => {
+    beforeEach(() => {
+      fresh();
+    });
+
+    test("a view cookie for someone else's agent is ignored, so no terminal, files or chats of theirs", async () => {
+      expect(await g.agentOf(g.verify({ tok: token(ADMIN), view: 'sara' }))).toBe('admin');
+      expect(await g.agentOf(g.verify({ tok: token(BOSS), view: 'sara' }))).toBe('gate');
+      expect(await g.agentOf(g.verify({ tok: token(BOSS), view: 'sara', uri: '/_agentlab/terminal/' }))).toBe('gate');
+      expect(g.audited).toEqual([]);
+    });
+
+    test('the view switch refuses it, for every way in', async () => {
+      const as = { user: ADMIN, agent: 'admin', admin: '1' };
+      expect((await g.page('/_agentlab/view/sara?next=/', as)).status).toBe(403);
+      expect((await g.page('/_agentlab/t3/sara', as)).status).toBe(403);
+      expect((await g.page('/_agentlab/view/sara', { ...as, user: BOSS })).status).toBe(403);
+    });
+
+    test('an admin still opens their own agent, the hub and the picker', async () => {
+      expect(await g.agentOf(g.verify({ tok: token(ADMIN), view: 'admin' }))).toBe('admin');
+      const r = await g.page('/_agentlab/view/admin?next=/', { user: ADMIN, agent: 'gate', admin: '1' });
+      expect([r.status, r.cookies()[0]?.startsWith('agentlab_view=admin;')]).toEqual([303, true]);
+      expect((await g.verify({ host: HUB, tok: token(BOSS) })).status).toBe(200);
+      const { body } = await g.page('/_agentlab/', { user: ADMIN, agent: 'admin', admin: '1' });
+      expect(body).toContain('/_agentlab/terminal/');
+      expect(body).toContain(`https://${HUB}/`);
+      expect(body).not.toContain('/_agentlab/view/sara');
+      expect(body).not.toContain('omar@example.com');
+      expect(g.audited).toEqual([]);
+    });
+
+    test('a cluster.json without the key (written before it existed) keeps them out too', async () => {
+      const { auth, ...rest } = cluster();
+      const { admin_open_agents: _, ...old } = auth;
+      g.write({ ...rest, auth: old });
+      expect(await g.agentOf(g.verify({ tok: token(ADMIN), view: 'sara' }))).toBe('admin');
+    });
+  });
+
+  describe('with auth.admin_open_agents on', () => {
+    beforeEach(() => {
+      fresh({ adminOpen: true });
+    });
+
+    test('opening is written down before the cookie is set', async () => {
+      const r = await g.page('/_agentlab/view/sara?next=/', {
+        user: ADMIN,
+        agent: 'admin',
+        admin: '1',
+        forwardedFor: ELSEWHERE,
+      });
+      expect(r.status).toBe(303);
+      expect(g.audited).toEqual([
+        {
+          service: 'gate',
+          action: 'agent.open',
+          who: ADMIN,
+          target: 'sara',
+          owner: 'sara@example.com',
+          from: ELSEWHERE,
+          host: DOMAIN,
+        },
+      ]);
+    });
+
+    test('using it is written down once per window, not per request', async () => {
+      const once = (): Promise<unknown> =>
+        g.verify({ tok: token(ADMIN), view: 'omar', forwardedFor: ELSEWHERE, uri: '/_agentlab/terminal/' });
+      for (let i = 0; i < 5; i += 1) await once();
+      expect(g.audited.map((e) => [e.action, e.who, e.target, e.from])).toEqual([
+        ['agent.use', ADMIN, 'omar', ELSEWHERE],
+      ]);
+      g.clock += USE_WINDOW_MS + 1;
+      await once();
+      expect(g.audited).toHaveLength(2);
+    });
+
+    test("one's own agent and the hub are never written down", async () => {
+      await g.verify({ tok: token(ADMIN), view: 'admin' });
+      await g.verify({ host: HUB, tok: token(ADMIN), view: 'omar' });
+      await g.page('/_agentlab/view/admin', { user: ADMIN, agent: 'gate', admin: '1' });
+      await g.verify({ tok: token('sara@example.com') });
+      expect(g.audited).toEqual([]);
+    });
+
+    test('an audit log that cannot be written lets nobody in', async () => {
+      g.auditDown = true;
+      const open = await g.page('/_agentlab/view/omar', { user: ADMIN, agent: 'gate', admin: '1' });
+      expect([open.status, open.cookies()]).toEqual([403, []]);
+      expect((await g.verify({ tok: token(ADMIN), view: 'omar' })).status).toBe(403);
+      expect((await g.verify({ tok: token(ADMIN), view: 'admin' })).status).toBe(200); // their own: nothing to write
+      g.auditDown = false;
+      expect((await g.verify({ tok: token(ADMIN), view: 'omar' })).status).toBe(200);
+      expect(g.audited).toHaveLength(1);
+    });
   });
 });
 
@@ -530,6 +687,7 @@ describe('pages', () => {
   });
 
   test('an admin sees everyone and the hub', async () => {
+    await adminOpens();
     const { body } = await g.page('/_agentlab/', { user: 'admin@example.com', agent: 'admin', admin: '1' });
     expect(body).toContain('/_agentlab/view/omar');
     expect(body).toContain(`https://${HUB}/`);
@@ -556,6 +714,7 @@ describe('pages', () => {
   });
 
   test('view sets the cookie for an admin', async () => {
+    await adminOpens();
     const r = await g.page('/_agentlab/view/omar?next=/chat/1', { user: 'admin@example.com', admin: '1' });
     expect(r.status).toBe(303);
     expect(r.header('location')).toBe('/chat/1');
@@ -601,6 +760,160 @@ describe('pages', () => {
   });
 });
 
+describe('pass 2 takes only the gate\u2019s proof', () => {
+  const saved = process.env['GATE_ALLOW_NONE'];
+  beforeEach(() => {
+    fresh();
+  });
+  afterEach(() => {
+    if (saved === undefined) delete process.env['GATE_ALLOW_NONE'];
+    else process.env['GATE_ALLOW_NONE'] = saved;
+  });
+
+  test('headers with no proof name no one: no menu, no view cookie, no paired browser', async () => {
+    // a container on an agent's network can reach the gate's port and send the edge's headers itself
+    const admin = { user: 'admin@example.com', admin: '1', agent: 'admin', proof: null };
+    for (const path of ['/_agentlab/', '/_agentlab/view/omar', '/_agentlab/t3/sara', '/_agentlab/view/me']) {
+      const r = await g.page(path, { ...admin, user: path.includes('t3') ? 'sara@example.com' : admin.user });
+      expect(r.status).toBe(403);
+      expect(r.cookies()).toEqual([]);
+    }
+    expect(g.minted).toEqual([]); // no T3 session was asked for
+  });
+
+  test('a proof under another key, for other values, or past its time is refused', async () => {
+    const other = proof(keyBytes('ef'.repeat(32)), 'sara@example.com', '0', 'sara');
+    const asSara = proof(keyBytes(GATE_KEY), 'sara@example.com', '0', 'sara');
+    const old = proof(keyBytes(GATE_KEY), 'sara@example.com', '0', 'sara', Date.now() - TTL_MS - 1000);
+    const cases = [
+      { proof: other },
+      { proof: asSara, admin: '1' }, // sara's proof, the admin flag flipped
+      { proof: asSara, agent: 'omar' },
+      { proof: asSara, user: 'omar@example.com' },
+      { proof: old },
+      { proof: 'x'.repeat(12) },
+    ];
+    for (const c of cases) expect((await g.page('/_agentlab/t3/sara', c)).status).toBe(403);
+    expect(g.minted).toEqual([]);
+    expect((await g.page('/_agentlab/t3/sara', { proof: asSara })).status).toBe(303); // the same proof, unaltered
+  });
+
+  test('the proof pass 1 answered with is the one pass 2 takes, and only for those headers', async () => {
+    const r = await g.verify({ tok: token('admin@example.com') });
+    const sent = {
+      user: r.header('x-agentlab-user'),
+      admin: r.header('x-agentlab-admin'),
+      agent: r.header('x-agentlab-agent'),
+    };
+    const proved = { ...sent, proof: r.header('x-agentlab-proof') };
+    expect((await g.page('/_agentlab/', proved)).status).toBe(200);
+    expect((await g.page('/_agentlab/', { ...proved, user: 'sara@example.com' })).status).toBe(403);
+    expect((await g.page('/_agentlab/', { ...proved, admin: '0' })).status).toBe(403);
+  });
+
+  test('a hook proof is no person\u2019s proof', async () => {
+    const hook = proof(keyBytes(GATE_KEY), 'hook:github', '0', '-');
+    expect((await g.page('/_agentlab/', { user: 'hook:github', agent: '-', proof: hook })).status).toBe(403);
+  });
+
+  test('a gate with no session key trusts no page, as the hub trusts no answer', async () => {
+    await g.use({ oidc: SessionsOidcService.make(undefined, quiet) });
+    expect((await g.page('/_agentlab/', { proof: null })).status).toBe(403);
+    expect((await g.page('/_agentlab/')).status).toBe(403);
+  });
+
+  test('mode none, allowed: the headers stand without a proof, as at the hub; not allowed: refused', async () => {
+    g.write(cluster({ mode: 'none' }));
+    await g.use({ oidc: SessionsOidcService.make(undefined, quiet) });
+    process.env['GATE_ALLOW_NONE'] = '1';
+    expect(
+      (await g.page('/_agentlab/', { user: 'local@localhost', admin: '1', agent: 'sara', proof: null })).status,
+    ).toBe(200);
+    process.env['GATE_ALLOW_NONE'] = '';
+    expect(
+      (await g.page('/_agentlab/', { user: 'local@localhost', admin: '1', agent: 'sara', proof: null })).status,
+    ).toBe(403);
+  });
+});
+
+describe('inside the cluster’s range the gate answers the edge alone', () => {
+  const EDGE = '10.207.0.2';
+  const CLUSTER = '10.207.0.0/16';
+  const FOREIGN = '10.207.1.5'; // a companion on an agent's network
+  const COOLIFY = '10.0.13.2'; // the edge on Coolify's own network for the core stack, outside the range
+
+  test('another address in the range is refused on /verify, pages and every other path, before any rule runs', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
+    const via = { tok: token(), from: FOREIGN };
+    expect((await g.verify(via)).status).toBe(403);
+    expect((await g.verify({ ...via, method: 'POST' })).status).toBe(403);
+    expect((await g.page('/_agentlab/', { from: FOREIGN })).status).toBe(403);
+    expect((await g.http('/health', {}, 'GET', FOREIGN)).status).toBe(403);
+    expect((await g.http('/nothing', {}, 'DELETE', FOREIGN)).status).toBe(403);
+    expect(g.asked).toEqual([]); // no rule ran: not even the onboarding check
+  });
+
+  test('the edge is answered, as IPv4 or IPv4-mapped IPv6', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
+    expect(await g.agentOf(g.verify({ tok: token(), from: EDGE }))).toBe('sara');
+    expect(await g.agentOf(g.verify({ tok: token(), from: `::ffff:${EDGE}` }))).toBe('sara');
+    expect((await g.page('/_agentlab/', { from: EDGE })).status).toBe(200);
+  });
+
+  test('an address outside the range is answered: Coolify’s network holds the core services alone', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
+    for (const from of [COOLIFY, `::ffff:${COOLIFY}`, '172.18.0.5', '10.206.255.255', '10.208.0.0']) {
+      expect(await g.agentOf(g.verify({ tok: token(), from }))).toBe('sara');
+    }
+  });
+
+  test('the container’s own loopback is answered, so its health check keeps working', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
+    for (const from of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+      expect((await g.http('/health', {}, 'GET', from)).status).toBe(200);
+    }
+  });
+
+  test('every other address in the range is refused, mapped or not, to its first and last', async () => {
+    fresh({ edge: EDGE, cluster: CLUSTER });
+    const others = [
+      '10.207.0.3',
+      '10.207.0.20',
+      '10.207.0.0',
+      '10.207.255.255',
+      '::ffff:10.207.0.3',
+      '::FFFF:10.207.2.2',
+    ];
+    for (const from of others) expect((await g.verify({ tok: token(), from })).status).toBe(403);
+  });
+
+  test('a request with no socket address is refused', () => {
+    const edge = SessionsEdgeService.make(EDGE, parseRange(CLUSTER));
+    expect(edge.allows(undefined)).toBe(false);
+  });
+
+  test('without GATE_CLUSTER every address is answered, as before the compose was applied', async () => {
+    fresh();
+    expect(await g.agentOf(g.verify({ tok: token(), from: FOREIGN }))).toBe('sara');
+    expect((await g.http('/health', {}, 'GET', FOREIGN)).status).toBe(200);
+    fresh({ edge: EDGE });
+    expect(await g.agentOf(g.verify({ tok: token(), from: FOREIGN }))).toBe('sara');
+  });
+
+  test('the range is read from the environment; empty is unset and a broken one stops the gate', () => {
+    fresh();
+    const parts = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE, GATE_CLUSTER: CLUSTER });
+    if (typeof parts !== 'object') throw new Error('did not start');
+    expect([FOREIGN, EDGE, COOLIFY].map((from) => parts.edge.allows(from))).toEqual([false, true, true]);
+    const none = fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE, GATE_CLUSTER: '' });
+    if (typeof none !== 'object') throw new Error('did not start');
+    expect(none.edge.allows(FOREIGN)).toBe(true);
+    for (const broken of ['10.207.0.0', '10.207.0.0/33', 'not/16', '10.207.0/16', '10.207.0.0/']) {
+      expect(fromEnv({ GATE_CONFIG: g.path, GATE_FROM: EDGE, GATE_CLUSTER: broken })).toBe(2);
+    }
+  });
+});
+
 describe('a real server', () => {
   beforeEach(() => {
     fresh();
@@ -637,7 +950,13 @@ describe('a real server', () => {
     const address = app.server.address();
     if (!address || typeof address === 'string') throw new Error('no port');
     const base = `http://127.0.0.1:${address.port}`;
-    const pageHeaders = { Host: DOMAIN, 'X-Agentlab-User': 'sara@example.com', 'X-Agentlab-Agent': 'sara' };
+    const pageHeaders = {
+      Host: DOMAIN,
+      'X-Agentlab-User': 'sara@example.com',
+      'X-Agentlab-Agent': 'sara',
+      'X-Agentlab-Admin': '0',
+      'X-Agentlab-Proof': proof(keyBytes(GATE_KEY), 'sara@example.com', '0', 'sara'),
+    };
     const bad = await fetch(`${base}/_agentlab/%zz`, { headers: pageHeaders });
     expect([bad.status, bad.headers.get('content-type')]).toEqual([200, 'text/html; charset=utf-8']);
     expect(await bad.text()).toContain('Signed in as sara@example.com');

@@ -4,7 +4,7 @@
 //   in           a message to the companion: from the colleague, or the owner's private word in a case
 //   final        a turn that sent nothing (silent, no_action) or its old final message, in earlier data
 //   message      something the agent sent or wants to send (send.json "message")
-//   edit         a change to a message it sent before
+//   edit         a change to a message it sent before, or its deletion (`change` {delete: true})
 //   approval     a sensitive step that needs the owner's OK
 //   credential   a first-login password to DM to someone
 //   poll_change  a change to an open poll
@@ -204,7 +204,7 @@ export function receipts(task: Task): void {
       const reached = reach(task, i);
       return {
         id: i.id,
-        type: i.kind,
+        type: i.change?.['delete'] ? 'delete' : i.kind,
         to: toWritten(i),
         state: i.state,
         meaning: LABELS[i.state],

@@ -5,14 +5,14 @@ their fix. Some checks need root to see (the secrets, the firewall): `sudo agent
 
 ## Someone can't get in
 
-| What they see                                     | Usually                                                                                                                                                                                 |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Cloudflare, tinyauth or Tailscale turns them away | they're not an owner or admin in the config, or `apply` hasn't run since they were added; on a tailnet, its access controls                                                             |
+| What they see                                         | Usually                                                                                                                                                                                                           |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare, tinyauth or Tailscale turns them away     | they're not an owner or admin in the config, or `apply` hasn't run since they were added; on a tailnet, its access controls                                                                                       |
 | NetBird: "not set up yet" or "can't tell who you are" | their NetBird user's email isn't an owner or admin (or pin their user id under `[auth.netbird.users]`); the peer has no user, or its login expired; or the gate can't read NetBird (`doctor`: token, API, policy) |
-| "Not available" from agentlab                     | they signed in with a different account than the one that owns the agent (check spelling and alias domains); on Cloudflare, `doctor` shows whether the Access application still matches |
-| "No agent yet"                                    | they may sign in but own no agent: `agentctl agent add`                                                                                                                                 |
-| Onboarding every time                             | they haven't finished it: one AI sign-in, then Finish, in their dashboard                                                                                                               |
-| The desktop or phone app won't connect            | on Cloudflare or tinyauth `pair_domain` isn't set, or its DNS record is missing (`cloudflare setup` adds it); or the pairing link expired and needs a new one                           |
+| "Not available" from agentlab                         | they signed in with a different account than the one that owns the agent (check spelling and alias domains); on Cloudflare, `doctor` shows whether the Access application still matches                           |
+| "No agent yet"                                        | they may sign in but own no agent: `agentctl agent add`                                                                                                                                                           |
+| Onboarding every time                                 | they haven't finished it: one AI sign-in, then Finish, in their dashboard                                                                                                                                         |
+| The desktop or phone app won't connect                | on Cloudflare or tinyauth `pair_domain` isn't set, or its DNS record is missing (`cloudflare setup` adds it); or the pairing link expired and needs a new one                                                     |
 
 The gate logs every refusal with its reason: `docker logs` on the gate container.
 
@@ -103,6 +103,12 @@ agentlab-boot; Stop-ScheduledTask -TaskPath '\agentlab\' -TaskName agentlab-boot
 Each night at `backups.time` agentlab keeps the T3 databases, the companion databases and the config, for
 `keep_days`. They live on the same machine, so for real disaster recovery copy `<data>/backups/` somewhere else.
 
+To keep the sets encrypted, set `backups.recipient` to an age public key (`age1...`; `age-keygen` makes the pair, keep
+the private key off the host). Each night is then one `<date>.tar.age` file, and `agentctl backup restore <date>
+<agent> --identity <identity file>` opens it. `agentctl install` adds `age` when a recipient is set (`doctor` warns when
+it is missing). agentlab does not copy backups off the box: an rclone or restic job of your own reads `<data>/backups`,
+and with a recipient set it ships sets that are already encrypted.
+
 ## Updates
 
 `agentctl update` pulls the repo (only fast-forward: it stops on local changes rather than merging, except a local
@@ -121,6 +127,12 @@ picks the cut-off turns back up by itself). `agentctl update --resume` skips the
   (Agents → host → Sign-ins). Without that, `agentctl update` stops and says so, and `agentctl doctor` flags it. The
   token reaches git through the environment of that one fetch only; an `origin` that isn't on github.com is fetched
   plainly, with a warning.
+- `[updates] deps = "off"` stops the daily dependency upgrade (`deps-upgrade`): no new versions are tried.
+- `[updates] signers_file = "/path/allowed_signers"`: `agentctl update` takes only a commit with an SSH signature by a key in
+  that file (`git verify-commit`) and refuses another with a message. GPG signatures are refused (that file cannot
+  limit who signs with GPG), GitHub's web-flow merge signature included: GitHub's squash and merge buttons sign with its
+  GPG key, so merge locally with an SSH-signed commit (or fast-forward to SSH-signed commits). Empty (the default)
+  takes any commit.
 - Inside each agent, T3, Claude Code and Codex keep themselves current every `agent_tools_hours` (0 turns that off),
   and a new T3 goes live at the next idle moment; the agent's `~/logs/updater.log` has the details.
 - In a hurry while someone's mid-turn: `agentctl apply --force` restarts them anyway, after you've warned them.

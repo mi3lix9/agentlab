@@ -4,6 +4,7 @@ import { privateHttps, type AgentCfg, type Cluster } from '@/core/config.ts';
 import type { Failed, TimeoutExpired } from '@/core/errors.ts';
 import { isObject } from '@/core/util.ts';
 import type { Result } from '@/features/companions/index.ts';
+import { render } from '@/features/stacks/index.ts';
 import type { convert } from '@/features/storage/index.ts';
 
 export const FIREWALL_UNIT = 'agentlab-firewall.service';
@@ -95,7 +96,12 @@ export function dataFolders(cfg: Cluster): { priv: string[]; shared: string[] } 
     `${data}/secrets/companions`,
     `${data}/backups`,
     `${data}/hub/data`,
+    // the admin audit log: each service's own folder (the gate's is given to its uid after)
+    `${data}/${render.AUDIT_DIR}`,
+    `${data}/${render.AUDIT_DIR}/hub`,
+    `${data}/${render.AUDIT_DIR}/gate`,
   ];
+  if (cfg.access_log) priv.push(`${data}/logs`, `${data}/${render.EDGE_LOG_DIR}`);
   const shared = [
     `${data}/disks`,
     `${data}/shared`,

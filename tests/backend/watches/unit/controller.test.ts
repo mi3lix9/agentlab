@@ -12,9 +12,10 @@ import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/app
 import { watchOwner } from '@agentlab/core/watch';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { watches, watchHits } from '#tests/support/accounts/tables.ts';
-import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
-import { watchesOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
+import { keeperOf, watchesOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
 import type { WatchDeps } from '#backend/src/features/watches/utils/engine.ts';
 import { freshFix, moveFix, type FixContext, type FixEvent } from '#backend/src/features/watches/fix.machine.ts';
 import { planSeen } from '#backend/src/features/watches/utils/spec.ts';
@@ -57,15 +58,28 @@ beforeEach(async () => {
   mkdirSync(ctx.env.approvers, { recursive: true });
   writeFileSync(join(ctx.env.approvers, 'hub.pub'), keys.hub.public);
   writeFileSync(join(ctx.env.approvers, 'chat.pub'), keys.chat.public);
-  const opened = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
+  const opened = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   close = opened.close;
+  const mcp = { tools: () => Promise.resolve([]), call: () => Promise.resolve({}), close: () => Promise.resolve() };
   d = {
     ctx,
     db: opened.db,
     ...watchPartsOf(opened.db, () => undefined),
     chats: {} as WatchDeps['chats'],
     t3: {} as WatchDeps['t3'],
-    mcp: { tools: () => Promise.resolve([]), call: () => Promise.resolve({}), close: () => Promise.resolve() },
+    mcp,
+    signin: keeperOf(
+      opened.db,
+      ctx,
+      mcp,
+      {
+        every: () => Promise.resolve(),
+        at: () => Promise.resolve(),
+        unschedule: () => Promise.resolve(),
+        scheduled: () => Promise.resolve([]),
+      },
+      () => 0,
+    ),
     gh: () => Promise.resolve({ code: 1, out: 'no GitHub here' }),
     jobs: {
       add: () => Promise.resolve(),
@@ -183,6 +197,23 @@ describe('the watch bridge', () => {
       payload: { id: other?.id },
     });
     expect(taken.statusCode).toBe(403);
+  });
+
+  test('one companion at a time carries the notices of a watch asked from T3 or the hub, with its buttons', async () => {
+    d.db.update(watches).set({ called: null }).where(eq(watches.id, 'w-other')).run();
+    store.notify(d, 'w-other', 'started', 'from the hub');
+    const seen = async (who: string) => {
+      const r = await app.inject({ method: 'GET', url: '/api/watch/notices', headers: as(who) });
+      return r.json<{ items: { text: string }[] }>().items.some((n) => n.text === 'from the hub');
+    };
+    expect([await seen('sprout'), await seen('leafy'), await seen('sprout')]).toEqual([true, false, true]);
+    const now = d.ctx.now();
+    const clock = spyOn(d.ctx, 'now').mockReturnValue(now + 6 * 60_000);
+    expect([await seen('leafy'), await seen('sprout')]).toEqual([true, false]);
+    clock.mockRestore();
+    const stop = async (who: string) =>
+      (await act('/api/watch/act', { id: 'w-other', action: 'stop' }, as(who))).statusCode;
+    expect([await stop('sprout'), await stop('leafy')]).toEqual([403, 200]);
   });
 
   test("it relays the owner's buttons on its own watches, nothing else", async () => {

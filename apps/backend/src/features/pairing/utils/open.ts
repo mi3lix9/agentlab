@@ -44,7 +44,8 @@ export async function t3Apps(
   const ids = [...agents(v.ctx.cluster).keys()].filter((id) => mine(v.ctx, id));
   const rows = await Promise.all(
     ids.map(async (agent) => {
-      const environment = (await v.services.t3.fresh(agent))?.environment ?? '';
+      await v.services.t3.ready([agent]);
+      const environment = v.services.t3.environment(agent);
       const devices = environment
         ? await v.services.agents.get(agent, 'devices', {}).then(
             (out) => out.devices,

@@ -60,7 +60,7 @@ runs:
 
     - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root')
       id: root
-      uses: actions/cache/restore@v6.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: node_modules
         key: modules-root-${{ runner.os }}-${{ hashFiles('.bun-version', 'bun.lock', 'package.json', 'apps/*/package.json', 'packages/*/package.json') }}
@@ -68,7 +68,7 @@ runs:
       shell: bash
       run: bun install --frozen-lockfile
     - if: steps.needed.outputs.needed == 'true' && contains(inputs.modules, 'root') && steps.root.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-      uses: actions/cache/save@v6.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: node_modules
         key: ${{ steps.root.outputs.cache-primary-key }}

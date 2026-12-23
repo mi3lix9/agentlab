@@ -1,5 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, isPhone, menuItem, settled, shotName, shots, still, toast } from '#tests/web/support/e2e.ts';
+import {
+  asksAll,
+  group,
+  guard,
+  isPhone,
+  menuItem,
+  settled,
+  shotName,
+  shots,
+  still,
+  toast,
+} from '#tests/web/support/e2e.ts';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -283,6 +294,7 @@ const PULL = {
 
 /** `github.ready: false` stands for a companion without a GitHub App. */
 async function withPulls(page: Page, github: Record<string, unknown>, items: Record<string, unknown>[]) {
+  await asksAll(page);
   await page.route(/\/api\/companions\/scout$/, async (route) => {
     const response = await route.fetch();
     const json = (await response.json()) as Record<string, unknown>;

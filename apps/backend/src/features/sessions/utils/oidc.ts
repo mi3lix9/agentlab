@@ -25,6 +25,7 @@ export type Discovery = z.infer<typeof Discovery>;
 export const TokenAnswer = z.object({ id_token: z.string().min(1) });
 export const Jwks = z.object({ keys: z.array(z.unknown()) });
 export const SessionData = z.object({ e: z.string(), h: z.string(), x: z.number().int() });
+export type SessionData = z.infer<typeof SessionData>;
 export const PendingData = z.object({ s: z.string(), n: z.string(), v: z.string(), r: z.string(), h: z.string() });
 export type PendingData = z.infer<typeof PendingData>;
 

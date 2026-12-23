@@ -36,6 +36,8 @@ heavy bun run check
 heavy bun test
 heavy bun lint
 heavy bun scripts/build.ts
+heavy bun /repo/scripts/build.ts
+light bun /work/test-build/run/api.ts
 light bun --version
 heavy npx tsc
 heavy npx vitest run

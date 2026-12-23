@@ -6,16 +6,16 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { Effect } from 'effect';
-import { WatchesMcpClient } from '#backend/src/features/watches/mcp.client.ts';
+import { ConnectorsMcpClient } from '#backend/src/features/connectors/mcp.client.ts';
 import {
   TIMES,
   type Mcp,
   type McpError,
   type Opener,
   type Spec,
-} from '#backend/src/features/watches/utils/mcp-pool.ts';
+} from '#backend/src/features/connectors/utils/mcp-pool.ts';
 
-const client = Effect.runSync(Effect.service(WatchesMcpClient).pipe(Effect.provide(WatchesMcpClient.layer)));
+const client = Effect.runSync(Effect.service(ConnectorsMcpClient).pipe(Effect.provide(ConnectorsMcpClient.layer)));
 
 const SPEC: Spec = { command: ['unused'], env: {} };
 
@@ -55,6 +55,7 @@ const fresh = (): Fake => ({ opened: 0, servers: [], stderr: '', silent: false, 
 
 const pools: Mcp[] = [];
 const connectMs = TIMES.connectMs;
+const idleMs = TIMES.idleMs;
 
 function poolOf(fake: Fake, specFor: (server: string) => Spec | 'not_signed_in' | undefined = () => SPEC): Mcp {
   const pool = client.pool(specFor, connector(fake));
@@ -64,6 +65,7 @@ function poolOf(fake: Fake, specFor: (server: string) => Spec | 'not_signed_in' 
 
 afterEach(async () => {
   TIMES.connectMs = connectMs;
+  TIMES.idleMs = idleMs;
   await Promise.all(pools.splice(0).map((p) => p.close()));
 });
 
@@ -138,6 +140,20 @@ describe('the pool of connectors', () => {
       true,
       true,
     ]);
+  });
+
+  test('an idle connector is closed, unless its last call asked to keep it open (a short-lived token’s renewals)', async () => {
+    TIMES.idleMs = 20;
+    const idle = fresh();
+    const kept = fresh();
+    const plain = poolOf(idle);
+    const keeping = poolOf(kept);
+    await plain.tools('logs');
+    await keeping.tools('logs', 60_000);
+    await new Promise((done) => setTimeout(done, 120));
+    await plain.tools('logs');
+    await keeping.tools('logs');
+    expect([idle.opened, kept.opened]).toEqual([2, 1]);
   });
 
   test('a server that is not a connector, or not signed in, is said so without opening anything', async () => {

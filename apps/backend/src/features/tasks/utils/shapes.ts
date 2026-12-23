@@ -113,7 +113,7 @@ export const ItemData = z.strictObject({
   reply: z.string().optional(),
   details: z.string().optional(),
   safe: z.boolean().optional(), // vacation mode's: the agent calls this reply safe to send without the owner's OK
-  approve: z.boolean().optional(), // vacation mode's: the owner asked to approve this reply first, so it waits for their yes
+  approve: z.boolean().optional(), // it waits for the owner's yes: they asked to approve it, or never asked for it in T3
   asker: z.string().optional(), // vacation mode's: the sender this reply answers (a case holds replies to several)
   nudge: Nudge.optional(), // the team watch's: what a message to a teammate is about
   question: z.boolean().optional(),
@@ -408,6 +408,7 @@ export const State = z.strictObject({
   pulls: z.array(OpenPullZ).optional(),
   github_people: z.strictObject({ at: z.number(), list: z.array(GithubUser) }).optional(),
   github_repos: z.strictObject({ at: z.number(), list: z.array(z.string()) }).optional(),
+  watch_posted: z.array(z.string()).optional(), // watch notices posted that the agent has not marked taken yet: never posted again
   authors_told: z.record(z.string(), z.string()).optional(),
   awaiting_invite: z.record(z.string(), Invite).optional(),
   evidence_pruned: z.number().optional(),

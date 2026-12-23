@@ -17,7 +17,8 @@ It ends with a verdict: Verified, Partly verified or Didn't work.
 
 ## Start, follow, stop
 
-Use the `watch` command (it talks to the Accounts app; a watch started here posts to no chat app, it reports on the
+Use the `watch` command (it talks to the Accounts app; a watch started here tells the person in their own chat with
+their companion, and it reports on the
 hub and in its own T3 chat):
 
 ```

@@ -2,7 +2,7 @@
 
 The cluster's dashboard at `hub_domain`: a Fastify backend (`src/server.ts`, JSON API in `src/api.ts`) serving the
 React app built from [`apps/web`](../../web/README.md). Everyone with an agent uses it, scoped to their own agents and
-those agents' companions; admins see everything plus the cluster screens (Services, Configs, Secrets, Notifications,
+those agents' companions; admins see everyone's status plus the cluster screens (Services, Configs, Secrets, Notifications,
 Display). See [docs/architecture.md](../../../docs/architecture.md) → "Your hub". Its own queue (`push`, `asks`) carries
 web pushes, Bark pings and asks to companions.
 

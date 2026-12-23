@@ -136,6 +136,8 @@ function vacationTeamFields(name: string): Field[] {
   ];
 }
 
+export const OUTBOX_KEEP_DEFAULT_DAYS = 7; // days a finished task's outbox files are kept unless the owner picks other
+
 // Grouped by the question a person comes to settings with (the hub shows one group at a time); help is one line.
 export function settingsSchema(name: string, ownerModes: boolean): Field[] {
   const modes = ownerModes ? allModes(ownerModes) : allModes(ownerModes).slice(0, 1);
@@ -255,6 +257,34 @@ export function settingsSchema(name: string, ownerModes: boolean): Field[] {
       type: 'text',
       default: '/workspace',
       help: "The folder in the agent's /workspace for tasks that name no project.",
+      group: 'advanced',
+    },
+    {
+      key: 'retention',
+      label: 'Keep its history',
+      type: 'choice',
+      options: [
+        { value: 'forever', label: 'Forever' },
+        { value: '365', label: '1 year' },
+        { value: '90', label: '90 days' },
+        { value: '30', label: '30 days' },
+      ],
+      default: 'forever',
+      help: `Deletes what ${name} sent and the activity it logged once it is older, so names and message text do not pile up. Work that is still running keeps its history.`,
+      group: 'advanced',
+    },
+    {
+      key: 'outbox_keep',
+      label: 'Keep its work files',
+      type: 'choice',
+      options: [
+        { value: '3', label: '3 days' },
+        { value: '7', label: '1 week' },
+        { value: '14', label: '2 weeks' },
+        { value: '30', label: '30 days' },
+      ],
+      default: String(OUTBOX_KEEP_DEFAULT_DAYS),
+      help: `Deletes the files ${name}'s agent left for a task or review (logs, screenshots) once the work is finished and nothing in them changed for this long. Work that is still running keeps its files.`,
       group: 'advanced',
     },
     {

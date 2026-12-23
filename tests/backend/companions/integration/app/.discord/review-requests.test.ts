@@ -117,9 +117,9 @@ test('the finished review is a reply in the chain and the card settles', async (
   const replies = sent(raw(ownerDm())).map(([, p]) => p);
   expect(replies.length).toBeGreaterThan(0);
   expect(replies.every((p) => (p['message_reference'] as { message_id: string }).message_id === mid)).toBe(true);
-  expect(everything()).toContain('changes requested');
+  expect(everything()).toContain('Changes requested');
   const card = api.of('PATCH').at(-1);
-  expect(body(card?.[2])).toContain('changes requested');
+  expect(body(card?.[2])).toContain('Changes requested');
   expect(card?.[1]).toStartWith(`/channels/${raw(ownerDm())}/`);
   expect(task.review?.summary).toStartWith('1 new finding (1 blocking)');
 });

@@ -1,8 +1,8 @@
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 41d7914b..8fa2f5ff 100644
+index 28c7d064..e43f2160 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -44,6 +44,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
+@@ -45,6 +45,7 @@ import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUp
  import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
  import { observeResize } from "~/lib/observeResize";
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -10,16 +10,16 @@ index 41d7914b..8fa2f5ff 100644
  
  export const SidebarChromeHeader = memo(function SidebarChromeHeader({
    isElectron,
-@@ -326,6 +327,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+@@ -343,6 +344,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
          <SidebarProviderUpdatePill />
          <SidebarUpdateArchitectureWarning />
        </div>
 +      <AgentlabSidebarGroup />
-       <SidebarUtilityMenu />
-     </SidebarFooter>
-   );
+       <div className={cn(isElectron && "drag-region")}>
+         <SidebarUtilityMenu />
+       </div>
 diff --git a/apps/web/src/components/sidebar/mainAppLocation.ts b/apps/web/src/components/sidebar/mainAppLocation.ts
-index f5309e68..9bc82a89 100644
+index c66671fc..01959afe 100644
 --- a/apps/web/src/components/sidebar/mainAppLocation.ts
 +++ b/apps/web/src/components/sidebar/mainAppLocation.ts
 @@ -16,7 +16,9 @@ export function isAppModalPage(pathname: string) {

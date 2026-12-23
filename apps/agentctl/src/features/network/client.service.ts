@@ -6,15 +6,19 @@ import { Util, type Failed, type Json, type UtilApi } from '@/core/util.ts';
 import { NetworkApiService, type NetworkApi } from './api.service.ts';
 import type { Cloud, CloudflareApi } from './utils/cloud.ts';
 import { pyRepr, s } from './utils/json.ts';
-import { idpStatePath } from './utils/names.ts';
+import { deniedAs } from './utils/denied.ts';
+import { FRONTEND_ENTRY, idpStatePath } from './utils/names.ts';
 import { ORG_READ_ONLY } from './utils/permissions.ts';
 import {
+  frontendGaps as frontendNeeds,
   idpHosts,
   needsReauth,
+  ownEntry,
   reauthGaps,
   recordedIdps,
   REAUTH,
   routedThrough,
+  type FrontendGap,
   type Profile,
   type ReauthGap,
 } from './utils/reauth.ts';
@@ -31,6 +35,15 @@ export interface NetworkClient {
     org: Json,
     readdIdp?: boolean,
   ) => Effect.Effect<ReauthGap[], NetworkFailure>;
+  // every device profile and what the T3 desktop's frontend on the edge's address needs in it (WARP route only)
+  readonly frontendGaps: (
+    cfg: Cluster,
+    api: CloudflareApi,
+    account: string,
+  ) => Effect.Effect<FrontendGap[], NetworkFailure>;
+  // make the Include-mode profiles route the edge's address through the client, and take agentlab's own entry out when
+  // the frontend is not on that route any more
+  readonly frontendEntries: (cloud: Cloud) => Effect.Effect<void, NetworkFailure>;
   // turn on the account settings clients need, only when off or unset (never shorten the session or disable the proxy)
   readonly prerequisites: (cloud: Cloud) => Effect.Effect<void, NetworkFailure>;
 }
@@ -41,6 +54,18 @@ export class NetworkClientService extends Context.Service<NetworkClientService, 
   static make(util: UtilApi, api: NetworkApi): NetworkClient {
     const addedIdps = (cfg: Cluster): Effect.Effect<Record<string, string[]>> =>
       Effect.map(util.loadJson(idpStatePath(cfg)), recordedIdps);
+
+    // every device profile: its name for people, its Include list's path and the profile itself
+    const profilesOf = (cloudflare: CloudflareApi, account: string): Effect.Effect<Profile[], NetworkFailure> =>
+      Effect.gen(function* reading() {
+        const base = `/accounts/${account}/devices/policy`;
+        const profiles: Profile[] = [['default', `${base}/include`, yield* cloudflare.object('GET', base)]];
+        for (const p of yield* cloudflare.list('GET', `/accounts/${account}/devices/policies`)) {
+          if (!p['default'])
+            profiles.push([pyRepr(p['name'] || p['policy_id']), `${base}/${s(p['policy_id'])}/include`, p]);
+        }
+        return profiles;
+      });
 
     const gaps = (
       cfg: Cluster,
@@ -54,13 +79,46 @@ export class NetworkClientService extends Context.Service<NetworkClientService, 
         const providers = yield* cloudflare.list('GET', `/accounts/${account}/access/identity_providers`);
         const idp = yield* Effect.try({ try: () => idpHosts(cfg, providers), catch: (error) => error as Failed });
         const recorded = yield* addedIdps(cfg);
-        const base = `/accounts/${account}/devices/policy`;
-        const profiles: Profile[] = [['default', `${base}/include`, yield* cloudflare.object('GET', base)]];
-        for (const p of yield* cloudflare.list('GET', `/accounts/${account}/devices/policies`)) {
-          if (!p['default'])
-            profiles.push([pyRepr(p['name'] || p['policy_id']), `${base}/${s(p['policy_id'])}/include`, p]);
+        return reauthGaps(cfg, org, idp, yield* profilesOf(cloudflare, account), recorded, readdIdp);
+      });
+
+    const frontendGaps = (
+      cfg: Cluster,
+      cloudflare: CloudflareApi,
+      account: string,
+    ): Effect.Effect<FrontendGap[], NetworkFailure> =>
+      Effect.gen(function* gapping() {
+        return frontendNeeds(cfg, yield* profilesOf(cloudflare, account));
+      });
+
+    // Include-mode profiles route the T3 desktop's two addresses through the client while it is on WARP, and lose
+    // agentlab's own entries when it is not; Exclude-mode profiles are never edited (doctor says what to change).
+    const frontendEntries = (cloud: Cloud): Effect.Effect<void, NetworkFailure> =>
+      Effect.gen(function* entering() {
+        // a token that never needed the device profiles is not asked for them
+        const found = yield* frontendGaps(cloud.cfg, cloud.api, cloud.account).pipe(
+          Effect.catchTag('ApiError', (error) => deniedAs(error, [] as FrontendGap[])),
+        );
+        for (const gap of found) {
+          if (gap.add.length) {
+            yield* api.write(
+              cloud,
+              `add ${gap.add.join(', ')} to the Include list of the ${gap.profile} device profile (the T3 desktop reaches its frontend and the hub on them)`,
+              'PUT',
+              gap.path,
+              [...gap.have, ...gap.add.map((address) => ({ address, description: FRONTEND_ENTRY }))],
+            );
+          }
+          if (gap.drop.length) {
+            yield* api.write(
+              cloud,
+              `remove ${gap.drop.join(', ')} from the Include list of the ${gap.profile} device profile (agentlab added ${gap.drop.length > 1 ? 'them' : 'it'} for the T3 desktop)`,
+              'PUT',
+              gap.path,
+              gap.have.filter((e) => !(ownEntry(e) && gap.drop.includes(s(e['address'])))),
+            );
+          }
         }
-        return reauthGaps(cfg, org, idp, profiles, recorded, readdIdp);
       });
 
     // Include-mode profiles get the team domain (and the IdP hosts with tunnel_idp); IdP hosts agentlab added while
@@ -148,7 +206,7 @@ export class NetworkClientService extends Context.Service<NetworkClientService, 
         }
       });
 
-    return { addedIdps, gaps, prerequisites };
+    return { addedIdps, gaps, frontendGaps, frontendEntries, prerequisites };
   }
 
   static layer: Layer.Layer<NetworkClientService, never, Util | NetworkApiService> = Layer.effect(

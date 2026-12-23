@@ -37,22 +37,36 @@ const provider = (over: Partial<Flow> = {}): Flow => ({
   ...over,
 });
 
+const around = (children: React.ReactNode) => (
+  <ApiProvider>
+    <AskProvider>{children}</AskProvider>
+  </ApiProvider>
+);
+
+// returns what shows the same row again with another state
 function wrap(children: React.ReactNode) {
   vi.stubGlobal(
     'fetch',
     vi.fn(() => Promise.resolve(Response.json({ message: '' }))),
   );
-  render(
-    <ApiProvider>
-      <AskProvider>{children}</AskProvider>
-    </ApiProvider>,
-  );
+  const { rerender } = render(around(children));
+  return (next: React.ReactNode) => {
+    rerender(around(next));
+  };
 }
 
 function openSheet(c: Connector) {
   wrap(<ConnectorRow agent="sara" c={c} />);
   fireEvent.click(screen.getByText('Sentry'));
   return screen.findByRole('dialog', { name: 'Sign in to Sentry' });
+}
+
+// A sign-in that finishes while its sheet is open: the row is no longer pressable, so the sheet is opened under way.
+async function finishOpen(to: LoginState) {
+  const show = wrap(<ConnectorRow agent="sara" c={connector(login())} />);
+  fireEvent.click(screen.getByText('Sentry'));
+  await screen.findByRole('dialog', { name: 'Sign in to Sentry' });
+  show(<ConnectorRow agent="sara" c={connector({ ...to, active: false })} />);
 }
 
 describe('a connector sign-in sheet', () => {
@@ -74,7 +88,7 @@ describe('a connector sign-in sheet', () => {
     ['no link was ever shown', ''],
     ['a link was shown', LINK],
   ])('shows only the result when it finished and %s', async (_why, url) => {
-    await openSheet(connector(login({ url, finished: true, ok: true })));
+    await finishOpen(login({ url, finished: true, ok: true }));
     expect(screen.getByText('Signed in, for Claude and Codex')).toBeTruthy();
     expect(screen.queryByText(/1 · /)).toBeNull();
     expect(screen.queryByText(/2 · /)).toBeNull();
@@ -86,11 +100,30 @@ describe('a connector sign-in sheet', () => {
   });
 
   it('shows only the failure when it finished without success', async () => {
-    await openSheet(connector(login({ finished: true, ok: false })));
+    await finishOpen(login({ finished: true, ok: false }));
     expect(screen.getByText('The sign-in ended without success')).toBeTruthy();
     expect(screen.getByText('See the terminal, then try again')).toBeTruthy();
     expect(screen.queryByText(/2 · /)).toBeNull();
     expect(screen.queryByRole('textbox', { name: 'Address' })).toBeNull();
+  });
+});
+
+describe('a connector row', () => {
+  it('shows Signing in only while the sign-in is under way', () => {
+    wrap(<ConnectorRow agent="sara" c={connector(login())} />);
+    expect(screen.getByText('Signing in')).toBeTruthy();
+  });
+
+  it('shows Ready once the sign-in finished, though its session is still open', () => {
+    wrap(<ConnectorRow agent="sara" c={connector(login({ active: false, finished: true, ok: true }))} />);
+    expect(screen.queryByText('Signing in')).toBeNull();
+    expect(screen.getByText('Ready')).toBeTruthy();
+  });
+
+  it('shows Signed out once the sign-in finished without success', () => {
+    wrap(<ConnectorRow agent="sara" c={connector(login({ active: false, finished: true, ok: false }))} />);
+    expect(screen.queryByText('Signing in')).toBeNull();
+    expect(screen.getByText('Signed out')).toBeTruthy();
   });
 });
 
@@ -109,12 +142,21 @@ describe('a provider sign-in sheet', () => {
   });
 
   it('shows only that it is signed in once done, even with the link still on its screen', async () => {
-    await sheet(provider({ done: true, url: LINK }));
-    expect(screen.getByText('Signed in')).toBeTruthy();
+    const show = wrap(<FlowRow agent="sara" f={provider()} keys={[]} />);
+    fireEvent.click(screen.getByText('Claude'));
+    await screen.findByRole('dialog', { name: 'Sign in to Claude' });
+    show(<FlowRow agent="sara" f={provider({ signedIn: true, done: true, url: LINK })} keys={[]} />);
+    expect(screen.getAllByText('Signed in').length).toBeGreaterThan(0);
     expect(screen.queryByText(/1 · /)).toBeNull();
     expect(screen.queryByText(/2 · /)).toBeNull();
     expect(screen.queryByText(/3 · /)).toBeNull();
     expect(screen.queryByRole('link', { name: /Open Claude sign-in/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
+  });
+
+  it('is not shown as signing in once done, though its session is still open', () => {
+    wrap(<FlowRow agent="sara" f={provider({ signedIn: true, done: true })} keys={[]} />);
+    expect(screen.queryByText('Signing in')).toBeNull();
+    expect(screen.getByText('Signed in')).toBeTruthy();
   });
 });

@@ -64,7 +64,20 @@ const KEPT = 'hub.reloadedFor';
 let server = '';
 let returnedAt = -Infinity;
 let offeredFor = '';
-let offer: ((reload: () => void) => void) | null = null;
+let offer: ((run: () => void) => void) | null = null;
+let before: () => Promise<void> = () => Promise.resolve();
+
+/** What runs before a reload for a newer app: what this device keeps of the old one goes. */
+export function beforeReload(run: () => Promise<void>) {
+  before = run;
+}
+
+const reload = () =>
+  void before()
+    .catch(() => undefined)
+    .then(() => {
+      location.reload();
+    });
 
 const mine = () => document.querySelector<HTMLMetaElement>('meta[name="hub-build"]')?.content ?? '';
 
@@ -93,12 +106,10 @@ function check() {
     } catch {
       /* not kept: a second reload for this build may follow */
     }
-    location.reload();
+    reload();
   } else if (step === 'offer' && offer) {
     offeredFor = server;
-    offer(() => {
-      location.reload();
-    });
+    offer(reload);
   }
 }
 
@@ -107,6 +118,12 @@ export function seenBuild(build: string | null | undefined) {
   if (!build) return;
   server = build;
   check();
+}
+
+/** The page came from this device, and the hub's own is of `build`: opening it counts as coming back. */
+export function openedOld(build: string) {
+  returnedAt = performance.now();
+  seenBuild(build);
 }
 
 if (typeof document !== 'undefined') {
@@ -136,8 +153,8 @@ export type Offer = (text: string, label: string, run: () => void, id: string) =
 /** The toast that offers the newer app (once per build), from the app shell. */
 export function useNewVersion(show: Offer) {
   useEffect(() => {
-    offer = (reload) => {
-      show('A new version of the hub is ready', 'Reload', reload, `hub-build-${server}`);
+    offer = (run) => {
+      show('A new version of the hub is ready', 'Reload', run, `hub-build-${server}`);
     };
     check();
     return () => {

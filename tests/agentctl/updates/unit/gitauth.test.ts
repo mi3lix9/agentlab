@@ -92,9 +92,9 @@ describe('Pull with git_auth = "host-agent"', () => {
     const calls: { cmd: string[]; opts: RunOptions }[] = [];
     const run = fakeRun((cmd, runOpts): Answer => {
       calls.push({ cmd, opts: runOpts });
+      if (cmd.includes('rev-parse') && cmd.includes('--short')) return [0, 'aaa'];
       const sub = cmd[3] === '-c' ? 'auth-fetch' : (cmd[3] ?? '');
       if (sub === 'remote') return [0, `${origin}\n`];
-      if (sub === 'rev-parse' && cmd[4] === '--short') return [0, 'aaa'];
       if (sub === 'auth-fetch') return [fetchRc, fetchRc ? 'fatal: Authentication failed' : ''];
       return [0, ''];
     });

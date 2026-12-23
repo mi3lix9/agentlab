@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { Effect } from 'effect';
 import { ToolboxWorktreeService } from '#backend/src/features/toolbox/worktree.service.ts';
-import type { Options } from '#backend/src/features/toolbox/utils/worktree.ts';
+import { KEPT, type Options } from '#backend/src/features/toolbox/utils/worktree.ts';
 
 const main = (argv: readonly string[], opts: Options): number =>
   Effect.runSync(Effect.flatMap(ToolboxWorktreeService.make(opts), (s) => s.run(argv)));
@@ -26,6 +26,7 @@ const ENV = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@x', GIT_COMMITTER_NAME:
 let tmp = '';
 let repo = '';
 let errors: string[] = [];
+let later: string[] = [];
 
 function git(cwd: string, ...args: string[]): string {
   const p = Bun.spawnSync([GIT ?? 'git', ...args], { cwd, env: { ...process.env, ...ENV }, stderr: 'pipe' });
@@ -55,6 +56,9 @@ function files(path: string): Set<string> {
 const opts = (clone = ['cp', '-a']): Options => ({
   git: GIT ?? 'git',
   clone, // this test disk has no reflinks: the same steps, copied
+  subvolume: ['mkdir'], // nor subvolumes
+  snapshot: ['cp', '-a'],
+  keepLater: (checkout) => Effect.sync(() => void later.push(checkout)),
   cwd: repo,
   err: (t) => errors.push(t),
 });
@@ -66,6 +70,7 @@ describe.skipIf(!GIT)('with git', () => {
     tmp = mkdtempSync(join(tmpdir(), 'worktree-'));
     repo = join(tmp, 'main');
     errors = [];
+    later = [];
     mkdirSync(repo);
     git(repo, 'init', '-q', '-b', 'main');
     write(`${repo}/.gitignore`, 'node_modules/\n.turbo/\ndist/\n');
@@ -100,6 +105,37 @@ describe.skipIf(!GIT)('with git', () => {
     expect(existsSync(wt)).toBe(false);
   });
 
+  test('the packages are kept once cloned, and the next worktree is a snapshot of them until an install', () => {
+    const kept = join(repo, '.git', KEPT);
+    expect(main(['add', join(tmp, 'one'), 'main'], opts())).toBe(0);
+    expect(later).toEqual([repo]); // cloned: the copy is made afterwards
+    expect(main(['keep', repo], opts())).toBe(0);
+    const [first = '', ...others] = readdirSync(kept);
+    expect(others).toEqual([]);
+    writeFileSync(join(kept, first, 'from-the-copy.js'), '');
+    expect(main(['add', '--detach', join(tmp, 'two'), 'main'], opts())).toBe(0);
+    expect(existsSync(join(tmp, 'two/node_modules/from-the-copy.js'))).toBe(true);
+    expect(existsSync(join(tmp, 'two/dist/out.js'))).toBe(true); // the rest is cloned as ever
+    expect(later).toEqual([repo]);
+
+    write(`${repo}/node_modules/vue/index.js`, 'vue'); // an install
+    expect(main(['add', '--detach', join(tmp, 'three'), 'main'], opts())).toBe(0);
+    expect(existsSync(join(tmp, 'three/node_modules/vue/index.js'))).toBe(true);
+    expect(later).toEqual([repo, repo]);
+    expect(main(['keep', repo], opts())).toBe(0);
+    expect(readdirSync(kept)).toHaveLength(1);
+    expect(readdirSync(kept)).not.toContain(first); // the older copy goes
+  });
+
+  test('a disk without subvolumes keeps no copy, and one being made is left alone', () => {
+    const kept = join(repo, '.git', KEPT);
+    expect(main(['keep', repo], { ...opts(), subvolume: ['false'] })).toBe(0);
+    expect(readdirSync(kept)).toEqual([]);
+    mkdirSync(join(kept, 'making'));
+    expect(main(['keep', repo], opts())).toBe(0);
+    expect(readdirSync(kept)).toEqual(['making']);
+  });
+
   test('a disk that cannot clone gets a plain worktree', () => {
     const wt = join(tmp, 'wt');
     expect(main(['add', '-b', 'topic', wt, 'main'], opts(['false']))).toBe(0);
@@ -122,7 +158,7 @@ describe.skipIf(!GIT)('with git', () => {
 
 test('anything but add is a usage error', () => {
   errors = [];
-  expect(main(['list'], { git: 'git', clone: [], cwd: '.', err: (t) => errors.push(t) })).toBe(2);
+  expect(main(['list'], { ...opts([]), cwd: '.' })).toBe(2);
   expect(errors.join('')).toContain('usage');
 });
 

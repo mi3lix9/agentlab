@@ -15,6 +15,29 @@ Nice=-5
 # before MemoryMax, where an OOM kill would stop admission for every agent.
 MemoryHigh=256M
 MemoryMax=512M
+# Sandbox. It reads cgroups and /proc/pressure, runs `docker ps` and `docker inspect` over Docker's unix socket, and writes
+# only each agent's spool (as root, chowned to the agent: no CapabilityBoundingSet), the learned peaks and the watcher
+# folder's one-time conversion marks. Not MemoryDenyWriteExecute (Bun's JIT), ProcSubset (hides /proc/pressure) or a
+# SystemCallFilter. ProtectHome is read-only when the data folder is under /home or /root. A path with a dash may be
+# absent: shared mode has no people/, per-person mode no agents/. The two hub folders must exist when it starts.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-@DATA@/agents -@DATA@/people @DATA@/hub/watch @DATA@/hub/throttle
+ProtectHome=@PROTECT_HOME@
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

@@ -336,6 +336,20 @@ export function newestReviews(prIds: readonly string[]): Map<string, [string, Ta
   return found;
 }
 
+// The newest review task of this pull request that posted its review, in memory or in the store.
+export function lastPublished(prId: string): [string, Task] | [null, null] {
+  const starts = new Map<string, string>();
+  for (const [k, t] of Object.entries(state.tasks)) if (reviewOf(t).id === prId) starts.set(k, t.start);
+  for (const r of useService(TasksService, (s) => s.reviewsOf([prId]))) {
+    if (!(r.id in state.tasks) && !deleted(r.id)) starts.set(r.id, r.start);
+  }
+  for (const [k] of [...starts].sort(([, a], [, b]) => (a < b ? 1 : -1))) {
+    const task = taskOf(k);
+    if (task && reviewOf(task).published) return [k, task];
+  }
+  return [null, null];
+}
+
 // Drop the settled tasks nothing has asked for lately; one changed by this save is never dropped.
 function evict(at: number, changed: ReadonlySet<string>): void {
   for (const [k, t] of Object.entries(state.tasks)) {

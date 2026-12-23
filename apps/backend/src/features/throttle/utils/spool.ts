@@ -1,12 +1,15 @@
 // The spool handshake between an agent's throttle shim and the host's broker, both ends over one folder interface:
 //   shim:   <id>.job (touched while it waits) -> <id>.run (its memory, every second) -> <id>.done (its peak)
-//   broker: <id>.go (may start) or <id>.refused (may not, and why), settings.json, broker.alive, status.json
+//   broker: <id>.held (why it waits), <id>.go (may start) or <id>.refused (may not, and why), settings.json,
+//           broker.alive, status.json
 // The broker reaches the agent's folder through SafeFolder (the folder is the agent's); the shim's own end is plainDir
 // (spool.service.ts).
 import {
   BROKER_FRESH_MS,
   BrokerAlive,
+  type HoldReason,
   SpoolDone,
+  SpoolHeld,
   SpoolJob,
   SpoolRefused,
   SpoolRun,
@@ -63,6 +66,10 @@ export const post = (dir: SpoolDir, id: string, job: SpoolJob): void => {
 export const answered = (dir: SpoolDir, id: string): boolean =>
   dir.exists(spoolFiles.go(id)) || dir.exists(spoolFiles.refused(id));
 
+// What the broker says holds the job now.
+export const heldBy = (dir: SpoolDir, id: string): HoldReason | undefined =>
+  load(dir, spoolFiles.held(id), SpoolHeld)?.reason;
+
 export const running = (dir: SpoolDir, id: string, rssMb: number): void => {
   dir.writeJsonFile(spoolFiles.run(id), { rss_mb: rssMb });
 };
@@ -70,14 +77,14 @@ export const running = (dir: SpoolDir, id: string, rssMb: number): void => {
 // Its peak for the broker to learn (null for tools whose work runs in a daemon, such as docker); the job's files go.
 export function done(dir: SpoolDir, id: string, signature: string, peakMb: number | null): void {
   dir.writeJsonFile(spoolFiles.done(id), { signature, peak_mb: peakMb });
-  for (const name of [spoolFiles.job, spoolFiles.go, spoolFiles.run]) dir.remove(name(id));
+  for (const name of [spoolFiles.job, spoolFiles.held, spoolFiles.go, spoolFiles.run]) dir.remove(name(id));
 }
 
 // Why the broker refused the job (the disk budget is full), its files cleared; undefined when it was not refused.
 export function refusedWhy(dir: SpoolDir, id: string): string | undefined {
   const refused = load(dir, spoolFiles.refused(id), SpoolRefused);
   if (refused === undefined) return undefined;
-  for (const name of [spoolFiles.job, spoolFiles.refused]) dir.remove(name(id));
+  for (const name of [spoolFiles.job, spoolFiles.held, spoolFiles.refused]) dir.remove(name(id));
   return refused.reason;
 }
 
@@ -143,7 +150,15 @@ export function refuse(dir: SpoolDir, job: ThrottleJob, reason: string): void {
 }
 
 export function forget(dir: SpoolDir, job: ThrottleJob): void {
-  for (const name of [spoolFiles.job, spoolFiles.go, spoolFiles.run, spoolFiles.refused]) dir.remove(name(job.id));
+  const names = [spoolFiles.job, spoolFiles.held, spoolFiles.go, spoolFiles.run, spoolFiles.refused];
+  for (const name of names) dir.remove(name(job.id));
+}
+
+// Says what holds a waiting job, and clears that once it no longer waits.
+export function hold(dir: SpoolDir, job: ThrottleJob): void {
+  const name = spoolFiles.held(job.id);
+  if (!job.admitted && job.heldBy) writeIfChanged(dir, name, { reason: job.heldBy });
+  else if (dir.exists(name)) dir.remove(name);
 }
 
 export function publishStatus(dir: SpoolDir, agentJobs: readonly ThrottleJob[]): void {

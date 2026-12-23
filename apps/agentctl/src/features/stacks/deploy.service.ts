@@ -476,7 +476,7 @@ export class StacksDeployService extends Context.Service<StacksDeployService, St
       Effect.gen(function* connecting() {
         const joiners: [string, string, string | null][] = [
           ['agentlab-core', 'edge', null],
-          ['agentlab-core', 'gate', 'gate'],
+          ['agentlab-core', 'gate', null], // no alias: the edge must find `gate` on the edge network, where it is let in
           ['agentlab-core', 'hub', 'hub'],
           [render.DOCKET_STACK, 'docket', 'docket'],
         ];

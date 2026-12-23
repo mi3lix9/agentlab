@@ -4,6 +4,7 @@ import { Context, Effect, Layer } from 'effect';
 import { log } from 'evlog';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { Runner } from '@/core/runner.ts';
+import { SessionsEdgeService } from './edge.service.ts';
 import { SessionsService } from './service.ts';
 import { TEXT } from './utils/answer.ts';
 import { Headers, type Answer } from './utils/types.ts';
@@ -17,6 +18,7 @@ export class SessionsController extends Context.Service<
 >()('agentlab/sessions/SessionsController', {
   make: Effect.gen(function* make() {
     const sessions = yield* SessionsService;
+    const edge = yield* SessionsEdgeService;
     const run = (yield* Runner).promise;
 
     const send = (reply: FastifyReply, { status, type, body, extra }: Answer): FastifyReply => {
@@ -54,6 +56,13 @@ export class SessionsController extends Context.Service<
           }
           plain(reply, 400, 'Bad request\n');
         },
+      });
+      // inside the cluster's range only the edge is answered (and loopback), whatever the path
+      app.addHook('onRequest', (req, reply) => {
+        const from = req.socket.remoteAddress;
+        if (edge.allows(from)) return Promise.resolve();
+        log.warn({ action: 'gate.request', gate: { outcome: 'denied', why: `not the edge: ${from ?? 'no address'}` } });
+        return Promise.resolve(plain(reply, 403, 'Forbidden: not the edge.\n'));
       });
       // forwardAuth requests carry the original request's headers but never its body: nothing is parsed
       app.removeAllContentTypeParsers();

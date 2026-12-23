@@ -79,6 +79,18 @@ export function t3Update(ctx: Ctx): Summary['t3Update'] {
   return Number.isFinite(since) ? { installed: str(w['installed']), running: str(w['running']), since } : null;
 }
 
+// What the image's agent-t3-connect last saw (T3 Connect on, allowed by the cluster, devices revoked), else null.
+export function t3Connect(ctx: Ctx): Summary['t3Connect'] {
+  const s = readJsonLoose(ctx.paths.t3Connect);
+  if (!isRecord(s) || typeof s['on'] !== 'boolean') return null;
+  const revoked = Number(s['revoked']);
+  return {
+    on: s['on'],
+    allowed: s['allowed'] === true,
+    revoked: Number.isInteger(revoked) && revoked > 0 ? revoked : 0,
+  };
+}
+
 // The CLI releases the tools updater rolled back and holds (agent-tools' tools.json), newest first.
 export function toolsHeld(ctx: Ctx): Summary['toolsHeld'] {
   const state = readJsonLoose(ctx.paths.tools);
@@ -110,6 +122,13 @@ export async function summary(ctx: Ctx, parts: CardParts): Promise<Summary> {
     resources: resources(ctx),
     browserUp: await browserUp(),
     t3Update: t3Update(ctx),
+    t3Connect: t3Connect(ctx),
     toolsHeld: toolsHeld(ctx),
   };
 }
+
+// Whether two cards say the same but for the memory in use, which moves all the time.
+export const sameCard = (a: Summary | null, b: Summary | null): boolean => {
+  const still = (s: Summary | null) => s && { ...s, resources: { ...s.resources, usedMB: 0 } };
+  return Bun.deepEquals(still(a), still(b));
+};

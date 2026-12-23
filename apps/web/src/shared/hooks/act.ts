@@ -1,31 +1,41 @@
 import { useCallback } from 'react';
 import { errorText } from '@agentlab/core/text-rules';
-import { usePost } from '@/shared/api/actions';
-import { say, sayError, useAsk, type Question } from '@agentlab/ui';
+import { usePost, usePostWord } from '@/shared/api/actions';
+import { say, useAsk, type Question } from '@agentlab/ui';
 
 /** Does something on the hub: asks first when `confirm` is given, then says what the hub said (or why it failed;
- * `refused` takes the reason instead, for a form that shows it by its fields). Resolves true when it was done. */
+ * `refused` takes the reason instead, for a form that shows it by its fields). Resolves true when it was done.
+ * `refusal`: the hub answers an empty word when it is done and its word when it will not (an answer, not a failure),
+ * which is said (or given to `refused`) like a failure and resolves false. */
 export function useAct() {
   const post = usePost();
+  const postWord = usePostWord();
   const ask = useAsk();
   return useCallback(
     async (
       url: string,
       body: Record<string, unknown> = {},
-      how: { confirm?: Question; quiet?: boolean; refused?: (why: string) => void } = {},
+      how: { confirm?: Question; quiet?: boolean; refusal?: boolean; refused?: (why: string) => void } = {},
     ) => {
       if (how.confirm && !(await ask(how.confirm))) return false;
+      const refuse = (why: string) => {
+        if (how.refused) how.refused(why);
+        else say(why, { bad: true });
+        return false;
+      };
       try {
+        if (how.refusal) {
+          const word = await postWord(url, body);
+          return word ? refuse(word) : true;
+        }
         const said = await post(url, body);
         if (!how.quiet) say(said);
         return true;
       } catch (e) {
-        if (how.refused) how.refused(errorText(e));
-        else sayError(e);
-        return false;
+        return refuse(errorText(e));
       }
     },
-    [post, ask],
+    [post, postWord, ask],
   );
 }
 

@@ -95,6 +95,23 @@ new connector address to paste once. The token doesn't change, so nothing else d
 `bun ../../scripts/build-local.ts [out] [target...]` builds the binaries (`bun build --compile`: macOS arm64 and x64, Linux x64 and
 arm64, Windows x64) and their `SHA256SUMS`. A `local-v<version>` tag matching `package.json`'s version runs
 `.github/workflows/local-release.yml`: it builds, runs each binary on its own system, and publishes the release with
-the install scripts.
+the install scripts, and `attestations.jsonl`: GitHub build provenance for every file of the release (made by
+`actions/attest-build-provenance` in the release job, which alone gets `id-token: write` and `attestations: write`).
+
+### Verifying a release
+
+The install scripts check the SHA-256 and, when the GitHub CLI (`gh`, 2.55 or newer) is installed, the provenance too,
+refusing a file that fails it. They need no `gh` sign-in (the release carries its bundle). Without `gh`, or with an older
+one, they say so and install on the checksum alone. To check a download by hand:
+
+```sh
+gh attestation verify agentlab-local-linux-x64 \
+  --repo Radwan-Albahrani/agentlab \
+  --bundle attestations.jsonl \
+  --signer-workflow Radwan-Albahrani/agentlab/.github/workflows/local-release.yml
+```
+
+(Leave out `--bundle` to fetch the attestation from GitHub instead; that needs `gh auth login`.) A release made before
+provenance (up to `local-v0.2.0`) has no bundle; its scripts check the checksum only.
 
 Tests are in `tests/local/<feature>/{unit,integration}`.

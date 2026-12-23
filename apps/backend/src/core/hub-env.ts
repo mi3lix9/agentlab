@@ -31,6 +31,7 @@ export interface Env {
   port: number;
   internalPort: number; // the Docket service's notices (network agentlab-docket only; the edge never routes there)
   queue: string; // the hub's own Valkey socket (AGENTLAB_QUEUE)
+  audit: string; // the admin audit log's file ('' none)
 }
 
 export function readEnv(env: Record<string, string | undefined> = process.env): Env {
@@ -62,6 +63,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     port: Number(env['HUB_PORT'] ?? '8080'),
     internalPort: Number(env['HUB_INTERNAL_PORT'] ?? '8081'),
     queue: env['AGENTLAB_QUEUE'] ?? '',
+    audit: env['HUB_AUDIT'] ?? '',
   };
 }
 

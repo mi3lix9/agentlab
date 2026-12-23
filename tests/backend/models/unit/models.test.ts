@@ -1,11 +1,11 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import Fastify from 'fastify';
 import { accounts } from '@agentlab/core/accounts';
-import { DEFAULT_SETTINGS, ModelsView, type ModelSettings, type Resolved } from '@agentlab/core/models';
+import { DEFAULT_SETTINGS, ModelSettings, ModelsView, type Resolved } from '@agentlab/core/models';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { T3, type T3Client } from '@agentlab/t3';
 import { Runner } from '#backend/src/core/runner.ts';
@@ -74,6 +74,28 @@ describe("an agent's model tiers and the owner's settings", () => {
     // the same settings again change nothing
     await run(ModelsService.use((s) => s.save(settings)));
     expect(refreshed.count).toBe(1);
+  });
+
+  test("a file saved while 'ladder' was the default reads as the new default, and a ladder chosen since sticks", async () => {
+    const { run, files } = setup();
+    const old = { enabled: true, uses: { helpers: 'standard', reviews: 'ladder' }, pins: {} };
+    writeFileSync(files.models, JSON.stringify(old));
+    expect(readSettings(files).uses.reviews).toBe('orchestrator');
+    writeFileSync(files.models, JSON.stringify({ ...old, uses: { ...old.uses, reviews: 'deep' } }));
+    expect(readSettings(files).uses.reviews).toBe('deep');
+    // the owner picks the ladder in the hub (settings as the hub read them, so versioned): it stays
+    const saved = await run(
+      ModelsService.use((s) =>
+        s.save({ ...readSettings(files), uses: { ...DEFAULT_SETTINGS.uses, reviews: 'ladder' } }),
+      ),
+    );
+    expect(saved.settings.uses.reviews).toBe('ladder');
+    expect(readSettings(files).uses.reviews).toBe('ladder');
+    expect(ModelSettings.parse(JSON.parse(readFileSync(files.models, 'utf8'))).version).toBe(2);
+    // a save from a client that never heard of the version is versioned too
+    const { version: _, ...unversioned } = DEFAULT_SETTINGS;
+    await run(ModelsService.use((s) => s.save({ ...unversioned, uses: { ...unversioned.uses, reviews: 'ladder' } })));
+    expect(readSettings(files).uses.reviews).toBe('ladder');
   });
 
   test('following refreshes the instructions when T3 reports other models, and only then', async () => {

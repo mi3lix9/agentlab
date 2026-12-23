@@ -8,7 +8,7 @@ import { emailKey } from '@agentlab/core/person-rules';
 import { openUrl } from '@agentlab/core/people-open';
 import type { PeopleAct, PersonApp, PersonRow, Suggestion } from '@agentlab/core/hub-people';
 import { match, pairOf, type Contact, type Matched, type Reason } from '@agentlab/core/people-match';
-import { callingCode, compareNames, hasName, nameOf, sameName, shownName } from '@agentlab/core/people-names';
+import { answersTo, callingCode, hasName, nameOf, sameName, shownName } from '@agentlab/core/people-names';
 import type { Match, PeopleView, Ref, Resolution, ResolveAsk, Spot, Via } from '@agentlab/core/people';
 import type { AddressEntry } from '@agentlab/platform/chat';
 import { ChannelRefused } from '@/features/channels/errors.ts';
@@ -470,7 +470,7 @@ export class PeopleList {
     }
     const lower = query.toLowerCase();
     const named = nameOf(query);
-    // in one app: the people named exactly (or by @handle or id), else those whose name holds it
+    // in one app: the people named exactly (or by @handle or id), else those whose name has every word of it
     const hitsIn = (app: ChatApp): IdentityRow[] => {
       const here = rows.filter((i) => this.appOfRow(i) === app);
       const exact = here.filter(
@@ -480,7 +480,7 @@ export class PeopleList {
           i.appId === query ||
           i.aliases.includes(query),
       );
-      return exact.length ? exact : here.filter((i) => compareNames(named, nameOf(i.name)) !== 'none');
+      return exact.length ? exact : here.filter((i) => answersTo(named, nameOf(i.name)));
     };
     let hits: IdentityRow[];
     if (ask.on) hits = hitsIn(ask.on);

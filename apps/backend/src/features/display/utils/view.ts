@@ -1,4 +1,5 @@
 // What a screen of the hub reads: who is asking, and the services around it, each made once by the hub's layers.
+import type { AuditLog } from '@agentlab/platform/audit';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
 import type { Context, Effect } from 'effect';
@@ -23,6 +24,7 @@ import type { Ctx } from './scope.ts';
 export interface ViewServices {
   readonly env: Env;
   readonly log: Logger;
+  readonly audit: AuditLog | undefined; // what an admin reads of what is not theirs is written down here
   cluster(): ClusterJson;
   readonly host: Host;
   // `work` as the wide event `action`, run for a screen's action: its value, or a Refusal with the failure in words
@@ -55,5 +57,6 @@ export interface View {
   services: ViewServices;
   ctx: Ctx;
   identity: Record<string, string>; // the request's identity headers, which Docket checks itself
+  from: string; // the request's X-Forwarded-For, for the audit log
   docket: DocketApi; // the Docket listener the request's own listener uses (the published one's for the published port)
 }

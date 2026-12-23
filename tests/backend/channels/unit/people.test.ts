@@ -393,6 +393,19 @@ describe('whom a name means', () => {
 });
 
 describe('the counts', () => {
+  test('a full name is never someone with only a part of it, and is found where its al- is written apart', () => {
+    sync(SLACK, [entry('U1', 'Omar Al-Khatib')]);
+    sync(WHATSAPP, [
+      wa('491700000021', 'Omar'),
+      wa('491700000022', 'O'),
+      wa('491700000023', '~O'),
+      wa('491700000024', 'عمر'),
+    ]);
+    const found = ask('Omar Alkhatib', { own: WHATSAPP }).matches;
+    expect(found.map((m) => [m.name, m.pick?.app])).toEqual([['Omar Al-Khatib', 'slack']]);
+    expect(ask('Omar Alkhatib', { own: SLACK, on: 'whatsapp' }).matches).toEqual([]);
+  });
+
   test('are what the matcher finds, counts only', () => {
     sync(SLACK, [
       entry('U1', 'Rami Haddad', { phone: '+49 170 1234567' }),

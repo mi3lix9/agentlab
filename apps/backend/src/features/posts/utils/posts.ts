@@ -31,7 +31,7 @@ import {
 import { isAmbiguous } from '@agentlab/platform/chat/people';
 import { chars, firstSentence, MESSAGE_MAX, PIECE_MAX, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { DAY_MS, epochMs } from '@agentlab/platform/utils/time';
+import { DAY_MS, epochMs, SECOND_MS } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
 
 export const MAX_OPTIONS = 10;
@@ -197,6 +197,8 @@ function appWords(apps: readonly { app: ChatApp }[]): string {
   return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : (labels[0] ?? 'no app');
 }
 
+const SHOWN_PEOPLE = 8; // of the people who share a name
+
 // [the person, ''] or [null, why] from the people list's answer (it has at least one match): one person and the app to
 // write on, or why not: several people share the name (each with the ref to write as "to"), or they are on several apps.
 function pickPerson(name: string, res: Resolution, find: Finder): [Found | null, string] {
@@ -204,10 +206,14 @@ function pickPerson(name: string, res: Resolution, find: Finder): [Found | null,
   const [one, ...more] = res.matches;
   if (!port || !one) return [null, `no one is called ${name}`];
   if (more.length) {
-    const lines = res.matches.map((m) => `${m.name} (person:${m.person}, on ${appWords(m.apps)})`);
+    const lines = res.matches
+      .slice(0, SHOWN_PEOPLE)
+      .map((m) => `${m.name} (person:${m.person}, on ${appWords(m.apps)})`);
+    const rest = res.matches.length - lines.length;
+    const others = rest ? ` and ${rest} more (write the full name to find them)` : '';
     return [
       null,
-      `"${name}" matches ${res.matches.length} people: ${lines.join('; ')}. Write "person:<id>" of the one you mean as "to".`,
+      `"${name}" matches ${res.matches.length} people: ${lines.join('; ')}${others}. Write "person:<id>" of the one you mean as "to".`,
     ];
   }
   if (!one.pick) {
@@ -466,7 +472,24 @@ export function repliedTo(msg: Message, access: boolean): Answered | undefined {
   return reminder ? { reminder } : undefined;
 }
 
+// Is this item a deletion of a message the task sent (an edit that takes the whole message back)?
+export function deletes(it: Item): boolean {
+  return it.kind === 'edit' && it.change?.['delete'] === true;
+}
+
+// The message a deletion names. One that went only as a file, or before its ts was kept, is found in its thread when it
+// is deleted (spotsOf).
+function deletion(task: Task, it: Item): [Post | null, string] {
+  const m = ledger.get(task, it.ref ?? '');
+  if (m?.kind !== 'message' || m.state !== 'sent' || m.change?.['deleted'])
+    return [null, '"id" names no message this task sent that is still there (receipts.json has each message\'s id)'];
+  const msgs = m.msgs ?? [];
+  const at = m.where ?? (m.to === 'thread' ? 'in this thread' : `to ${m.label ?? 'them'}`);
+  return [{ edit: m.id, where: at, msgs, channel: msgs[0]?.[0] ?? task.channel }, ''];
+}
+
 function edit(task: Task, it: Item): [Post | null, string] {
+  if (deletes(it)) return deletion(task, it);
   const sent = sentMessages(task);
   const m = sent.get(it.ref ?? '');
   if (!m) {
@@ -526,39 +549,82 @@ export async function offer(task: Task, it: Item): Promise<void> {
     post.channel === task.channel &&
     machine.party(task).kind === 'owner' && // anyone else's conversation is previewed: the thread is not the owner's alone
     task.preview !== true;
-  if (here || task.preview === false) {
-    ledger.move(task, it, 'approved', here ? 'this channel' : 'review is off');
+  if (!it.approve && (here || task.preview === false || deletes(it))) {
+    ledger.move(task, it, 'approved', here ? 'this channel' : deletes(it) ? 'asked for' : 'review is off');
     await send(task, it);
     return;
   }
-  let md = `:outbox_tray: ${previewMd(post, files)}`;
+  await preview(task, it, post);
+}
+
+// A message for the conversation's own thread (`there`) that waits for the owner's yes first.
+export async function hold(task: Task, it: Item, there: Aim): Promise<void> {
+  it.post = { channel: there.channel, text: it.text ?? '', ...(there.thread ? { thread: there.thread } : {}) };
+  await preview(task, it, it.post);
+}
+
+interface Asks {
+  title: string;
+  note: string;
+  yes: string;
+  no: string;
+  what: string;
+}
+
+// The words of a preview's card.
+function asks(it: Item, post: Post): Asks {
+  const its = post.where ?? '';
+  if (deletes(it)) {
+    return {
+      title: 'Delete this?',
+      note: 'Nothing has been deleted yet.',
+      yes: 'Delete it',
+      no: 'Keep it',
+      what: `a deletion of your message ${its}`,
+    };
+  }
+  if (post.edit) {
+    return {
+      title: 'Edit this?',
+      note: 'Nothing has been changed yet.',
+      yes: 'Edit it',
+      no: "Don't edit",
+      what: `an edit of your message ${its}`,
+    };
+  }
+  const [yes, no] = post.to?.length ? ['Send it', "Don't send"] : ['Post it', "Don't post"];
+  return { title: 'Post this?', note: 'Nothing has been posted yet.', yes, no, what: `a message for ${where(post)}` };
+}
+
+// The preview card, in the owner's private chat only, whose buttons decide what becomes of the item.
+async function preview(task: Task, it: Item, post: Post): Promise<void> {
+  const says = asks(it, post);
+  let md = `:outbox_tray: ${deletes(it) ? deletionMd(task, post) : previewMd(post, attachments.ready(it))}`;
   const held = attachments.held(it);
   if (held) md += `\n:no_entry: Held back: ${held}`;
   if (machine.party(task).kind !== 'owner') md += `\n\nAsked by **${chat.name(machine.party(task).user)}**`;
   const to = await notices.place('approval', task);
-  const isEdit = Boolean(post.edit);
   const k = keyOf(task);
   const card = await sendOut({
     source: 'notice',
     task: k,
     to: 'you',
-    title: isEdit ? 'Edit this?' : 'Post this?',
+    title: says.title,
     text: md,
     ...to,
     post: {
       md,
-      note: isEdit ? 'Nothing has been changed yet.' : 'Nothing has been posted yet.',
+      note: says.note,
       buttons: [
-        ['post_send', isEdit ? 'Edit it' : post.to?.length ? 'Send it' : 'Post it', k, 'primary'],
-        ['post_skip', isEdit ? "Don't edit" : post.to?.length ? "Don't send" : "Don't post", k, null],
+        ['post_send', says.yes, k, 'primary'],
+        ['post_skip', says.no, k, null],
       ],
       previews: true,
     },
   });
   const ts = chat.must(card, 'the preview');
   ledger.move(task, it, 'awaiting_owner', '', { card: { ch: to.channel, ts }, md });
-  const what = isEdit ? `an edit of your message ${post.where ?? ''}` : `a message for ${where(post)}`;
-  COMP.event('approval', `Asked you to check ${what}`, { task: k });
+  COMP.event('approval', `Asked you to check ${says.what}`, { task: k });
 }
 
 // The owner's Post / Don't on the preview `card`; a card already decided decides nothing.
@@ -567,13 +633,17 @@ export async function decide(task: Task, k: string, sendIt: boolean, card: strin
   if (it?.state !== 'awaiting_owner' || !it.post) return;
   const post = it.post;
   const line =
-    (post.edit
+    (deletes(it)
       ? sendIt
-        ? ':white_check_mark: Editing'
-        : ':no_entry_sign: Not edited'
-      : sendIt
-        ? ':white_check_mark: Posting'
-        : ':no_entry_sign: Not posted') + ` at ${say()}`;
+        ? ':white_check_mark: Deleting'
+        : ':no_entry_sign: Kept'
+      : post.edit
+        ? sendIt
+          ? ':white_check_mark: Editing'
+          : ':no_entry_sign: Not edited'
+        : sendIt
+          ? ':white_check_mark: Posting'
+          : ':no_entry_sign: Not posted') + ` at ${say()}`;
   await buttons.updateCard(task, it, card, line, line);
   if (sendIt) {
     ledger.move(task, it, 'approved');
@@ -588,6 +658,10 @@ export async function decide(task: Task, k: string, sendIt: boolean, card: strin
 export async function send(task: Task, it: Item): Promise<void> {
   const post = it.post;
   if (!post) return;
+  if (deletes(it)) {
+    await applyDelete(task, it, post);
+    return;
+  }
   if (post.edit) {
     await applyEdit(task, it, post);
     return;
@@ -624,7 +698,9 @@ export async function send(task: Task, it: Item): Promise<void> {
         // a person named is written to in their private chat; a channel the agent named is read by everyone in it
         const place: Aim = post.to?.length
           ? await conversations.aim(null, 'asker', { person: to, dm: true })
-          : { channel: to, thread: post.thread ?? null, audience: 'thread' };
+          : it.to === 'colleague' // held in their own thread (hold)
+            ? await conversations.aim(task, 'asker', { at: 'thread' })
+            : { channel: to, thread: post.thread ?? null, audience: 'thread' };
         places.push({ ...place, thread: post.thread ?? null });
         // the files go to every place once the last message is out, and are recorded with it
         const withFiles =
@@ -686,6 +762,68 @@ export async function send(task: Task, it: Item): Promise<void> {
     apart: post.text ? true : undefined, // the text went as its own message, the files after
   });
   if (cut) await cases.warnPartly(task, cut);
+}
+
+function deletionMd(task: Task, post: Post): string {
+  const m = ledger.get(task, post.edit ?? '');
+  const files = m?.attachments?.length ? `\n_With ${attachments.summary(m)}_` : '';
+  return `**Delete your message ${post.where ?? ''}:**\n${quote(m?.text ?? '')}${files}`;
+}
+
+const letters = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const SENT_WITHIN_MS = 30 * SECOND_MS; // a message's pieces and files are out this soon after it was recorded as sent
+const PIECE_WORDS_MIN = 16; // letters: a shorter message has to be the text's end ("On it" is inside many a word)
+
+// Every message `m` became: those whose ts is known, and in its thread the companion's own of that moment that hold its
+// words (a long text's other pieces, a caption) or its files.
+async function spotsOf(task: Task, m: Item): Promise<[string, string][]> {
+  const spots: [string, string][] = [...(m.msgs ?? [])];
+  const channel = spots[0]?.[0] ?? task.channel;
+  const inThread = m.to === 'thread' || m.to === 'colleague';
+  if (!inThread || !chat.history(channel)) return spots;
+  const said = letters(m.text ?? '');
+  const files = Boolean(m.attachments?.length);
+  for (const x of (await chat.replies(channel, m.post?.thread ?? task.thread_ts)) ?? []) {
+    const at = chat.sentAt(x);
+    if (!x.me || x.deleted || at < m.at - SECOND_MS || at > m.updated + SENT_WITHIN_MS) continue;
+    const start = letters(x.raw_text).slice(0, 40);
+    const words = start.length >= PIECE_WORDS_MIN ? said.includes(start) : said.endsWith(start);
+    const its = start ? words : files && x.files.length > 0;
+    if (its && !spots.some(([c, ts]) => c === channel && ts === x.ts)) spots.push([channel, x.ts]);
+  }
+  return spots;
+}
+
+// Take back a message this task sent, everywhere it went.
+async function applyDelete(task: Task, it: Item, post: Post): Promise<void> {
+  const m = ledger.get(task, post.edit ?? '');
+  const its = post.where ?? '';
+  const spots = m ? await spotsOf(task, m) : [];
+  const left: [string, string][] = [];
+  for (const [channel, ts] of spots) if (!(await chat.del(channel, ts))) left.push([channel, ts]);
+  if (!m || !spots.length || left.length) {
+    if (m && spots.length) m.msgs = left; // what is still there, for another try
+    const why = spots.length
+      ? `${left.length} of ${spots.length} message(s) could not be deleted: ${chat.lastError() || 'the chat app refused'}`
+      : 'it was not found in the chat (already deleted, or too old to find)';
+    ledger.move(task, it, 'failed', `couldn't delete the message ${its}: ${why}`.slice(0, 300));
+    return;
+  }
+  m.msgs = null;
+  m.change = { deleted: true };
+  await note({ ...(await conversations.aim(task, 'owner')), line: `:wastebasket: Deleted the message ${its}` });
+  ledger.move(task, it, 'sent', `deleted the message ${its}`, { where: its });
+  COMP.sent({
+    source: 'post',
+    task: keyOf(task),
+    to: its,
+    title: `Message deleted ${its}`,
+    text: m.text ?? '',
+    link: '',
+    channel: post.channel ?? '',
+    ts: null,
+    thread: null,
+  });
 }
 
 // Change a message this task sent, everywhere it went.

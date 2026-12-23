@@ -7,7 +7,7 @@ import { SafeFolder } from '@agentlab/platform/files/safe';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Cause, Context, Effect, Layer } from 'effect';
 import type { Fails } from '@/core/utils/calling.ts';
-import { copyFileSync, cpSync, mkdirSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
@@ -17,14 +17,17 @@ import { BackupsCopyService, type BackupsCopy } from './copy.service.ts';
 import { BackupsSetsService, type BackupsSets } from './sets.service.ts';
 import {
   AGENT_QUEUE_DIR,
+  DAY,
   day,
   lostText,
   type Lost,
   newestTooBig,
   PRIVATE_FOLDERS,
   root,
+  setName,
   T3_DIR,
   t3Root,
+  WORK,
   type Done,
 } from './utils/backup.ts';
 
@@ -33,7 +36,14 @@ export interface BackupsRun {
   runBackup(cfg: Cluster, configPath: string, today?: Date): Effect.Effect<Done, Fails>;
   // one agent's T3 databases (and its queue's snapshot, when the backup has one) put back as they were on `date`; the
   // agent is stopped while they are swapped
-  restore(cfg: Cluster, date: string, agentId: string, yes?: boolean): Effect.Effect<{ restored: string[] }, Fails>;
+  // an encrypted set (<date>.tar.age) needs `identity`, the age identity file; only the agent's members are decrypted
+  restore(
+    cfg: Cluster,
+    date: string,
+    agentId: string,
+    yes?: boolean,
+    identity?: string,
+  ): Effect.Effect<{ restored: string[] }, Fails>;
 }
 
 // What a step failed with, as text; undefined when it went through.
@@ -80,9 +90,15 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
       Effect.gen(function* running() {
         yield* util.needRoot('agentctl backup run');
         const date = day(today);
-        const dest = `${root(cfg)}/${date}`;
+        const recipient = cfg.backups.recipient;
+        const work = `${root(cfg)}/${WORK}`;
+        // with a recipient the set is built in the work folder (root's alone, removed whatever happens) and only its
+        // encrypted file is kept
+        const dest = recipient ? `${work}/${date}` : `${root(cfg)}/${date}`;
         yield* Effect.sync(() => {
+          rmSync(work, { recursive: true, force: true }); // what a run that was killed left
           mkdirSync(dest, { recursive: true, mode: 0o700 });
+          if (recipient) chmodSync(work, 0o700);
         });
         let copied = 0;
         const failed: Lost[] = [];
@@ -137,6 +153,15 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
           if (yield* util.isDir(`${cfg.data}/${name}`))
             yield* copy.copyPrivate(`${cfg.data}/${name}`, `${dest}/${name}`);
         }
+        if (recipient) {
+          yield* sets.secure(cfg, date); // the tar holds folders 0700 and files 0600, as a plain set does
+          yield* copy.seal(dest, `${root(cfg)}/${setName(date, true)}`, recipient);
+          yield* Effect.sync(() => {
+            rmSync(work, { recursive: true, force: true });
+            rmSync(`${root(cfg)}/${date}`, { recursive: true, force: true }); // a plain set of the same night
+          });
+        }
+        yield* sets.secure(cfg, date);
         const pruned = yield* sets.prune(cfg, today);
         const capped = yield* sets.capBackups(cfg);
         const removed = [
@@ -145,6 +170,7 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
         ];
         yield* util.say(
           `backup ${date}: ${copied} databases, ${snapshots} queues` +
+            (recipient ? ', encrypted' : '') +
             (failed.length ? `, ${failed.length} failed` : '') +
             (removed.length ? `, removed ${removed.join(', ')}` : ''),
         );
@@ -152,21 +178,29 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
         if (tooBig) yield* util.warn(tooBig);
         if (failed.length) return yield* new Failed(lostText(failed, copied + snapshots + failed.length));
         return { date, databases: copied, queues: snapshots, pruned: [...pruned, ...capped.gone.map(([d]) => d)] };
-      });
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            rmSync(`${root(cfg)}/${WORK}`, { recursive: true, force: true });
+          }),
+        ),
+      );
 
-    const restore = (
+    // `set` is the night's set as a folder: its own, or the encrypted one's members taken out
+    const restoreFrom = (
       cfg: Cluster,
+      set: string,
       date: string,
       agentId: string,
       yes: boolean,
     ): Effect.Effect<{ restored: string[] }, Fails> =>
       Effect.gen(function* restoring() {
-        const src = `${root(cfg)}/${date}/agents/${agentId}`;
+        const src = `${set}/agents/${agentId}`;
         if (!(yield* util.isDir(src)))
           return yield* new Failed(`no backup of ${agentId} on ${date} (agentctl backup list)`);
         const target = t3Root(cfg, agentId);
         const dbs = yield* copy.databases(src);
-        const queueDump = `${root(cfg)}/${date}/queues/agent-${agentId}/dump.rdb`;
+        const queueDump = `${set}/queues/agent-${agentId}/dump.rdb`;
         const agentPath = config.agent(cfg, agentId).path;
         const stack = `agentlab-agent-${agentId}`;
         const hasQueue = yield* util.exists(queueDump);
@@ -187,9 +221,49 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
         return { restored: dbs };
       });
 
+    const restore = (
+      cfg: Cluster,
+      date: string,
+      agentId: string,
+      yes: boolean,
+      identity: string | undefined,
+    ): Effect.Effect<{ restored: string[] }, Fails> =>
+      Effect.gen(function* restoring() {
+        if (!DAY.test(date))
+          return yield* new Failed(`'${date}' is no backup date: use YYYY-MM-DD (agentctl backup list)`);
+        const folder = `${root(cfg)}/${setName(date, false)}`;
+        if (yield* util.isDir(folder)) return yield* restoreFrom(cfg, folder, date, agentId, yes);
+        const file = `${root(cfg)}/${setName(date, true)}`;
+        if (!(yield* util.isFile(file)))
+          return yield* new Failed(`no backup of ${agentId} on ${date} (agentctl backup list)`);
+        if (!identity) {
+          return yield* new Failed(
+            `the ${date} backup is encrypted: restore it with --identity <your age identity file>`,
+          );
+        }
+        if (!(yield* util.isFile(identity))) return yield* new Failed(`--identity ${identity} is not a file`);
+        yield* util.needRoot('agentctl backup restore');
+        // the agent's members are taken out into the work folder (root's alone), removed whatever happens
+        const work = `${root(cfg)}/${WORK}`;
+        yield* Effect.sync(() => {
+          rmSync(work, { recursive: true, force: true });
+          mkdirSync(work, { recursive: true, mode: 0o700 });
+          chmodSync(work, 0o700);
+        });
+        const set = `${work}/${date}`;
+        return yield* copy.unseal(file, identity, set, [`agents/${agentId}`, `queues/agent-${agentId}`]).pipe(
+          Effect.andThen(restoreFrom(cfg, set, date, agentId, yes)),
+          Effect.ensuring(
+            Effect.sync(() => {
+              rmSync(work, { recursive: true, force: true });
+            }),
+          ),
+        );
+      });
+
     return {
       runBackup: (cfg, configPath, today = new Date()) => runBackup(cfg, configPath, today),
-      restore: (cfg, date, agentId, yes = false) => restore(cfg, date, agentId, yes),
+      restore: (cfg, date, agentId, yes, identity) => restore(cfg, date, agentId, yes ?? false, identity),
     };
   }
 

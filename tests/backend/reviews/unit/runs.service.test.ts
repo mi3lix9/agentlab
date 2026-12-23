@@ -3,7 +3,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { handovers } from '#tests/support/accounts/tables.ts';
 import { ReviewsRunService, RunStages } from '#backend/src/features/reviews/index.ts';
-import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 
 const closers: (() => void)[] = [];
 afterEach(() => {
@@ -11,7 +12,7 @@ afterEach(() => {
 });
 
 function handedOver(over: ReadonlySet<string>) {
-  const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
+  const { db, close } = openMigrated(':memory:', MIGRATIONS.accounts);
   closers.push(close);
   const stages = Layer.succeed(RunStages, { over: (runId) => Effect.succeed(over.has(runId)) });
   const layer = ReviewsRunService.layer.pipe(Layer.provide(stages), Layer.provide(Layer.succeed(Database, db)));

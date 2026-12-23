@@ -57,6 +57,7 @@ describe('Volumes: cluster.toml', () => {
     expect(cfg.volumes).toEqual([]);
     expect(mounts(cfg, 'sara')).toEqual([
       '/srv/agentlab/agents/sara/home:/home/agent',
+      '/srv/agentlab/rendered/t3:/etc/t3code:ro', // T3's policy (tests/agentctl/stacks/unit/t3-connect.test.ts)
       '/srv/agentlab/agents/sara/workspace:/workspace',
       '/srv/agentlab/agents/sara/linuxbrew:/home/linuxbrew',
       '/srv/agentlab/approvers/sara:/etc/agentlab-approvers:ro',
@@ -158,11 +159,11 @@ describe('Volumes: rendering and apply', () => {
       skills: { target: '~/.agents', source: '/mnt/nas/skills' },
       notes: { target: '~/notes', read_only: false, owners: ['sara@example.com'] },
     });
-    expect(mounts(cfg, 'sara').slice(5)).toEqual([
+    expect(mounts(cfg, 'sara').slice(6)).toEqual([
       '/mnt/nas/skills:/home/agent/.agents:ro',
       '/srv/agentlab/volumes/notes:/home/agent/notes',
     ]);
-    expect(mounts(cfg, 'omar').slice(5)).toEqual(['/mnt/nas/skills:/home/agent/.agents:ro']);
+    expect(mounts(cfg, 'omar').slice(6)).toEqual(['/mnt/nas/skills:/home/agent/.agents:ro']);
   });
 
   test('a writable volume is container-writable, so the host agent leaves it out', () => {

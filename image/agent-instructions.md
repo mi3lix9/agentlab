@@ -14,6 +14,16 @@ see theirs.
   whether you're already signed in before asking your owner.
 - Chrome starts on your first browser action and closes after about 10 idle minutes. Just use the
   tools again; there's no need to manage it.
+- For checks of your own (Playwright), don't launch a Chrome per script. To use and try things on a page:
+  `qa-browser page <name>` runs the code on its standard input against a page that stays open between steps, so a step
+  takes a second and one that fails costs only itself (without a step it says how). The same check over many cases:
+  `sweep` in a step runs them in a few tabs side by side. `qa-browser page <name> end` closes
+  it. For what one open page can't do: `qa-browser run node <script>` waits for a free slot, first come first served,
+  and puts the address of an open headless Chrome in `QA_BROWSER`: connect with
+  `chromium.connectOverCDP(process.env.QA_BROWSER)`, open a context of your own and close it when done. A script is ended
+  after 2 minutes. Neither has the logins above. A fourth Chrome launched by scripts is refused.
+- To see pages at several widths, languages, themes or copies: `qa-browser shots <plan.json>` takes every picture in one
+  go, checks each for errors and leaves a sheet per page to look at. Without a plan it prints the format.
 - Your owner can watch it live from the hub ("Browser"). If a site needs a human step
   (a CAPTCHA, 2FA, a login only they can do), say so and wait.
 
@@ -26,12 +36,13 @@ see theirs.
 - Run the repo's own setup (databases, Redis and similar) as its docs describe.
 - Clean up afterwards: `docker compose down -v`.
 <!-- no-gpu -->
-- No GPU. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+- No GPU for your own programs (Chrome draws on one when this server shares it). Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
 <!-- /no-gpu -->
 <!-- gpu -->
-- You have the host's NVIDIA GPU (`nvidia-smi`): CUDA, NVENC and NVDEC work, the driver's libraries are on
-  `LD_LIBRARY_PATH`. Use it for heavy work: `h264_nvenc`/`hevc_nvenc` instead of `libx264` (with an ffmpeg built with
-  NVENC), CUDA wheels for PyTorch. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
+- You have the host's NVIDIA GPU (`nvidia-smi`), shared with the host and maybe other agents: CUDA, NVENC and NVDEC work,
+  the driver's libraries are on `LD_LIBRARY_PATH`. Use it for heavy work: `h264_nvenc`/`hevc_nvenc` instead of `libx264`
+  (with an ffmpeg built with NVENC), PyTorch's CUDA build (what pip and uv install here). Its memory is limited: free it
+  when you are done. Memory and CPU are limited (`cat /sys/fs/cgroup/memory.max`) and shared with Chrome.
 <!-- /gpu -->
   Big installs, builds and test runs may wait a little before they start; that's normal.
 

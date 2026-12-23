@@ -563,7 +563,7 @@ export class WhatsappTransport implements WebhookTransport {
   async refresh(): Promise<void> {
     let st: Results;
     try {
-      st = await this.call('GET', '/app/status');
+      st = await this.call('GET', '/devices/{device}/status');
     } catch (error) {
       this.status.error = why(error);
       // GOWA lost its devices (a new volume): make the companion's again (it says 500)
@@ -2254,7 +2254,9 @@ export class WhatsappTransport implements WebhookTransport {
     try {
       await this.ensureDevice();
       if (phone) {
-        const got = await this.call('GET', '/app/login-with-code', { query: { phone: phone.replace(/\D/g, '') } });
+        const got = await this.call('POST', '/devices/{device}/login/code', {
+          body: { phone: phone.replace(/\D/g, '') },
+        });
         this.comp.whatsappLink({ state: 'code', code: str(got['pair_code']), expires: end });
       }
       let renew = 0;
@@ -2262,7 +2264,7 @@ export class WhatsappTransport implements WebhookTransport {
         await this.refresh();
         if (this.paired()) break;
         if (!phone && now() >= renew) {
-          const got = await this.call('GET', '/app/login');
+          const got = await this.call('GET', '/devices/{device}/login');
           const ttl = Math.max(10, Number.parseInt(str(got['qr_duration']) || '30', 10) || 30) * SECOND_MS; // GOWA's is seconds
           const png = await this.staticFile(new URL(str(got['qr_link']) || '/', 'http://x').pathname);
           const qr = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;

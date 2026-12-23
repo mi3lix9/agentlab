@@ -14,7 +14,14 @@ import { logger } from '@agentlab/platform/log';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Layer } from 'effect';
 import { provide } from './companion-runtime.ts';
-import { Attached, allModes, featureTable, keyFor, settingsSchema } from './utils/companion-schema.ts';
+import {
+  Attached,
+  OUTBOX_KEEP_DEFAULT_DAYS,
+  allModes,
+  featureTable,
+  keyFor,
+  settingsSchema,
+} from './utils/companion-schema.ts';
 import { lazy, registry } from './utils/lazy.ts';
 
 // What the companion reads of the process, and how its settings are kept (the companions feature's settings service).
@@ -187,6 +194,18 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
   // A colleague's DM to the bot stays there: answered in it, never a case in the owner's private chat (hub setting, on unless turned off).
   const colleagueDmsPrivate = (): boolean => api.setting('colleague_dms_private') !== false;
 
+  // Days its sent messages and activity are kept (hub setting, applies live); 0: forever.
+  const retentionDays = (): number => {
+    const n = Math.trunc(Number(api.setting('retention')));
+    return Number.isNaN(n) || n < 1 ? 0 : n;
+  };
+
+  // Days a finished task's or review's outbox files are kept (hub setting, applies live); the default when it reads wrong.
+  const outboxKeepDays = (): number => {
+    const n = Math.trunc(Number(api.setting('outbox_keep')));
+    return Number.isNaN(n) || n < 1 ? OUTBOX_KEEP_DEFAULT_DAYS : n;
+  };
+
   const org = (): string => text('org') || 'the company';
 
   const defaultProject = (): string => text('default_project') || '/workspace';
@@ -293,6 +312,8 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     giveAccess,
     autoRetry,
     colleagueDmsPrivate,
+    retentionDays,
+    outboxKeepDays,
     org,
     defaultProject,
     replaceChannel,

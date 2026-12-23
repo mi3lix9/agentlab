@@ -30,8 +30,12 @@ import {
 
 const log = logger('updater');
 
+// How long a restarted T3 that is still running may take to answer (a release's database upgrade took over a minute).
+const T3_START_MS = 15 * 60_000;
+
 export interface UpdaterOptions {
-  pollMs?: number; // how often a restarted T3 is asked whether it answers (twelve times)
+  pollMs?: number; // how often a restarted T3 is asked whether it answers
+  startMs?: number; // how long a restarted T3 that still runs may take to answer (default T3_START_MS)
 }
 
 export class ToolboxUpdaterService extends Context.Service<
@@ -65,6 +69,7 @@ export class ToolboxUpdaterService extends Context.Service<
       const tools = yield* ToolboxToolsService;
       const t3 = yield* ToolboxT3Client;
       const pollMs = options.pollMs ?? 5000;
+      const startMs = options.startMs ?? T3_START_MS;
 
       const due = (settings: Settings, now = Date.now(), stamp = STAMP) =>
         Effect.sync(() => {
@@ -128,10 +133,21 @@ export class ToolboxUpdaterService extends Context.Service<
           yield* writeJsonAtomicEffect(path, { installed: want, running: have, since });
         }).pipe(Effect.mapError(failed('t3 waiting')));
 
-      // T3's server answers on its port within a minute of a restart.
+      // supervisord's pid of t3: '' when it isn't running
+      const t3Pid = Effect.map(exec.run([...SUPERVISOR, 'pid', 't3']), (r) => {
+        const pid = r.stdout.trim();
+        return /^[1-9]\d*$/.test(pid) ? pid : '';
+      }).pipe(Effect.orElseSucceed(() => ''));
+
+      // T3's server answers on its port once it has started, which can take minutes when a release upgrades its database
+      // first: waited for as long as the process the restart started is still alive, up to startMs; one that exited or
+      // was started again by supervisord did not start.
       const t3Answers = Effect.gen(function* answering() {
-        for (let i = 0; i < 12; i++) {
+        const started = yield* t3Pid;
+        for (let waited = 0; waited <= startMs; waited += Math.max(pollMs, 1)) {
           if (yield* t3.up.pipe(Effect.orElseSucceed(() => false))) return true;
+          const pid = yield* t3Pid;
+          if (!started || pid !== started) return false;
           yield* Effect.sleep(pollMs);
         }
         return false;

@@ -26,7 +26,7 @@ export class ModelsFilesService extends Context.Service<
       settings: Effect.sync(() => readSettings(files)),
       save: (settings: ModelSettings) =>
         Effect.sync(() => {
-          if (files.models) writeJsonAtomic(files.models, settings);
+          if (files.models) writeJsonAtomic(files.models, { ...settings, version: 2 });
           if (files.agent) writeSetting(files.agent, 'token_efficiency', settings.enabled);
         }),
       written: Effect.sync(() => (files.notes ? (readJson(files.notes, ModelsView) ?? null) : undefined)),

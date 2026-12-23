@@ -1,16 +1,16 @@
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index 0168e41f..0938676d 100644
+index f673e1e0..1e4a5022 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
 @@ -1,6 +1,7 @@
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { msg, T, useGT, useMessages, Var } from "gt-react";
- import { m, type MessageResolver } from "../i18n/messages";
+ import { type MessageResolver } from "../i18n/messages";
 +import { agentlabPaletteActions } from "../agentlab/paletteActions";
  import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
  import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
  import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-@@ -2032,6 +2033,8 @@ function OpenCommandPaletteDialog(props: {
+@@ -2117,6 +2118,8 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  

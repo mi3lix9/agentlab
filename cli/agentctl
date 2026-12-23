@@ -10,6 +10,9 @@ set -eu
 AGENTLAB_LAUNCHED=$(date +%s.%N)
 export AGENTLAB_LAUNCHED
 
+# only this launcher says a sudo caller is limited (below), never the environment it was started with
+unset AGENTLAB_SUDO_LIMITED
+
 BUN_ROOT=${AGENTLAB_BUN_ROOT:-/opt/agentlab/bun}
 RELEASES=${AGENTLAB_RELEASES:-/opt/agentlab/releases}
 CONFIG=${AGENTLAB_CONFIG:-/etc/agentlab/cluster.toml}
@@ -29,17 +32,98 @@ while [ ! -f "$CHECKOUT/.bun-version" ]; do
 done
 export AGENTLAB_CHECKOUT="$CHECKOUT"
 
-for arg in "$@"; do
-  case $arg in --config=*) CONFIG=${arg#--config=} ;; esac
-done
+# The last --config wins, as in agentctl: the config this script checks is the one agentctl reads.
 prev=
 for arg in "$@"; do
-  [ "$prev" = --config ] && CONFIG=$arg
-  prev=$arg
+  if [ "$prev" = --config ]; then
+    CONFIG=$arg
+    prev=
+    continue
+  fi
+  case $arg in
+    --config=*) CONFIG=${arg#--config=} ;;
+    --config) prev=--config ;;
+  esac
 done
 
 json=no
 for arg in "$@"; do [ "$arg" = --json ] && json=yes; done
+
+# git on the checkout, which is root's: a caller who is not root is not told it has "dubious ownership". Only this
+# folder is named, never '*'.
+checkout_git() { git -c "safe.directory=$CHECKOUT" -C "$CHECKOUT" "$@"; }
+
+# True when $1 is root's and no one else can write it: a folder may be open to others only with the sticky bit (/tmp).
+# A link counts when root made it.
+sound() {
+  if [ -L "$1" ]; then
+    [ "$(stat -c %u "$1")" = 0 ]
+    return
+  fi
+  s=$(stat -c '%u %a' "$1") || return 1
+  [ "${s%% *}" = 0 ] || return 1
+  [ $((0${s#* } & 18)) -eq 0 ] && return 0
+  [ -d "$1" ] && [ $((0${s#* } & 512)) -ne 0 ]
+}
+
+# True when $1 and every folder above it are sound.
+sound_chain() {
+  c=$1
+  while :; do
+    sound "$c" || return 1
+    [ "$c" = / ] && return 0
+    c=$(dirname "$c")
+  done
+}
+
+# True when $1 (or the nearest folder above it that exists, for a file not made yet), as written and with its links
+# followed, and every folder above are sound.
+root_only() {
+  p=$1
+  case $p in /*) ;; *) p=$PWD/$p ;; esac
+  while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=$(dirname "$p"); done
+  sound_chain "$p" && sound_chain "$(readlink -f "$p")"
+}
+
+# True when sudo lets the caller run anything as root already (a rule ending in ALL), so what they own adds nothing.
+caller_is_root_anyway() {
+  who=$(id -nu "$SUDO_UID" 2>/dev/null) || return 1
+  sudo -n -U "$who" -l 2>/dev/null | grep -Eq \
+    '^[[:space:]]*\([^)]*\)[[:space:]]+((NOPASSWD|PASSWD|SETENV|NOSETENV|MAIL|NOMAIL|LOG_INPUT|NOLOG_INPUT|LOG_OUTPUT|NOLOG_OUTPUT):[[:space:]]*)*ALL[[:space:]]*$'
+}
+
+# Run through sudo, the caller chooses the command line and may own folders: the code and config root runs must be
+# root's alone, unless the caller can be root anyway. Everything the launcher reads or runs from is named here, and the
+# caller's environment is checked as well as its arguments (sudo resets it unless its sudoers keeps some).
+refuse() {
+  if [ "$json" = yes ]; then
+    printf '{"ok": false, "exit": 1, "error": "%s", "result": {}, "changes": [], "messages": [], "warnings": []}\n' "$1"
+  fi
+  die "$1"
+}
+vet() {
+  root_only "$2" && return 0
+  caller_is_root_anyway && return 0
+  refuse "$1 $2 can be changed by someone other than root, and sudo runs agentctl as root for it: make it root's and closed to writes by others (and the folders above it), or give the user full sudo"
+}
+if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_UID:-}" ] && [ "$SUDO_UID" != 0 ]; then
+  vet "the checkout" "$CHECKOUT"
+  vet "the launcher" "$(readlink -f "$0")"
+  vet "the Bun release key" "$CHECKOUT/cli/bun-release-key.asc"
+  vet "the Bun version file" "$CHECKOUT/.bun-version"
+  gitdir=$(checkout_git rev-parse --absolute-git-dir 2>/dev/null || true)
+  if [ -n "$gitdir" ]; then
+    vet "the checkout's git folder" "$gitdir"
+    [ -z "$(find "$gitdir" ! -type l \( ! -user root -o -perm /022 \) -print -quit)" ] ||
+      caller_is_root_anyway || refuse "the checkout's git folder $gitdir has files others than root can change, and sudo runs agentctl as root for them: chown -R root: it and remove group and other write, or give the user full sudo"
+  fi
+  vet "the config" "$CONFIG"
+  vet "the releases folder" "$RELEASES"
+  vet "Bun's folder" "$BUN_ROOT"
+  [ -z "${AGENTLAB_BUN_CACHE:-}" ] || vet "Bun's package cache" "$AGENTLAB_BUN_CACHE"
+  # agentctl holds the folders a command names itself (--archive, --root) to the same rule for a limited caller
+  caller_is_root_anyway || export AGENTLAB_SUDO_LIMITED=1
+fi
 
 # Root is needed to install Bun or build a release: through sudo like any host-changing command (privileges.ts).
 need_root() {
@@ -47,7 +131,8 @@ need_root() {
   shift
   [ "$(id -u)" -eq 0 ] && return 0
   if [ "$json" = yes ] || [ ! -t 0 ]; then
-    if sudo -n true 2>/dev/null; then exec sudo -n "$0" "$@"; fi
+    # the launcher itself, not `true`: a sudoers that allows only agentctl would refuse `true`
+    if sudo -n -l "$0" >/dev/null 2>&1; then exec sudo -n "$0" "$@"; fi
     if [ "$json" = yes ]; then
       printf '{"ok": false, "exit": 2, "error": "%s", "result": {"needs": "sudo", "command": "sudo agentctl"}, ' "$why"
       printf '"changes": [], "messages": [], "warnings": []}\n'
@@ -126,13 +211,13 @@ data_dir() {
 # The accepted overlay (the dependency upgrades', apps/backend/src/features/deps); made against another bun.lock than HEAD's (main moved
 # on), the release takes its pins and Bun but not its packages (overlay.ts), so it is named apart as -partial.
 OVERLAY="$(data_dir)/state/deps/overlay"
-lock_sum=$(git -C "$CHECKOUT" show HEAD:bun.lock 2>/dev/null | sha256sum | cut -c1-64)
+lock_sum=$(checkout_git show HEAD:bun.lock 2>/dev/null | sha256sum | cut -c1-64)
 overlay_sum=none
 if [ -f "$OVERLAY/overlay.json" ]; then
   overlay_sum=$(sha256sum "$OVERLAY/overlay.json" | cut -c1-12)
   grep -q "\"baseLock\": *\"$lock_sum\"" "$OVERLAY/overlay.json" || overlay_sum="$overlay_sum-partial"
 fi
-commit=$(git -C "$CHECKOUT" rev-parse HEAD 2>/dev/null) || die "$CHECKOUT is not a git checkout"
+commit=$(checkout_git rev-parse HEAD 2>/dev/null) || die "$CHECKOUT is not a git checkout"
 name="$commit-$overlay_sum"
 
 # A dry run builds nothing: it runs the current release when there is one.
@@ -179,7 +264,7 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     t_start=$(date +%s)
     rm -rf "$RELEASES/$name.tmp"
     mkdir -p "$RELEASES/$name.tmp"
-    git -C "$CHECKOUT" archive HEAD | tar -x -C "$RELEASES/$name.tmp"
+    checkout_git archive HEAD | tar -x -C "$RELEASES/$name.tmp"
     floor=$(version_of "$CHECKOUT")
     # this install's own pins, not the commit's (a pull brings code, the deps job versions), and the accepted
     # overlay; the release running now is what the install had, so it seeds the pins the first time

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { memory, resources } from '#backend/src/features/agents/utils/summary.ts';
+import { memory, resources, t3Connect } from '#backend/src/features/agents/utils/summary.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
 
 const GB = 2 ** 30;
@@ -57,5 +57,26 @@ describe("the agent card's resources", () => {
     expect(memory(dir, proc, () => 64000)).toEqual({ used: 1536, limit: 12288 });
     writeFileSync(proc, '0::/../../etc\n'); // never outside the cgroup tree
     expect(memory(dir, proc, () => 64000)).toEqual({ used: 1536, limit: 12288 });
+  });
+});
+
+describe("the agent card's T3 Connect", () => {
+  test('is what the watch wrote, and none before it has', () => {
+    const ctx = testCtx();
+    expect(t3Connect(ctx)).toBeNull();
+    mkdirSync(dirname(ctx.paths.t3Connect), { recursive: true });
+    writeFileSync(ctx.paths.t3Connect, JSON.stringify({ on: true, allowed: false, revoked: 2 }));
+    expect(t3Connect(ctx)).toEqual({ on: true, allowed: false, revoked: 2 });
+    writeFileSync(ctx.paths.t3Connect, JSON.stringify({ on: false, allowed: true, revoked: -1 }));
+    expect(t3Connect(ctx)).toEqual({ on: false, allowed: true, revoked: 0 });
+  });
+
+  test('is none from a file that says nothing of it', () => {
+    const ctx = testCtx();
+    mkdirSync(dirname(ctx.paths.t3Connect), { recursive: true });
+    for (const text of ['{"allowed": true}', 'not json', '[]']) {
+      writeFileSync(ctx.paths.t3Connect, text);
+      expect(t3Connect(ctx)).toBeNull();
+    }
   });
 });

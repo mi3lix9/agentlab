@@ -3,7 +3,7 @@
 // function, and the queue as a recorder.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash, generateKeyPairSync, type KeyObject } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -19,15 +19,23 @@ import {
   watchTools,
 } from '#tests/support/accounts/tables.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
-import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { APPROVAL_REQUIRED, checksRoot } from '@agentlab/t3';
 import type { Pending, WatchChats } from '#backend/src/features/watches/utils/chats.ts';
 import * as engine from '#backend/src/features/watches/utils/engine.ts';
 import * as jobs from '#backend/src/features/watches/utils/watch-jobs.ts';
 import type { FixContext } from '#backend/src/features/watches/fix.machine.ts';
-import { watchPartsOf } from '#tests/support/accounts/layers.ts';
-import { isReadTool, McpError, readTools, type Mcp, type Tool } from '#backend/src/features/watches/utils/mcp-pool.ts';
+import { keeperOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
+import {
+  isReadTool,
+  McpError,
+  readTools,
+  type Mcp,
+  type SigninJobs,
+  type Tool,
+} from '#backend/src/features/connectors/index.ts';
 import * as prompts from '#backend/src/features/watches/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/utils/spec.ts';
 import * as sheet from '#backend/src/features/watches/utils/batch.ts';
@@ -272,7 +280,7 @@ function fakeT3(state: string): { t3: FakeT3; chats: WatchChats; stop: (thread: 
 function setup(): Rig {
   const dir = mkdtempSync(join(tmpdir(), 'watch-'));
   dirs.push(dir);
-  const base = testCtx({ hubDomain: 'hub.example.com', workspace: join(dir, 'workspace') });
+  const base = testCtx({ hubUrl: 'https://hub.example.com', workspace: join(dir, 'workspace') });
   dirs.push(base.env.home);
   const ctx = Object.assign(base, { clock: 1_800_000_000_000 });
   ctx.now = () => ctx.clock;
@@ -289,7 +297,7 @@ function setup(): Rig {
     connector.set({ tools: [LOG_TOOL, PLAIN_TOOL, WRITE_TOOL], answers, ...extra });
   };
   tools();
-  const { db, close } = openDatabase(join(dir, 'runs.db'), MIGRATIONS.accounts);
+  const { db, close } = openMigrated(join(dir, 'runs.db'), MIGRATIONS.accounts);
   const recorded: Rig['jobs'] = { added: [], cancelled: [], every: new Map() };
   const sent: string[] = [];
   const asked: string[] = [];
@@ -329,6 +337,14 @@ function setup(): Rig {
   const gh: Record<string, string> = {};
   const stopping = new AbortController();
   const { repo, files } = watchPartsOf(db, () => undefined);
+  // the keeper's own schedule is its feature's test; here it is only the state the watches read
+  const unscheduled: SigninJobs = {
+    every: () => Promise.resolve(),
+    at: () => Promise.resolve(),
+    unschedule: () => Promise.resolve(),
+    scheduled: () => Promise.resolve([]),
+  };
+  const signin = keeperOf(db, ctx, connector.mcp, unscheduled, (file) => files.mtimeMs(file));
   const d: engine.WatchDeps & { db: Db } = {
     ctx,
     db,
@@ -337,6 +353,7 @@ function setup(): Rig {
     chats,
     t3: fake.chats,
     mcp: connector.mcp,
+    signin,
     gh: (args) => {
       const line = args.join(' ');
       asked.push(line);
@@ -380,6 +397,7 @@ function setup(): Rig {
     pollMs: 2,
     stopped: stopping.signal,
   };
+  signin.onChange((server, state, detail) => engine.spreadSignin(d, server, state, detail));
   return {
     ctx,
     d,
@@ -442,7 +460,6 @@ const notices = () => store.waitingNotices(rig.d).map((n) => [n.kind, n.text, n.
 const state = (id: string) => store.watchRow(rig.d, id)?.state;
 const row = (id: string) => store.watchRow(rig.d, id) as store.WatchRow;
 const claim = (id: string, c = 'retry') => store.claimsOf(rig.d, id).find((x) => x.spec.id === c);
-const HUB_LINK = 'https://hub.example.com/agents/sara#watches';
 
 // The owner's Allow, Merge or Undo as the hub signs it, of what the watch shows now (its plan, or the fix's commit).
 function signed(id: string, action: 'confirm' | 'merge' | 'undo', hit = '', key = HUB_KEY): string {
@@ -587,7 +604,7 @@ async function signinLost(id: string): Promise<void> {
 
 async function signedIn(): Promise<void> {
   rig.tools();
-  expect(await engine.checkSignin(rig.d, 'logs')).toBe('ok');
+  expect(await rig.d.signin.check('logs')).toBe('ok');
 }
 
 // A fix waiting for the owner's Merge, with no companion to review it.
@@ -828,7 +845,7 @@ describe('a PR watch', () => {
       [{ server: 'logs', tool: 'run_query', args: { q: 'deploys' } }],
     ]);
     expect(notices().at(-1)?.[1]).toBe(
-      `#123's watch needs your OK for a call that isn’t read-only. To see the release it calls logs/run_query with \`{"q":"deploys"}\`, which isn’t marked read-only, so it could change data. Its checks may call only these read tools (allowed on their own), on a quick model, every 15 minutes at first: logs: query_logs. Allow? Details on the hub: ${HUB_LINK}`,
+      `#123's watch needs your OK for a call that isn’t read-only. To see the release it calls logs/run_query with \`{"q":"deploys"}\`, which isn’t marked read-only, so it could change data. Its checks may call only these read tools (allowed on their own), on a quick model, every 15 minutes at first: logs: query_logs. Allow?`,
     );
     const call = { server: 'logs', tool: 'run_query', args: { q: 'deploys' } };
     expect(store.approvedTool(rig.d, 'acme/api', { ...call, args: { q: 'deploys | take 100000' } })).toBe(false);
@@ -852,6 +869,15 @@ describe('a PR watch', () => {
       [],
     ]);
     expect(rig.calls()).toEqual([]); // Accounts called no tool of the connector itself
+  });
+
+  test('the next PR of a repository with several apps may follow its own app’s releases', async () => {
+    const id = await mapped({ ...PLAN, release: { kind: 'github-release' } });
+    expect(row(id).config?.release).toEqual({ kind: 'github-release', prefix: '' });
+    await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
+    const app = { kind: 'github-release', prefix: 'app-v' };
+    const next = await mapped({ ...PLAN, release: app }, FROM_SLACK, 124);
+    expect(row(next).config?.release).toEqual({ kind: 'github-release', prefix: 'app-v' });
   });
 
   test('an approved release tool its server later marks destructive is not called: the repository follows GitHub deployments', async () => {
@@ -889,14 +915,49 @@ describe('a PR watch', () => {
     expect(rig.calls().some((c) => c.name === 'run_query')).toBe(true);
   });
 
-  test('a read-only plan starts at once, with no ask, and a watch started on the hub or in T3 posts to no chat app', async () => {
+  test('a read-only plan starts at once, with no ask, and one started on the hub or in T3 has notices for the owner', async () => {
     const asking = await mapped(ASKS_PLAN, null, 124);
-    expect([state(asking), notices()]).toEqual(['needs_you', []]);
+    expect([state(asking), notices().map(([kind]) => kind)]).toEqual(['needs_you', ['started', 'needs']]);
     const id = await mapped(PLAN, null);
-    expect([state(id), notices()]).toEqual(['armed', []]);
+    const mine = () => store.waitingNotices(rig.d).filter((n) => n.watchId === id);
+    expect([state(id), mine().map((n) => [n.called, n.text])]).toEqual([
+      'armed',
+      [
+        [null, expect.stringContaining('Watching #123 to production')],
+        [null, "#123 is read: 1 claim to check once it's in production."],
+      ],
+    ]);
     deployed();
     await engine.release(rig.d, { watchId: id });
     expect(state(id)).toBe('watching');
+  });
+
+  test('the PR’s author hears how it goes, with no way to the hub and nothing that waits on the owner', async () => {
+    const id = await mapped(ASKS_PLAN);
+    const heard = () =>
+      store.waitingNotices(rig.d).map((n) => ({ kind: n.kind, to: n.author?.login, text: n.author?.text ?? '' }));
+    expect(heard().map((n) => [n.kind, n.to])).toEqual([
+      ['started', 'sam'],
+      ['needs', undefined],
+    ]);
+    expect(heard()[0]?.text).toContain('Watching your pull request #123 to production');
+    store.notify(rig.d, id, 'claim', 'It works.', [], { tone: 'good' });
+    expect(store.waitingNotices(rig.d).map((n) => n.tone)).toEqual(['watch', 'ask', 'good']);
+    expect(heard().at(-1)).toEqual({
+      kind: 'claim',
+      to: 'sam',
+      text: 'It works.',
+    });
+  });
+
+  test('a merge that has not reached production yet is said once', async () => {
+    const id = await mapped(PLAN);
+    rig.gh['pr view 123'] = PR_MERGED();
+    rig.gh['deployments?environment=production'] = '[]';
+    await engine.release(rig.d, { watchId: id });
+    await engine.release(rig.d, { watchId: id });
+    const said = notices().filter(([, text]) => text.includes('is merged'));
+    expect(said).toEqual([['released', '#123 is merged. Waiting for it to reach production.', []]]);
   });
 
   test('a claim a check can’t follow is sent back once; still not, it can’t be checked, and nothing to follow asks the owner', async () => {
@@ -1416,7 +1477,9 @@ describe('the checks', () => {
       'hit',
     ]);
     expect(job('watch-wake')?.data).toEqual({ watchId: id });
-    expect(notices().at(-1)?.[1]).toBe(`#123: "stops the payment timeouts" isn’t working. ${LOGS_LINK}`);
+    expect(notices().at(-1)?.[1]).toBe(
+      `#123: "stops the payment timeouts" isn’t working. [See the evidence](${LOGS_LINK})`,
+    );
     await checked(id, verdict('not_working', 'still 40'));
     expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(1);
   });
@@ -1452,7 +1515,9 @@ describe('the checks', () => {
       BROKE.evidence,
       'hit',
     ]);
-    expect(notices().at(-1)?.[1]).toBe(`#123 in production: something new broke. Looking into it. ${LOGS_LINK}`);
+    expect(notices().at(-1)?.[1]).toBe(
+      `#123 in production: something new broke. Looking into it. [See the evidence](${LOGS_LINK})`,
+    );
     // the same again, however it is cased: updated, no second wake
     await checked(id, {
       broke: [{ ...BROKE, title: title.toUpperCase(), why: 'still', severe: false }],
@@ -1566,9 +1631,7 @@ describe('the checks', () => {
       'error',
       'the last 3 checks didn’t come back: it asked for Bash, and checks only read',
     ]);
-    expect(notices().at(-1)?.[1]).toBe(
-      `#123's watch stopped on an error. Retry it from the hub. Details on the hub: ${HUB_LINK}`,
-    );
+    expect(notices().at(-1)?.[1]).toBe(`#123's watch stopped on an error. Retry it from the hub.`);
   });
 
   test('a check asked while T3’s server is down is no miss: it waits a minute and runs again, and past 10 waits it is missed', async () => {
@@ -1680,7 +1743,7 @@ describe('the checks', () => {
     await signinLost(id);
     const w = row(id);
     expect([w.state, w.context.need?.kind, w.context.need?.server]).toEqual(['needs_you', 'signin', 'logs']);
-    expect(store.signinOf(rig.d, 'logs').value).toBe('needs_signin');
+    expect(rig.d.signin.state('logs')).toBe('needs_signin');
     expect(notices().at(-1)?.[1]).toBe("#123 is paused: sign in to logs again on the hub's Accounts page.");
     expect((await viewOf(rig.d, w)).signins.map((s) => [s.server, s.state])).toEqual([['logs', 'needs_signin']]);
     expect(rig.jobs.every.has(`check-${id}`)).toBe(false); // no checks while held
@@ -1772,7 +1835,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     expect([view.verdict, view.claims[0]?.verdict, view.claims[0]?.how]).toEqual(['partly', 'unclear', CLAIM.how]);
     expect([row(id).summary, notices().at(-1)?.[1]]).toEqual([
       '#123: Partly verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 4 h after release.',
-      `#123: Partly verified. "stops the payment timeouts": not confirmed; no new issues in 4 h after release. Details on the hub: ${HUB_LINK}`,
+      `#123: Partly verified. "stops the payment timeouts": not confirmed; no new issues in 4 h after release.`,
     ]);
     expect(job('watch-investigate')?.data).toEqual({ watchId: id, claimId: `${id}/retry` });
     rig.handOver((file) => [
@@ -1783,9 +1846,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     expect(rig.sent.at(-1)).toContain(`The checks looked at it this way: ${CLAIM.how}`);
     expect([rig.t3.order.slice(-2), row(id).models.look]).toEqual([['standard', 'send'], STANDARD]);
     expect(claim(id)?.context.report).toBe('The retry never runs: the flag is off.\nFollow-up: Turn the flag on.');
-    expect(notices().at(-1)?.[1]).toBe(
-      `#123 "stops the payment timeouts": looked into it. Details on the hub: ${HUB_LINK}`,
-    );
+    expect(notices().at(-1)?.[1]).toBe(`#123 "stops the payment timeouts": looked into it.`);
   });
 
   test('triage that finds it noise only notes it; one not this PR’s is told without the model’s words', async () => {
@@ -1799,9 +1860,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     triage(id, [`${id}/claim/retry`, 'not_ours', 'A migration ran late for sam@example.com.']);
     await engine.wake(rig.d, { watchId: id }, noop);
     expect(rig.sent.at(-1)).toContain('The PR claims it stops the payment timeouts, and a check saw it not working');
-    expect(notices().at(-1)?.[1]).toBe(
-      `#123: "stops the payment timeouts" isn’t working, but not because of this PR. Details on the hub: ${HUB_LINK}`,
-    );
+    expect(notices().at(-1)?.[1]).toBe(`#123: "stops the payment timeouts" isn’t working, but not because of this PR.`);
   });
 });
 
@@ -2108,7 +2167,7 @@ describe('the fix', () => {
     expect(rig.t3.ownSettled).toEqual([row(id).thread]); // the watch's own chat leaves the owner's list with it
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
-      `#123: Didn’t work. "stops the payment timeouts": not confirmed; 1 new issue (fixed by https://github.com/acme/api/pull/131). Details on the hub: ${HUB_LINK}`,
+      `#123: Didn’t work. "stops the payment timeouts": not confirmed; 1 new issue (fixed by https://github.com/acme/api/pull/131).`,
     );
     expect((await viewOf(rig.d, row(id))).verdict).toBe('failed');
   });
@@ -2632,7 +2691,7 @@ describe('a colleague’s fix the watch adopts', () => {
     expect(store.hitRow(rig.d, hit)?.fixState).toBe('changes_asked');
     expect(notices().at(-1)).toEqual([
       'fix',
-      `The review of yosef-gh's fix for #123 asks for changes: https://github.com/acme/api/pull/${COLLEAGUE}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub. Details on the hub: ${HUB_LINK}`,
+      `The review of yosef-gh's fix for #123 asks for changes: https://github.com/acme/api/pull/${COLLEAGUE}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub.`,
       [],
     ]);
     const view = (await viewOf(rig.d, row(id))).hits.find((h) => h.id === hit)?.fix;
@@ -2724,7 +2783,7 @@ describe('a colleague’s fix the watch adopts', () => {
     expect([state(id), row(id).context.endsAt - ends]).toEqual(['watching', 2 * HOUR_MS]);
     expect(row(id).log.at(-1)?.what).toBe('extended it by 2 h: waiting for a release that includes #144');
     expect(notices().at(-1)?.[1]).toMatch(
-      /^#123: waiting for a release that includes #144, watching 2 h longer \(until .+\)\.$/,
+      /^#123: waiting for a release that includes #144\. Watching 2 h longer, until .+\.$/,
     );
     // a window that is over (the owner stopping the wait on it, a fix's wait) ends as before: the issue was not seen
     // fixed, so the watch did not work
@@ -2919,7 +2978,7 @@ describe('notices and the owner’s controls', () => {
     await checked(id, verdict('working'));
     await checked(id, verdict('working'));
     const said = notices().at(-1)?.[1] ?? '';
-    expect(said).toStartWith('#123 "channel urgent evil·test see sam pay errors xxx');
+    expect(said).toStartWith('#123 "channel urgent evil·test see sam pay errors…"');
     expect(said).not.toMatch(/[<>*`@|!]/);
   });
 
@@ -2941,25 +3000,38 @@ describe('notices and the owner’s controls', () => {
     await engine.explore(rig.d, { watchId: id }, noop);
     expect([row(id).context.need?.detail, notices().at(-1)?.[1]]).toEqual([
       'Could not start the exploration chat: token for sam@example.com was refused',
-      `#123's watch stopped on an error. Retry it from the hub. Details on the hub: ${HUB_LINK}`,
+      `#123's watch stopped on an error. Retry it from the hub.`,
     ]);
   });
 
-  test('an OAuth sign-in near expiry is renewed through mcp-remote; a renewal that never came back lapses', async () => {
+  test('a sign-in the server turned down holds the watch that reads it, and a new sign-in lets it go on', async () => {
     const id = await released();
     const url = 'https://mcp.logs.example.com/mcp';
     writeFileSync(rig.ctx.paths.mcpStore, JSON.stringify({ logs: { url, shared: true } }));
     const auth = join(rig.ctx.paths.mcpAuth, 'mcp-remote-v1');
     mkdirSync(auth, { recursive: true });
     const tokens = join(auth, `${createHash('md5').update(url).digest('hex')}_tokens.json`);
-    writeFileSync(tokens, JSON.stringify({ access_token: 'a', expires_at: rig.ctx.clock + MINUTE_MS }));
-    store.moveSigninRow(rig.d, 'logs', { type: 'disconnected' });
-    expect(await engine.checkSignin(rig.d, 'logs')).toBe('ok'); // connected: it was due and the probe answered
+    const signInAgain = () => {
+      writeFileSync(
+        tokens,
+        JSON.stringify({ access_token: 'a', expires_in: 3600, expires_at: rig.ctx.clock + HOUR_MS }),
+      );
+      utimesSync(tokens, new Date(rig.ctx.clock + SECOND_MS), new Date(rig.ctx.clock + SECOND_MS));
+    };
+    signInAgain();
+    expect(await rig.d.signin.check('logs')).toBe('ok');
     expect(state(id)).toBe('watching');
-    store.moveSigninRow(rig.d, 'logs', { type: 'due' }); // a crash mid-renewal
-    rig.ctx.clock += engine.REFRESH_STUCK_MS + 1;
-    writeFileSync(tokens, JSON.stringify({ access_token: 'a', expires_at: rig.ctx.clock + HOUR_MS }));
-    expect(await engine.checkSignin(rig.d, 'logs')).toBe('expired');
+    rmSync(tokens); // mcp-remote deletes its sign-in when the server refuses to renew it
+    expect(await rig.d.signin.check('logs')).toBe('needs_signin');
+    expect([state(id), row(id).context.need?.kind, row(id).context.need?.server]).toEqual([
+      'needs_you',
+      'signin',
+      'logs',
+    ]);
+    rig.ctx.clock += MINUTE_MS;
+    signInAgain();
+    expect(await rig.d.signin.check('logs')).toBe('ok');
+    expect(state(id)).toBe('watching');
   });
 
   describe('a connector sign-in followed to its end', () => {
@@ -2991,7 +3063,7 @@ describe('notices and the owner’s controls', () => {
         if (waits === 2) writeToken();
         return Promise.resolve();
       });
-      expect([waits, state(id), store.signinOf(rig.d, 'logs').value]).toEqual([2, 'watching', 'ok']);
+      expect([waits, state(id), rig.d.signin.state('logs')]).toEqual([2, 'watching', 'ok']);
       expect(rig.ctx.sh.ran.some((c) => c.startsWith('claude mcp add-json logs'))).toBe(true);
       expect(readdirSync(auth()).sort()).toEqual([`${key}_client_info.json`, `${key}_tokens.json`]);
     });
@@ -3096,7 +3168,7 @@ describe('notices and the owner’s controls', () => {
     });
     expect(unsureNotices().map((n) => n[0])).toEqual(['released']);
     expect(unsureNotices()[0]?.[1]).toMatch(
-      /^#123: still unsure about "stops the payment timeouts", watching 2 h longer \(until .+\)\.$/,
+      /^#123: still unsure about "stops the payment timeouts"\. Watching 2 h longer, until .+\.$/,
     );
     await ended(id); // still unsure at the new end: again
     expect([state(id), row(id).context.endsAt, extendedLogs(id).length]).toEqual(['watching', endsAt + 4 * HOUR_MS, 2]);
@@ -3611,6 +3683,9 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
     const r = await together(numbers.map((n) => `${API}#${n}`));
     expect(r.left).toEqual([]);
     expect(r.started.map((s) => s.number)).toEqual(numbers);
+    // the owner reads one line for them all, each PR's author one of their own
+    const told = store.waitingNotices(rig.d).filter((n) => n.kind === 'started');
+    expect([told.filter((n) => n.text).length, told.filter((n) => n.author).length]).toEqual([1, 7]);
     rig.gh['pr view 208'] = prJson({ title: 'PR 208', url: `https://github.com/${API}/pull/208` });
     const eighth = await engine.start(rig.d, { pr: `${API}#208`, by: 'the owner' });
     expect(eighth.again).toBe(false);

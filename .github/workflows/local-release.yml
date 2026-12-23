@@ -1,6 +1,7 @@
 # agentlab-local's releases: a local-v<version> tag builds a binary per system (scripts/build-local.ts), runs each on
-# its own system, and publishes them with SHA256SUMS and the install scripts as a GitHub release. The install scripts
-# take the binary of their own tag and check it against its SHA256SUMS.
+# its own system, and publishes them with SHA256SUMS, the install scripts and a GitHub build-provenance attestation
+# (attestations.jsonl) as a GitHub release. The install scripts take the binary of their own tag, check it against its
+# SHA256SUMS and, where `gh` can, against the attestation.
 name: agentlab-local release
 
 on:
@@ -19,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - name: the tag is the app's version
         run: |
@@ -28,7 +29,7 @@ jobs:
           for script in install.sh install.ps1; do grep -q "local-v$version" "apps/local/$script" || { echo "::error::$script does not pin local-v$version"; exit 1; }; done
       - run: bun scripts/build-local.ts dist
       - run: cp apps/local/install.sh apps/local/install.ps1 dist/ && ls -l dist && cat dist/SHA256SUMS
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-dist
           path: dist/
@@ -50,7 +51,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: local-dist, path: dist }
       - working-directory: dist
         run: |
@@ -70,9 +71,17 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      id-token: write # the attestation is signed with this run's identity
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: local-dist, path: dist }
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      # the bundle goes with the release, so install.sh and install.ps1 verify offline, without a GitHub sign-in
+      - run: cp "${{ steps.attest.outputs.bundle-path }}" dist/attestations.jsonl
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

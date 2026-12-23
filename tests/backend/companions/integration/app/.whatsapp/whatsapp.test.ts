@@ -153,6 +153,16 @@ test("a new bridge gets the companion's device and then reads the link", async (
   expect(wa.status.loggedIn).toBe(true);
 });
 
+test('a bridge whose GOWA already has the device connects without making it again', async () => {
+  gowa.devices.clear();
+  gowa.devices.add('leafy'); // GOWA 10 connects its devices itself when it starts
+  gowa.calls.length = 0;
+  await wa.connect();
+  expect(gowa.calls.filter((c) => c.method === 'POST' && c.path === '/devices')).toEqual([]);
+  expect(wa.status.loggedIn).toBe(true);
+  expect(wa.status.error).toBe('');
+});
+
 test("the owner's message without the trigger is ignored", async () => {
   const log = agent();
   await say('see you at 5', { chat: GROUP });
@@ -866,14 +876,14 @@ test('linking with a code shows the code', async () => {
   await wa.refresh();
   wa.linkForMs = 10;
   await wa.linkDevice('+49 170 0000001');
-  expect(gowa.of('/app/login-with-code')).toEqual([{ phone: '491700000001' }]);
+  expect(gowa.of('/devices/leafy/login/code')).toEqual([{ phone: '491700000001' }]);
   expect(links[0]).toEqual({ state: 'code', code: 'ABCD-EFGH', expires: links[0]?.expires ?? 0 });
   expect(links.at(-1)).toBeNull(); // given up after linkForMs
 });
 
 test('a failed link says why on the card', async () => {
   gowa.loggedIn = false;
-  gowa.fail['/app/login'] = [[500, 'websocket not connected']];
+  gowa.fail['/devices/leafy/login'] = [[500, 'websocket not connected']];
   await wa.linkDevice('');
   expect(links.at(-1)).toEqual({ state: 'failed', error: 'websocket not connected' });
 });
@@ -1089,7 +1099,8 @@ test('a turn the owner took over in T3 sends nothing and the next call is answer
   await runDue(); // its STATUS_DELAY passes: no status either
   expect(inTheirChat(GROUP)).toEqual([['react', '👀']]);
   expect(messages()).toEqual([]);
-  // called again from the group: a message of its own (its ts is its turn job's id)
+  // called again from the group: a message of its own (its ts is its turn job's id), which T3 no longer calls typed
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(null));
   await tasks.followUp(task, 'deploy it to prod', null, (Number(task.trigger_ts) + 1).toFixed(6), 'thread');
   await finish(task, 'Deployed.');
   const answers = messages(GROUP);

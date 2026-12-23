@@ -2,10 +2,20 @@
 // deploys), the runs without a finished status (a restart's list of cut-off turns), and each worktree's chats (the
 // janitors: an agent's idle worktrees, the host agent's T3 worktrees, a finished review's).
 import type { WorktreeUse } from '@agentlab/core/runtime';
-import { inArray, notInArray, sql } from 'drizzle-orm';
+import { inArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { DAY_MS } from '@agentlab/platform/utils/time';
-import { dbError, epochMs, inProgress, isOpen, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
+import {
+  dbError,
+  epochMs,
+  inProgress,
+  isOpen,
+  notFinished,
+  query,
+  startedBy,
+  type T3,
+  type T3DbError,
+} from './index.ts';
 import { Run, Thread } from './schema.ts';
 import { limited } from './stopped.ts';
 
@@ -25,7 +35,7 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
       db
         .select({ run: Run.runId, thread: Run.threadId })
         .from(Run)
-        .where(notInArray(Run.status, SETTLED))
+        .where(notFinished())
         .all()
         .map((r): [string, string] => [r.run, r.thread]),
     catch: dbError,
@@ -104,11 +114,7 @@ export function chatWorktrees(
     let fresh = [thread];
     while (fresh.length) {
       const found = yield* query(() =>
-        db
-          .select({ thread: Thread.threadId })
-          .from(Thread)
-          .where(inArray(parentOf(Thread.payload), fresh))
-          .all(),
+        db.select({ thread: Thread.threadId }).from(Thread).where(startedBy(Thread.payload, fresh)).all(),
       );
       fresh = found.map((r) => r.thread).filter((t) => !chats.has(t));
       for (const t of fresh) chats.add(t);

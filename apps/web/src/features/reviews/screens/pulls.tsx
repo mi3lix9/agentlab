@@ -272,6 +272,7 @@ const QA_WORD: Record<string, [string, Tone]> = {
   fail: ['QA found problems', 'bad'],
   partial: ['QA partly verified', 'warn'],
   skipped: ['QA skipped: nothing runnable changed', 'idle'],
+  waiting: ['QA runs once nothing blocks', 'idle'],
 };
 
 function reviewLine(p: Pull): [string, Tone] {

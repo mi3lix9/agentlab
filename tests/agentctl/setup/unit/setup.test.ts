@@ -14,6 +14,7 @@ import * as config from '#tests/agentctl/support/config.ts';
 import { main } from '#agentctl/src/main.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
 import type { NetworkSetup } from '#agentctl/src/features/network/index.ts';
+import { SUDO_LIMITED } from '#agentctl/src/features/privileges/index.ts';
 import { SecretsService } from '#agentctl/src/features/secrets/index.ts';
 import { UpdatesCommand } from '#agentctl/src/features/updates/command.ts';
 import { SetupAskService } from '#agentctl/src/features/setup/ask.service.ts';
@@ -376,6 +377,64 @@ describe('Run', () => {
     await runSetup({ admin: 'me@example.com', config_only: true });
     expect(ran).toEqual([]);
     expect(existsSync(path)).toBe(true);
+  });
+
+  describe('through sudo', () => {
+    afterEach(() => {
+      delete process.env[SUDO_LIMITED];
+    });
+
+    // setup as root (what sudo gives), over the same real files
+    const asRoot = (flags: Flags) => {
+      const util = utilWith({ isRoot: Effect.succeed(true) });
+      const rooted = SetupCommand.make(
+        util,
+        config.Config.make(util),
+        asking,
+        settings,
+        {} as SetupInit,
+        {} as SetupInstall,
+        {} as Apply,
+        {} as NetworkSetup,
+        {} as SetupReadiness,
+      );
+      quiet();
+      return rooted.setup(path, flags, {
+        ask: () => Effect.succeed(''),
+        interactive: false,
+        steps,
+        facts: () => MACHINE,
+      });
+    };
+
+    test('a limited sudo caller writes no config through the answers (isolation, storage, deploy): sudoedit instead', async () => {
+      process.env[SUDO_LIMITED] = '1';
+      for (const flags of [
+        { admin: 'me@example.com', isolation: 'unconfined' },
+        { admin: 'me@example.com', config_only: true },
+        { admin: 'me@example.com', yes: true },
+      ]) {
+        const e = await failing(asRoot(flags));
+        expect(e).toBeInstanceOf(Failed);
+        expect(e.message).toContain(`sudoedit ${path}`);
+      }
+      expect(existsSync(path)).toBe(false);
+      expect(ran).toEqual([]);
+    });
+
+    test('a limited sudo caller can still set up over the config they put there with sudoedit', async () => {
+      await runSetup({ admin: 'me@example.com' });
+      ran.length = 0;
+      process.env[SUDO_LIMITED] = '1';
+      await Effect.runPromise(asRoot({}));
+      expect(ran).toEqual(['check', 'init', 'install', 'apply']);
+    });
+
+    test('root without sudo, and a caller with full sudo (the launcher sets nothing), write the config as before', async () => {
+      await Effect.runPromise(asRoot({ admin: 'me@example.com', isolation: 'unconfined' }));
+      expect(readFileSync(path, 'utf8')).toContain('isolation = "unconfined"');
+      expect(ran).toEqual(['check', 'init', 'install', 'apply']);
+    });
   });
 });
 

@@ -306,6 +306,7 @@ const Look = z.strictObject({
   buttons: z.array(Button).nullable().optional(),
   aloud: z.string().nullable().optional(),
   firstPiece: z.boolean().optional(),
+  color: z.string().nullable().optional(),
 });
 
 export const Send = z.discriminatedUnion('op', [

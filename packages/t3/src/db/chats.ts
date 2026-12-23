@@ -2,7 +2,18 @@
 // workers', its activity, the approvals it waits on, what a check run handed back, its model and mode.
 import { and, asc, desc, eq, inArray, isNull, like, max, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { dbError, epochMs, field, parentOf, query, SETTLED, textOf, type T3, type T3DbError } from './index.ts';
+import {
+  dbError,
+  epochMs,
+  field,
+  parentOf,
+  query,
+  SETTLED,
+  startedBy,
+  textOf,
+  type T3,
+  type T3DbError,
+} from './index.ts';
 import { asString as str, isRecord } from '@agentlab/platform/utils/json';
 import { limitStops } from './stopped.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
@@ -14,7 +25,7 @@ export const childrenOf = (db: T3, thread: string): Effect.Effect<string[], T3Db
       db
         .select({ id: Thread.threadId })
         .from(Thread)
-        .where(eq(parentOf(Thread.payload), thread))
+        .where(startedBy(Thread.payload, [thread]))
         .all()
         .map((t) => t.id),
     catch: dbError,

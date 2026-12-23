@@ -13,11 +13,13 @@ import {
 import { aimAt, chat, send, type Aim } from '@/features/channels/index.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { conversations } from '@/features/conversations/index.ts';
-import { config, dryRun, isOwner } from '@/core/companion-config.ts';
+import { config, dryRun, isOwner, log } from '@/core/companion-config.ts';
+import { clip, errorText, oneLine } from '@agentlab/core/text-rules';
 import { drafts, posts } from '@/features/posts/index.ts';
 import * as jobCommands from './job-commands.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
+  away,
   key,
   later,
   machine,
@@ -31,7 +33,13 @@ import {
 import { watchChat as watches } from '@/features/watches/index.ts';
 
 // What the companion says to a person who wrote to it, posted and recorded as sent to them.
-async function tell(channel: string, thread: string, user: string | null, text: string, md?: string): Promise<void> {
+async function tell(
+  channel: string,
+  thread: string | null,
+  user: string | null,
+  text: string,
+  md?: string,
+): Promise<void> {
   // to the person who wrote, in the thread they wrote in; with no person, to everyone who reads it
   const to: Aim = user ? aimAt(channel, thread, 'asker', user) : aimAt(channel, thread, 'thread');
   await send({
@@ -107,6 +115,50 @@ async function botReads(msg: Message): Promise<boolean> {
   return chat.botIn(msg.channel);
 }
 
+const FAILURE_MAX = 160;
+
+// What a failure says to the owner: its first line, an absolute path cut to its file name, shortened.
+function failureWhy(error: unknown): string {
+  const first = errorText(error).split('\n')[0] ?? '';
+  return clip(oneLine(first.replace(/(?:\/[^\s'"`:]+)*\/([^\s'"`/:]+)/g, '$1')), FAILURE_MAX);
+}
+
+// Work a message that called the companion started failed: it says so where it was called (the person's chat with it
+// where it can't post there), the owner why, anyone else only that it was on its side (the owner sees why in the log
+// and the hub). The 👀 comes off. A notice that can't be posted is logged, not tried again.
+async function failedFor(msg: Message, error: unknown): Promise<void> {
+  const { channel: ch, ts, user } = msg;
+  const tts = msg.thread ?? ts;
+  try {
+    const notice = isOwner(user)
+      ? `I couldn't start this: ${failureWhy(error)}`
+      : "Something went wrong on my side and I couldn't start this; the owner can see why.";
+    await chat.react(ch, ts, 'eyes', true);
+    if (await botReads(msg)) {
+      await tell(ch, tts, user, notice);
+    } else if (user) {
+      const to = isOwner(user)
+        ? await conversations.aim(null, 'owner')
+        : await conversations.aim(null, 'asker', { person: user, dm: true });
+      await tell(to.channel, to.thread, user, notice);
+    }
+  } catch (again) {
+    log.error('the failure notice was not posted:', errorText(again));
+  }
+}
+
+// later() for work a message that called the companion started: a failure is logged as ever and also told to the caller.
+function called(msg: Message, label: string, fn: () => unknown): void {
+  later(label, async () => {
+    try {
+      await fn();
+    } catch (error) {
+      if (!(await away(error))) await failedFor(msg, error);
+      throw error;
+    }
+  });
+}
+
 // Where a message in a thread is answered: in that thread. An errand's own thread is the owner's DM, so a message in the
 // channel thread it came from ('source') is answered there, not in the DM.
 const placeIn = (task: Task, ch: string): 'thread' | 'source' =>
@@ -159,13 +211,15 @@ export async function route(msg: Message): Promise<void> {
   const watch = watches.parse(words);
   if (watch && (mentioned || (inDm && (await ownDm(ch)))) && (await mayWatch(ch, user))) {
     const by = isOwner(user) ? 'the owner' : chat.name(String(user)) || 'someone with access';
-    later('watch', () => watches.start(ch, tts, watch, `${by} in ${chat.appName(ch)}`));
+    // called in a DM with someone else, where the companion can't post: answered in the owner's own chat
+    const away = ['im', 'mpim'].includes(String(ev['channel_type'])) && chat.actsAsOwner(ch) && !(await ownDm(ch));
+    called(msg, 'watch', () => watches.start(away ? null : [ch, tts], watch, `${by} in ${chat.appName(ch)}`));
     return;
   }
   const ownerTag = mentioned && isOwner(user) && chat.actsAsOwner(ch);
   const im = ev['channel_type'] === 'im' || ev['channel_type'] === 'mpim';
   if (ownerTag && im && !(await requests.ownDm(ch))) {
-    later('tagged in a DM', () => requests.taggedInDm(ev));
+    called(msg, 'tagged in a DM', () => requests.taggedInDm(ev));
     return;
   }
   if (
@@ -176,7 +230,7 @@ export async function route(msg: Message): Promise<void> {
     !reviews.inThread(ch, thr) &&
     !['', chat.owner(ch)].includes((await requests.threadRootUser(ch, thr)) ?? '')
   ) {
-    later('tagged in a thread', () => requests.taggedInThread(ev));
+    called(msg, 'tagged in a thread', () => requests.taggedInThread(ev));
     return;
   }
   if (!(mentioned || (inDm && (await ownDm(ch))))) {
@@ -215,22 +269,22 @@ export async function route(msg: Message): Promise<void> {
     }
     const task = threadCase(ch, tts);
     if (!task && mentioned && chat.actsAsOwner(ch) && !(await botReads(msg))) {
-      later('a guest tagged it', () => requests.guestTagged(ev));
+      called(msg, 'a guest tagged it', () => requests.guestTagged(ev));
       return;
     }
     if (task) {
       vacationReply.wroteAgain(task, String(user)); // vacation mode: a reply that went is answered, this is a new round
-      later('follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch), user));
+      called(msg, 'follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch), user));
     } else if (mentioned || !thr || topicDm(ch, inDm, thr)) {
       const via = reminder ? REMINDER_REPLY_VIA : null;
-      later('task', () => tasks.start(ch, tts, ts, text, null, user, false, via, reminder));
+      called(msg, 'task', () => tasks.start(ch, tts, ts, text, null, user, false, via, reminder));
     }
     return;
   }
   // the owner writes in a task's own thread in their private chat (where its replies for others wait): it is told to the task
   const own = inDm && thr && !taskIn(ch, thr) ? conversations.ownedBy(ch, thr) : undefined;
   if (own) {
-    later('follow-up', () => tasks.followUp(own, text, files, ts, 'owner_dm'));
+    called(msg, 'follow-up', () => tasks.followUp(own, text, files, ts, 'owner_dm'));
     return;
   }
   const found = inDm && thr && !taskIn(ch, thr) ? cases.at(ch, thr) : null;
@@ -239,43 +293,43 @@ export async function route(msg: Message): Promise<void> {
   if (found?.[1] === 'copy' && machine.split(found[0])) await cases.moved(found[0], text, ts);
   const asked = chat.ask(text).trim();
   if (kase && !files && tasks.isSideQuestion(asked)) {
-    later('side reply', () => tasks.sideReply(kase, asked, ts, 'case'));
+    called(msg, 'side reply', () => tasks.sideReply(kase, asked, ts, 'case'));
     return;
   }
   if (kase && machine.running(kase) && machine.asking(kase)) {
     // the agent asked the owner there: the answer
     cases.heard(kase, String(user), text, files, { private: true });
-    later('follow-up', () => tasks.followUp(kase, text, files, ts, 'case'));
+    called(msg, 'follow-up', () => tasks.followUp(kase, text, files, ts, 'case'));
     return;
   }
   if (kase) {
     // the owner talking to the companion about a colleague's conversation: private
-    later('case', () => cases.ask(kase, text, files, ts));
+    called(msg, 'case', () => cases.ask(kase, text, files, ts));
     return;
   }
   const card = inDm && thr ? inbox.cardOf(ch, thr) : null;
   if (card) {
     // an ask not taken on (yet): the owner's words go to the colleague
-    later('relay', () => inbox.relay(card, text, ts));
+    called(msg, 'relay', () => inbox.relay(card, text, ts));
     return;
   }
   const [dkey, draft] = drafts.forThread(ch, tts);
   if (draft && thr && dkey !== null) {
-    later('draft', () => drafts.revise(dkey, draft, text, ts));
+    called(msg, 'draft', () => drafts.revise(dkey, draft, text, ts));
     return;
   }
   const task = threadCase(ch, tts);
   const review = thr && (mentioned || inDm) ? reviews.forReply(ch, thr, text, { others: Boolean(task) }) : null;
   if (review === 'which') {
-    later('which review', () => reviews.which(ch, tts, user)); // tts is thr here: a review only answers in a thread
+    called(msg, 'which review', () => reviews.which(ch, tts, user)); // tts is thr here: a review only answers in a thread
   } else if (review) {
-    later('review answer', () => reviews.answer(review, text, files, ts));
+    called(msg, 'review answer', () => reviews.answer(review, text, files, ts));
   } else if (task && (mentioned || inDm)) {
-    later('follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch)));
+    called(msg, 'follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch)));
   } else if (mentioned && !inDm && !(await chat.botIn(ch))) {
     requests.awaitInvite({ channel: ch, ts, thread_ts: thr, text });
   } else if ((mentioned || (inDm && !thr) || topicDm(ch, inDm, thr)) && !(await reviews.fromSlack(ch, tts, ts, text))) {
-    later('task', () => tasks.start(ch, tts, ts, text));
+    called(msg, 'task', () => tasks.start(ch, tts, ts, text));
   }
 }
 

@@ -66,8 +66,8 @@ test('secrets: search and filters narrow the list and live in the URL @one-theme
   await settled(page);
   const main = page.getByRole('main');
   const rows = group(page, 'Cluster secrets').getByRole('listitem');
+  await expect(rows.nth(2)).toBeVisible(); // the list is drawn once the secrets are read
   const total = await rows.count();
-  expect(total).toBeGreaterThan(2);
   await main.getByRole('searchbox', { name: 'Search secrets' }).fill('scout');
   await expect(rows).not.toHaveCount(total);
   expect(await rows.count()).toBeGreaterThan(0);

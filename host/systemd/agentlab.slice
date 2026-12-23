@@ -6,3 +6,5 @@ Description=agentlab: memory pool for all agents
 MemoryAccounting=yes
 MemoryHigh=@MEMORY_HIGH@
 MemoryMax=@MEMORY_MAX@
+# Without it a runaway fills all swap and stalls the host instead of being killed at the cap.
+MemorySwapMax=@MEMORY_SWAP@

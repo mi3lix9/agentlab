@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import {
+  chmodSync,
   closeSync,
   existsSync,
   ftruncateSync,
@@ -19,6 +20,7 @@ import {
   type StorageDisks,
 } from '#agentctl/src/features/storage/index.ts';
 import { Needs } from '#agentctl/src/core/util.ts';
+import { SUDO_LIMITED } from '#agentctl/src/features/privileges/index.ts';
 import { hostEvents, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -43,6 +45,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  delete process.env[SUDO_LIMITED];
   await stopHost();
   done();
   quiet();
@@ -55,11 +58,12 @@ interface Remove {
   yes?: boolean;
   dry?: boolean;
   archive?: string | null;
+  root?: boolean; // run as root (the real answer otherwise)
 }
 
 async function remove(
   name = 'alex-example-org',
-  { mounted = false, attached = null, busy = '', yes = false, dry = false, archive = null }: Remove = {},
+  { mounted = false, attached = null, busy = '', yes = false, dry = false, archive = null, root }: Remove = {},
 ): Promise<string[]> {
   const calls: string[] = [];
   const real = utilWith();
@@ -72,6 +76,7 @@ async function remove(
     run: (cmd, opts) => (cmd[0] === 'mv' ? real.run(cmd, opts) : run(cmd, opts)),
     isMount: () => Effect.succeed(mounted),
     needRoot: () => Effect.void,
+    ...(root === undefined ? {} : { isRoot: Effect.succeed(root) }),
   });
   const disks = {
     loopDevice: () => Effect.succeed(attached),
@@ -132,5 +137,19 @@ describe('UnusedDisks', () => {
     expect(kept.length).toBe(1);
     expect(kept[0]).toMatch(/^alex-example-org-\d{8}-\d{6}\.img$/);
     expect(existsSync(`${tmp}/disks/alex-example-org.img`)).toBe(false);
+  });
+
+  test('through a limited sudo, an archive folder others can change is refused and nothing moves', async () => {
+    chmodSync(tmp, 0o777); // anyone may make or swap what is inside, and no sticky bit
+    process.env[SUDO_LIMITED] = '1';
+    const archive = `${tmp}/archive`;
+    const refused = await remove(undefined, { yes: true, archive, root: true }).catch((e: unknown) => e);
+    expect(String(refused)).toContain(`the archive folder ${archive} can be changed by someone other than root`);
+    expect(existsSync(`${tmp}/disks/alex-example-org.img`)).toBe(true);
+    expect(existsSync(archive)).toBe(false);
+    // not set (root without sudo, a caller with full sudo): the same call archives it
+    delete process.env[SUDO_LIMITED];
+    await remove(undefined, { yes: true, archive, root: true });
+    expect(readdirSync(archive).length).toBe(1);
   });
 });

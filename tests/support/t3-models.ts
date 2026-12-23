@@ -115,5 +115,9 @@ export function manifestFile(...instances: InstanceFacts[]): unknown {
   };
 }
 
-// What the agent's Accounts reports for a Claude agent: its tiers and the owner's default settings.
-export const claudeView = (): ModelsView => ({ tiers: tiersOf(CLAUDE), settings: DEFAULT_SETTINGS });
+// What the agent's Accounts reports for a Claude agent: its tiers and the owner's settings (the defaults, or what
+// reviews use: 'ladder', a fixed tier).
+export const claudeView = (reviews?: ModelsView['settings']['uses']['reviews']): ModelsView => ({
+  tiers: tiersOf(CLAUDE),
+  settings: reviews ? { ...DEFAULT_SETTINGS, uses: { ...DEFAULT_SETTINGS.uses, reviews } } : DEFAULT_SETTINGS,
+});

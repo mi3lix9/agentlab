@@ -258,6 +258,7 @@ export const ShownPlan = z.object({
   guard: z.boolean(),
   sized: z.string(), // the tier that sized it (quick, standard, deep), fixed when the owner fixed one, or none when none could
   reviewer: z.string(),
+  mode: z.literal('orchestrator').optional(), // the deep lead delegating down; absent: the ladder
   advised: z.number().optional(),
   escalations: z.array(z.string()).optional(), // each climb to deep or the top model, with who asked and why
   lanes: z.number(),

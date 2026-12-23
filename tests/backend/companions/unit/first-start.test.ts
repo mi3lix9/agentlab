@@ -14,6 +14,7 @@ import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import { asks } from '#backend/src/features/companions/index.ts';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { STEPS, backupDir, migrate } from '#tests/backend/support/companion/migration.ts';
+import type { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import {
   jobs,
@@ -30,7 +31,7 @@ const PYTHON = join(REPO, 'tests', 'backend', 'support', 'companion', 'fixtures'
 
 beforeEach(async () => {
   await fresh();
-  t3Quiet();
+  spyOn(t3Quiet(), 'snapshot').mockResolvedValue({ typed: null } as t3.Snapshot); // nobody typed in T3
 });
 
 function pythonRows(): Record<string, unknown> {

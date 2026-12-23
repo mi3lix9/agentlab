@@ -140,6 +140,7 @@ export class ConfigProblems extends Error {}
 
 export const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
 export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const AGE_RECIPIENT = /^age1[02-9ac-hj-np-z]{58}$/; // an age public key: bech32, 62 characters
 export const TINYAUTH_IMAGE = 'ghcr.io/tinyauthapp/tinyauth:v5.1.3'; // the oldest safe: CVE-2026-77560, GHSA-r27r-rr9v-vv37
 export const COLORS = ['green', 'pink', 'violet', 'amber', 'sky', 'red', 'teal', 'indigo'] as const; // apps/web hues.ts
 export const PUBLISHABLE = ['t3', 'accounts', 'browser', 'terminal', 'files'] as const;
@@ -158,6 +159,7 @@ export const PRIVATE = [
 export const HOST_AGENT_ID = 'host'; // how the hub knows the host agent
 export const HOST_AGENT_ADDRESS = '10.207.0.1'; // the host on agentlab-edge: its Accounts app listens there
 const SUBNET = (n: number): string => `10.207.${n}.0/24`; // agent n's network; 10.207.0.0/24 is the edge's
+const AGENTS_MAX = 252; // 10.207.253-255.0/24 are the hub over WARP, the published port and Docket
 const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a project name
 const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color', 'gpu']);
 const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
@@ -181,6 +183,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     coolify_domain: '',
     hooks_domain: '',
     publish_via_gate: false,
+    access_log: false,
     pair_domain: '',
     short_host: '', // '' finds it: the first part of a MagicDNS domain, when this machine resolves it
     timezone: 'UTC',
@@ -195,6 +198,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     extra_stacks: [],
     t3_frontend_port: 7193,
     t3_frontend_https_port: 0,
+    t3_frontend_warp: undefined, // unset: on for a Cloudflare private network that set t3_frontend_https_port (the old way)
     t3_frontend_version: '',
     bark_port: 0,
     bark_url: '',
@@ -208,6 +212,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     mode: 'cloudflare-access',
     ingress: '',
     admins: null,
+    admin_open_agents: false,
     allow_domains: [],
     hub_port: 8443,
     cloudflare: {},
@@ -250,10 +255,18 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     host_reserve: '15%',
     filesystem: 'btrfs',
   },
-  limits: { total_memory: '96g', host_reserve: 'auto', service_memory: '2g', throttle_io_psi_max: 25 },
+  limits: {
+    total_memory: '96g',
+    host_reserve: 'auto',
+    service_memory: '2g',
+    agent_pids: 16384,
+    throttle_io_psi_max: 25,
+  },
   android: { enabled: false, system_image: 'system-images;android-35;google_apis;x86_64' },
   ios: { enabled: false, runtime: DEFAULT_IOS_RUNTIME },
-  backups: { enabled: true, keep_days: 14, time: '03:30' },
+  gpu: { enabled: false }, // true lets agents' Chrome draw on the PC's graphics card (WSL only)
+  t3: { connect: false }, // true lets agents use T3 Connect (T3's cloud relay), which skips every agentlab sign-in rule
+  backups: { enabled: true, keep_days: 14, time: '03:30', recipient: '' }, // recipient '': sets are not encrypted
   alerts: { watchdog_log: '' }, // '' : no out-of-band watchdog log to report firings from
   cloudflare: { account_id: '', zone: '', api_token_file: '', acme_token_file: '', protocol: 'http2' },
   coolify: { url: 'http://127.0.0.1:8000', token_file: '', project: 'agentlab' },
@@ -266,6 +279,8 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     wait_hours: 4,
     on_busy: 'defer',
     git_auth: 'none',
+    deps: 'daily',
+    signers_file: '', // '' : no signature check on the commit an update takes
     deps_git_home: '', // no longer read (the dependency job tests on the machine): accepted so older files still load
   },
   companion_policy: { self_service: true, max_per_agent: 0 }, // 0 = no cap
@@ -301,6 +316,8 @@ const SECTIONS = new Set([
   'limits',
   'android',
   'ios',
+  'gpu',
+  't3',
   'backups',
   'alerts',
   'cloudflare',
@@ -732,6 +749,7 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table, Table] {
     admins = [];
   }
   a['admins'] = (admins as string[]).map((x) => x.toLowerCase());
+  if (typeof a['admin_open_agents'] !== 'boolean') problems.push('[auth] admin_open_agents must be true or false');
   let domains = a['allow_domains'];
   if (!Array.isArray(domains) || !domains.every((d) => typeof d === 'string' && DOMAIN.test(d.toLowerCase()))) {
     problems.push('[auth] allow_domains must be a list of email domains, e.g. ["example.com"]');
@@ -820,6 +838,9 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     hub['t3_frontend_port'] = port(hub['t3_frontend_port'], '[hub] t3_frontend_port', problems);
   if (hub['t3_frontend_https_port'])
     hub['t3_frontend_https_port'] = port(hub['t3_frontend_https_port'], '[hub] t3_frontend_https_port', problems);
+  if (hub['t3_frontend_warp'] !== undefined && typeof hub['t3_frontend_warp'] !== 'boolean') {
+    problems.push('[hub] t3_frontend_warp must be true or false');
+  }
   if (hub['t3_frontend_version'] && !/^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(str(hub['t3_frontend_version']))) {
     problems.push('[hub] t3_frontend_version must be a T3 version like "0.1.16" ("" follows the agents)');
   }
@@ -836,6 +857,10 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (typeof ios['runtime'] !== 'string' || !/^[\w][\w.-]*$/.test(ios['runtime'])) {
     problems.push('[ios] runtime must be a runtime folder name, e.g. "ios-27.2-24B8117-arm64"');
   }
+  const gpu = section(raw['gpu'] ?? {}, 'gpu', problems);
+  if (typeof gpu['enabled'] !== 'boolean') problems.push('[gpu] enabled must be true or false');
+  const t3 = section(raw['t3'] ?? {}, 't3', problems);
+  if (typeof t3['connect'] !== 'boolean') problems.push('[t3] connect must be true or false');
   const backups = section(raw['backups'] ?? {}, 'backups', problems);
   const alerts = section(raw['alerts'] ?? {}, 'alerts', problems);
   const watchdogLog = str(alerts['watchdog_log']);
@@ -857,6 +882,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (updates['git_auth'] !== 'none' && updates['git_auth'] !== 'host-agent') {
     problems.push('[updates] git_auth must be "none" or "host-agent"');
   }
+  if (updates['deps'] !== 'daily' && updates['deps'] !== 'off') {
+    problems.push('[updates] deps must be "daily" or "off"');
+  }
+  const signersFile = str(updates['signers_file']);
+  if (signersFile && !signersFile.startsWith('/')) problems.push('[updates] signers_file must be an absolute path');
   for (const key of ['agent_tools_hours', 'wait_hours']) {
     const v = updates[key];
     if (!isNumber(v) || v < 0) problems.push(`[updates] ${key} must be a number of hours (0 or more)`);
@@ -916,6 +946,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[cluster] isolation must be "sysbox" or "unconfined"');
   }
   if (typeof c['wsl_autostart'] !== 'boolean') problems.push('[cluster] wsl_autostart must be true or false');
+  if (typeof c['access_log'] !== 'boolean') problems.push('[cluster] access_log must be true or false');
   if (!str(c['data']).startsWith('/')) problems.push('[cluster] data must be an absolute path');
   const data = str(c['data']).replace(/\/+$/, '') || '/';
 
@@ -1030,6 +1061,17 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       '[hub] t3_frontend_https_port is already used by 443, hub_port, a published port, bark_port or [auth.netbird] port',
     );
   }
+  // Cloudflare's private network serves the frontend (and the hub, for its frames) on two private addresses on port 80:
+  // `t3_frontend_warp`, or the way before it, t3_frontend_https_port set there (doctor says to switch)
+  const privateCloudflare = mode === 'cloudflare-access' && authCf['network'] === 'private';
+  const warpSaid = hub['t3_frontend_warp'];
+  if (warpSaid === true && !privateCloudflare) {
+    problems.push(
+      '[hub] t3_frontend_warp is for auth.mode "cloudflare-access" with [auth.cloudflare] network = "private"',
+    );
+  }
+  const warpFromPort = warpSaid === undefined && privateCloudflare && t3FrontendHttps > 0;
+  const t3FrontendWarp = Boolean(t3FrontendOn) && privateCloudflare && (warpSaid === true || warpFromPort);
   const slugs = new Map<string, string[]>();
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
     slugs.set(person(o), [...(slugs.get(person(o)) ?? []), o]);
@@ -1051,8 +1093,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   for (const email of Object.keys(authNb['users'] as Record<string, string>)) {
     if (!listed.has(email)) problems.push(`[auth.netbird] users: ${email} is neither an owner nor an admin`);
   }
-  if (agents.length > 254) {
-    problems.push('at most 254 agents (one /24 each in 10.207.0.0/16)');
+  if (agents.length > AGENTS_MAX) {
+    problems.push(`at most ${AGENTS_MAX} agents (one /24 each in 10.207.0.0/16)`);
   } else {
     const nets = subnets(
       agents.map((x) => x.id),
@@ -1111,9 +1153,15 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (!isInt(backups['keep_days']) || backups['keep_days'] < 1) {
     problems.push('[backups] keep_days must be a whole number of days, at least 1');
   }
+  const recipient = str(backups['recipient']);
+  if (recipient && !AGE_RECIPIENT.test(recipient)) {
+    problems.push('[backups] recipient must be an age public key (age1 and 58 more characters) or empty');
+  }
   const wsl = wslSection(raw['wsl'] ?? {}, problems, [str(backups['time']), str(updates['time'])]);
   const vols = volumes(raw['volumes'] ?? {}, data, agents, problems);
   const serviceMemory = size(limits['service_memory'], '[limits] service_memory', problems);
+  const agentPids = limits['agent_pids'];
+  if (!isInt(agentPids) || agentPids < 0) problems.push('[limits] agent_pids must be a whole number, 0 for no limit');
   const psi = limits['throttle_io_psi_max'];
   if (!isNumber(psi) || psi <= 0 || psi > 100) problems.push('[limits] throttle_io_psi_max must be a percentage');
   const secrets = `${data}/secrets`;
@@ -1141,6 +1189,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       mode,
       ingress: a['ingress'] as Ingress,
       admins: a['admins'] as string[],
+      admin_open_agents: a['admin_open_agents'] === true,
       allow_domains: a['allow_domains'] as string[],
       cloudflare: {
         team: str(authCf['team']),
@@ -1167,6 +1216,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       publish: hubPublish,
       t3_frontend_port: t3FrontendOn,
       t3_frontend_https_port: t3FrontendOn ? t3FrontendHttps : 0,
+      t3_frontend_warp: t3FrontendWarp,
+      t3_frontend_warp_legacy: t3FrontendWarp && warpFromPort,
       t3_frontend_version: str(hub['t3_frontend_version']),
       extra_stacks: hub['extra_stacks'] as string[],
       extra_secrets: {
@@ -1184,6 +1235,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     coolify_domain: str(c['coolify_domain']),
     hooks_domain: str(c['hooks_domain']),
     publish_via_gate: c['publish_via_gate'] === true,
+    access_log: c['access_log'] === true,
     pair_domain: str(c['pair_domain']),
     short_host: shortGiven || (opts.shortHost?.(str(c['domain'])) ?? ''),
     short_host_set: Boolean(shortGiven),
@@ -1202,14 +1254,18 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       total_memory: total,
       host_reserve: str(limits['host_reserve']),
       service_memory: serviceMemory,
+      agent_pids: agentPids as number,
       throttle: { agent_gb: gb(defaultMemory), pool_gb: gb(total), io_psi_max: psi as number },
     },
     android: { enabled: Boolean(android['enabled']), system_image: str(android['system_image']) },
     ios: { enabled: ios['enabled'] === true, runtime: str(ios['runtime']) },
+    gpu: { enabled: gpu['enabled'] === true },
+    t3: { connect: t3['connect'] === true },
     backups: {
       enabled: backups['enabled'] as boolean,
       keep_days: backups['keep_days'] as number,
       time: str(backups['time']),
+      recipient,
     },
     // unset on WSL: the events agentlab's own Windows watchdog writes (agentctl's wslhost.WATCHDOG_EVENTS)
     alerts: {
@@ -1228,6 +1284,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
       git_auth: updates['git_auth'] as 'none' | 'host-agent',
+      deps: updates['deps'] as 'daily' | 'off',
+      signers_file: signersFile,
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {

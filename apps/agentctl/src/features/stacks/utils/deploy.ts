@@ -38,10 +38,14 @@ export function changedFrom(seen: string | undefined, text: string): boolean {
   return seen === undefined || seen.trim() !== sha256Hex(text);
 }
 
-// [network, bridge interface, subnet]: the edge's, Docket's, the published hub port's and one per agent.
+// [network, bridge interface, subnet]: the edge's, the hub's address over WARP, Docket's, the published hub port's and one
+// per agent.
 export function networks(cfg: Cluster): [string, string, string][] {
   return [
     [render.EDGE_NETWORK, render.EDGE_BRIDGE, render.EDGE_SUBNET],
+    ...(render.warpRoute(cfg)
+      ? [[render.HUB_WARP_NETWORK, render.HUB_WARP_BRIDGE, render.HUB_WARP_SUBNET] as [string, string, string]]
+      : []),
     [render.DOCKET_NETWORK, render.DOCKET_BRIDGE, render.DOCKET_SUBNET],
     ...(cfg.hub.publish
       ? [

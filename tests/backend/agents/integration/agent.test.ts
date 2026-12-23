@@ -7,7 +7,8 @@ import { bridge, health } from '@agentlab/core/bridge';
 import { jobs } from '@agentlab/core/jobs';
 import { connection } from '@agentlab/platform/queue';
 import { Effect, Exit, Layer, Scope } from 'effect';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { MIGRATIONS } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { Shutdown } from '#backend/src/core/stopping.ts';
 import { accountsApp, accountsLayer, queuesOf } from '#backend/src/entry/accounts.ts';
 import { AgentLinkAgentClient } from '#backend/src/features/agent-link/index.ts';
@@ -24,7 +25,7 @@ afterAll(async () => {
 // The Accounts app's services on a real Valkey, with the routes they serve and the Docket link's handlers.
 async function agent(ctx: TestCtx = testCtx()) {
   // owned by sara@example.com
-  const { db, close } = openDatabase(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+  const { db, close } = openMigrated(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
   const queues = queuesOf(connection(socket));
   const scope = Scope.makeUnsafe();
   const services = await Effect.runPromise(Layer.buildWithScope(accountsLayer(ctx, db, queues), scope));

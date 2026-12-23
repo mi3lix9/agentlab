@@ -10,11 +10,9 @@ nb=netbird
 windows="/mnt/c/Program Files/NetBird/netbird.exe"
 if ! have netbird && grep -qi microsoft /proc/version && [ -x "${windows}" ]; then nb=${windows}; fi
 if [ "${nb}" = netbird ] && ! have netbird; then
-  curl -fsSL https://pkgs.netbird.io/install.sh | sh >/tmp/netbird-install.log 2>&1 || {
-    tail -20 /tmp/netbird-install.log
-    exit 1
-  }
-  changed "installed NetBird"
+  # NetBird's signed apt repository (what its install script sets up), not the script piped to a shell
+  apt_repo netbird https://pkgs.netbird.io/debian/public.key https://pkgs.netbird.io/debian stable main
+  apt_install netbird
 fi
 # the client talks to the management service itself; the REST API is the same address plus /api when self-hosted
 server=${AGENTLAB_NETBIRD_URL%/}

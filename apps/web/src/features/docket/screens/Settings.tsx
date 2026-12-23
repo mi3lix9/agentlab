@@ -34,6 +34,7 @@ import {
 } from '@/features/docket/utils/docketSettings';
 import { useFeedback } from '@/shared/hooks/feedback';
 import { ago, plural } from '@/shared/utils/format';
+import { randomUuid } from '@/shared/utils/uuid';
 import {
   Button,
   EmptyState,
@@ -694,7 +695,7 @@ function ProjectsEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
           icon={<Icon name="plus" />}
           title="Add a project"
           render={press(() => {
-            edit([...rows, { id: '', name: '', repo: '', key: `new-${crypto.randomUUID()}` }]);
+            edit([...rows, { id: '', name: '', repo: '', key: `new-${randomUuid()}` }]);
           })}
         />
       </Group>
@@ -844,7 +845,7 @@ function StatusesEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
               icon={<Icon name="plus" />}
               title={`Add a ${TYPE_NAME[type].toLowerCase()} status`}
               render={press(() => {
-                edit(addStatus(rows, type, `new-${crypto.randomUUID()}`));
+                edit(addStatus(rows, type, `new-${randomUuid()}`));
               })}
             />
           </Group>
@@ -965,7 +966,7 @@ function LabelsEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
           icon={<Icon name="plus" />}
           title="Add a label"
           render={press(() => {
-            edit([...rows, { name: '', color: PALETTE[3]?.color ?? '', key: `new-${crypto.randomUUID()}` }]);
+            edit([...rows, { name: '', color: PALETTE[3]?.color ?? '', key: `new-${randomUuid()}` }]);
           })}
         />
       </Group>

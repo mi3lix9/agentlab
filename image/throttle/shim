@@ -53,6 +53,10 @@ is_heavy() {
         install|i|ci|add|update|up|upgrade|rebuild|build|test|t|tst|exec|x|dlx) return 0 ;;
         run|run-script) heavy_script "$(second_arg "$@")" ;;
         "") [[ "${tool}" != npm ]] ;;
+        /*)   # a script file: the folders above this one don't say what it does
+          sub=${sub#"${PWD}"/}
+          [[ "${sub}" == /* ]] && sub=${sub##*/}
+          [[ "${tool}" != npm ]] && heavy_script "${sub}" ;;
         *) [[ "${tool}" != npm ]] && heavy_script "${sub}" ;;
       esac ;;
     npx|bunx|pnpx) heavy_runner "${sub}" ;;

@@ -1,0 +1,34 @@
+#!/bin/sh
+# Prints a signed-in connector's Authorization header as JSON: connector-headers <server url>. Claude Code
+# (headersHelper) and Codex (http_headers_helper) run it when they connect and again when the server refuses the token.
+# The token is mcp-remote's, kept fresh by the Accounts app; one that ran out is renewed here through mcp-remote, which
+# lets only one renewal run at a time. Claude Code gives up on it after 10 s.
+url=${1:?usage: connector-headers <server url>}
+key=$(printf %s "${url}" | md5sum | cut -d' ' -f1)
+WAIT_S=${CONNECTOR_HEADERS_WAIT_S:-8}
+
+newest() {
+  find "${HOME}/.mcp-auth" -path "*/mcp-remote-*/${key}_tokens.json" -printf '%T@ %p\n' 2>/dev/null \
+    | sort -rn | head -n 1 | cut -d' ' -f2-
+}
+
+# the header, while the token lives at least 5 more seconds (no expires_at: it does not expire)
+header() {
+  jq -ce 'select((.expires_at // infinite) > (now + 5) * 1000) | select(.access_token)
+    | {Authorization: ("Bearer " + .access_token)}' "$1" 2>/dev/null
+}
+
+file=$(newest)
+[ -n "${file}" ] || { echo "not signed in to ${url}" >&2; exit 1; }
+header "${file}" && exit 0
+
+# it connects, and so renews, at its start; its input stays open for as long as it may take
+{ sleep "${WAIT_S}" | BROWSER=true "${HOME}/.bun/bin/mcp-remote" "${url}"; } >/dev/null 2>&1 &
+end=$(($(date +%s) + WAIT_S))
+while [ "$(date +%s)" -lt "${end}" ]; do
+  file=$(newest)
+  [ -n "${file}" ] && header "${file}" && exit 0
+  sleep 0.2
+done
+echo "the sign-in to ${url} ran out and could not be renewed" >&2
+exit 1

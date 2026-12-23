@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
-import { rmSync } from 'node:fs';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { mkdirSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { Effect } from 'effect';
+import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
 import { appFeaturesOf } from '#tests/support/accounts/layers.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
@@ -27,6 +29,17 @@ describe('the sign-ins service: the Accounts page and its buttons', () => {
     ]);
     expect(page.codeIndex.on).toBe(true);
     expect(Array.isArray(page.connectors)).toBe(true);
+  });
+
+  test('a connector button puts the connector on the keeper’s schedule or off it; another button leaves it alone', async () => {
+    const { ctx, app } = agent();
+    mkdirSync(dirname(ctx.paths.codexConfig), { recursive: true });
+    await connectors.addShared(ctx, 'axiom', connectors.CATALOG['axiom']?.url ?? '');
+    const sync = spyOn(app.signin.keeper, 'sync').mockResolvedValue(undefined);
+    await Effect.runPromise(app.signIns.act({ action: 'code-mode', on: true }));
+    expect(sync).not.toHaveBeenCalled();
+    await Effect.runPromise(app.signIns.act({ action: 'mcp-remove', p: 'axiom' }));
+    expect(sync).toHaveBeenCalledTimes(1);
   });
 
   test('a button of the page does its work, and one it does not have is an UnknownAction', async () => {

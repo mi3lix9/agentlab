@@ -49,19 +49,51 @@ export function parentOf(payload: AnySQLiteColumn): SQL<string | null> {
   return sql<string | null>`coalesce(${field(payload, 'lineage.parentThreadId')}, ${field(payload, 'parentThreadId')})`;
 }
 
+// T3's root-thread index expression, written as the index has it.
+function rootOf(payload: SQL | AnySQLiteColumn): SQL {
+  return sql`case when json_valid(${payload}) then json_extract(${payload}, '$.lineage.rootThreadId') end`;
+}
+
+// The chats `leads` started, on T3's root-thread index: a worker has its lead's root (one from before lineage has none).
+export function startedBy(payload: AnySQLiteColumn, leads: readonly string[]): SQL {
+  const root = rootOf(payload);
+  const ids = [...leads];
+  const theirs = sql`select ${rootOf(sql`l.payload_json`)} from ${Thread} as l where l.thread_id in ${ids}`;
+  const family = sql`(${root} in ${ids} or ${root} in (${theirs}) or ${root} is null)`;
+  return and(family, inArray(parentOf(payload), ids)) ?? sql`0`;
+}
+
 // A run with no end time yet, whatever its status says.
 export function isOpen(): SQL {
   return isNull(Run.completedAt);
 }
 
-// A run that has neither an end time nor a finished status.
-export function inProgress(): SQL {
-  return and(isOpen(), notInArray(Run.status, SETTLED)) ?? sql`0`;
+// isOpen() over every run, on three of T3's indexes: unfinished statuses, then finished ones with no end time (as written).
+export function openAnywhere(): SQL {
+  const unfinished = sql`select rowid from ${Run} where ${or(isNull(Run.status), notInArray(Run.status, SETTLED))}`;
+  const executed = sql`select rowid from ${Run} where status <> 'queued' and not (status = 'cancelled' and json_extract(payload_json, '$.startedAt') is null) and completed_at is null`;
+  const hidden = sql`select rowid from ${Run} where status in ('rolled_back', 'queued', 'cancelled') and status = 'cancelled' and completed_at is null`;
+  return and(sql`${Run}.rowid in (${unfinished} union all ${executed} union all ${hidden})`, isOpen()) ?? sql`0`;
 }
 
-// A run with no end time and one of the ACTIVE statuses.
+// A run with this status, found on a status index without reading the runs.
+export function hasStatus(status: string): SQL {
+  return sql`${Run}.rowid in (select rowid from ${Run} where ${eq(Run.status, status)})`;
+}
+
+// A run without a finished status, found on a status index without reading the runs.
+export function notFinished(): SQL {
+  return sql`${Run}.rowid in (select rowid from ${Run} where ${notInArray(Run.status, SETTLED)})`;
+}
+
+// A run that has neither an end time nor a finished status.
+export function inProgress(): SQL {
+  return and(notFinished(), isOpen()) ?? sql`0`;
+}
+
+// A run with no end time and one of the ACTIVE statuses (written out: T3's partial index of them takes no parameters).
 export function isActive(): SQL {
-  return and(isOpen(), inArray(Run.status, ACTIVE)) ?? sql`0`;
+  return and(isOpen(), sql`${Run.status} in (${sql.raw(ACTIVE.map((s) => `'${s}'`).join(', '))})`) ?? sql`0`;
 }
 
 // A chat started through T3's API (subagents, orchestrator workers, companion tasks), not by the owner.

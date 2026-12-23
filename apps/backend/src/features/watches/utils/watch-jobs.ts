@@ -104,13 +104,6 @@ export const end = defineJob({
   title: (d) => `End the watch on ${short(d.watchId)}`,
   options: opts,
 });
-export const signin = defineJob({
-  queue: WATCH,
-  name: 'watch-signin',
-  schema: z.object({ server: z.string().min(1) }),
-  title: (d) => `Keep the ${d.server} sign-in fresh`,
-  options: { ...opts, removeOnComplete: true },
-});
 // waits for a connector's sign-in to finish (its token file written after `since`, epoch ms), then registers it and looks
 // at its sign-in at once, so the watches held on it go on within seconds; one at a time per connector
 export const signinFollow = defineJob({
@@ -132,7 +125,6 @@ export const WATCH_DEFS: JobDef[] = [
   merge,
   end,
   investigate,
-  signin,
   signinFollow,
 ];
 const BY_NAME = new Map<string, JobDef>(WATCH_DEFS.map((def) => [def.name, def]));
@@ -174,6 +166,14 @@ export function bullJobs(queues: Record<typeof WATCH | typeof LOOK, Queue>): eng
     },
     next: async (key) => (await queue.getJobScheduler(key))?.next ?? null,
   };
+}
+
+// The sign-in checks the watches once scheduled, one per connector a watch read (`watch-signin`), are the connectors'
+// keeper's now: any left in the queue from before are taken off; how many.
+export async function retireSigninSchedulers(queue: Queue): Promise<number> {
+  const old = (await queue.getJobSchedulers()).filter((s) => s.name === 'watch-signin');
+  for (const s of old) if (s.key) await queue.removeJobScheduler(s.key);
+  return old.length;
 }
 
 // A step's checkpoint: what it did so far kept on its job, so a step picked up again after a crash follows the same chat.
@@ -263,7 +263,6 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
       handle(review, (data) => engine.review(d, data)),
       handle(merge, (data) => engine.merge(d, data)),
       handle(end, (data) => engine.end(d, data)),
-      handle(signin, (data) => engine.signin(d, data)),
       handle(signinFollow, (data) => engine.signinFollow(d, data, (ms) => idle(ms, d.stopped))),
     ],
     connection,

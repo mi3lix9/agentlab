@@ -46,6 +46,7 @@ import { foldRuns } from '@/shared/utils/fold';
 import { ago, dayMonth, plural } from '@/shared/utils/format';
 import { SECOND_MS } from '@/shared/utils/time-units';
 import { couldNot } from '@/shared/utils/jobs';
+import { randomUuid } from '@/shared/utils/uuid';
 import {
   useWide,
   useNow,
@@ -1214,7 +1215,7 @@ function useComments(act: DocketAct, card: DocketCard, d: DocketBoard) {
   const issueRef = card.identifier;
   const send = async (body: string, parent = '', later?: () => void): Promise<boolean> => {
     const c: DocketComment = {
-      id: crypto.randomUUID(),
+      id: randomUuid(),
       parent,
       body: body.trim(),
       author: { kind: 'person', email: d.me.email },

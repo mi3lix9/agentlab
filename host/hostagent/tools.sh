@@ -7,8 +7,9 @@ source "$(dirname "$0")/../install/lib.sh"
 set +e  # one failed installer must not stop the others
 fresh=""
 have supervisord || fresh=1
-# unzip: Bun's installer; nodejs: the launchers of Codex and mcp-remote; tmux: the Accounts app's sign-in flows
-apt_install curl unzip git gh nodejs tmux supervisor
+# unzip, gnupg: bun.sh (Bun's zip and the signature of its checksums); nodejs: the launchers of Codex and mcp-remote;
+# tmux: the Accounts app's sign-in flows
+apt_install curl unzip gnupg git gh nodejs tmux supervisor
 # the package's own supervisord runs nothing for us: the host agent runs its own (agentlab-host-agent.service)
 [ -n "${fresh}" ] && systemctl disable -q --now supervisor 2>/dev/null
 mkdir -p "${HOME}/logs" "${HOME}/.local/bin"
@@ -25,7 +26,8 @@ tool() {
 }
 # the installer refuses root unless told this is meant: the host agent runs as root
 tool claude .local/bin/claude 'curl -fsSL https://claude.ai/install.sh | CLAUDE_INSTALL_ALLOW_SUDO=1 bash'
-tool bun .bun/bin/bun 'curl -fsSL https://bun.sh/install | bash'
+# Bun's release zip is checked against its published SHASUMS256.txt (bun.sh); Claude's, T3's installers check their downloads themselves
+tool bun .bun/bin/bun "bash '$(dirname "${BASH_SOURCE[0]}")/bun.sh'"
 tool codex .bun/bin/codex '"${HOME}/.bun/bin/bun" add -g @openai/codex@latest'
 tool teamclaude .bun/bin/teamclaude '"${HOME}/.bun/bin/bun" add -g @karpeleslab/teamclaude@latest'
 tool mcp-remote .bun/bin/mcp-remote '"${HOME}/.bun/bin/bun" add -g mcp-remote@latest'

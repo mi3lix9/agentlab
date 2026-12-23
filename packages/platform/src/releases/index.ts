@@ -104,6 +104,8 @@ export async function pypiVersions(feeds: Feeds, name: string): Promise<Publishe
   });
 }
 
+const SHA256_DIGEST = /^sha256:[0-9a-f]{64}$/;
+
 const Releases = z.array(
   z.object({
     tag_name: z.string(),
@@ -131,7 +133,8 @@ export async function githubReleases(
     for (const r of releases) {
       const version = plain.exec(r.tag_name)?.[1];
       if (r.draft || r.prerelease || !r.published_at || !version) continue;
-      const digest = opts.asset ? r.assets.find((a) => a.name === opts.asset)?.digest : undefined;
+      const listed = opts.asset ? r.assets.find((a) => a.name === opts.asset)?.digest : undefined;
+      const digest = listed && SHA256_DIGEST.test(listed) ? listed : undefined; // it reaches a shell: only its own form
       out.push({ version, at: Date.parse(r.published_at), tag: r.tag_name, ...(digest ? { digest } : {}) });
     }
     if (releases.length < 100) break;

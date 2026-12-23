@@ -1,5 +1,6 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route, type TestInfo } from '@playwright/test';
 import {
+  asksAll,
   atRest,
   fakeKeyboard,
   group,
@@ -42,6 +43,7 @@ test('a paused agent’s card opens its paused chats, each saying who continues 
   await guard(page);
   const at = Date.now();
   const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
+  await asksAll(page);
   await page.route(/\/api\/now$/, (route) =>
     route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3_600_000 }], at } }),
   );
@@ -144,19 +146,33 @@ const SIGN_IN_STEPS: [string, { url: string; finished: boolean; ok: boolean }][]
 /** Sentry's row, whose sign-in is in the state `now.flow` holds; `show` opens its sheet, `close` ends it. */
 async function connectorSignIns(page: Page) {
   const now = { flow: SIGN_IN_STEPS[0]?.[1] ?? { url: '', finished: false, ok: false } };
-  await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
-    const res = await route.fetch();
-    const body = (await res.json()) as { connectors: unknown[] };
-    body.connectors.push({
-      key: 'sentry',
-      name: 'Sentry',
-      what: 'Errors',
-      added: true,
-      custom: false,
-      ready: now.flow.ok,
-      flow: { active: true, screen: SIGN_IN_SCREEN, ...now.flow },
-    });
-    await route.fulfill({ response: res, json: body });
+  // an active flow makes the page ask again every 2 s: a reload cancels a request still being answered
+  const inflight = new Set<Promise<void>>();
+  let reloading = false;
+  const serve = async (route: Route) => {
+    try {
+      const res = await route.fetch();
+      const body = (await res.json()) as { connectors: unknown[] };
+      body.connectors.push({
+        key: 'sentry',
+        name: 'Sentry',
+        what: 'Errors',
+        added: true,
+        custom: false,
+        ready: now.flow.ok,
+        flow: { active: !now.flow.finished, screen: SIGN_IN_SCREEN, ...now.flow },
+      });
+      await route.fulfill({ response: res, json: body });
+    } catch (error) {
+      // only our own reload may cancel an answer; any other failure is a real one
+      if (!reloading) throw error;
+    }
+  };
+  await asksAll(page);
+  await page.route(/\/api\/agents\/admin\/accounts$/, (route) => {
+    const task: Promise<void> = serve(route).finally(() => inflight.delete(task));
+    inflight.add(task);
+    return task;
   });
   await page.goto('/agents/admin/accounts');
   await settled(page);
@@ -164,13 +180,26 @@ async function connectorSignIns(page: Page) {
     .getByRole('listitem')
     .filter({ hasText: 'Sentry' });
   return {
+    // A finished one is no longer under way, so its row opens nothing: the sheet is opened under way, then it finishes.
     async show(flow: typeof now.flow) {
-      now.flow = flow;
+      now.flow = flow.finished ? (SIGN_IN_STEPS[0]?.[1] ?? flow) : flow;
+      reloading = true;
       await page.reload();
+      // answers the reload cancelled have ended by now, so a later failure is not hidden
+      await Promise.all(inflight);
+      reloading = false;
       await settled(page);
       await row.click();
-      return opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));
+      const sheet = await opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));
+      if (flow.finished) {
+        now.flow = flow;
+        await expect(row).toContainText(flow.ok ? 'Ready' : 'Signed out', { timeout: 10_000 });
+        await expect(row).not.toContainText('Signing in');
+      }
+      return sheet;
     },
+    /** Before the test ends: the page may still be asking, and an answer after the end has nowhere to go. */
+    end: () => page.unrouteAll({ behavior: 'ignoreErrors' }),
     async close(sheet: Locator) {
       await sheet
         .getByRole('button', { name: /^(Close|Cancel sign-in)$/ })
@@ -216,6 +245,7 @@ test('a connector’s sign-in sheet: waiting, the link, then only the result onc
     }
     await signIns.close(sheet);
   }
+  await signIns.end();
 });
 
 test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits @phone', async ({ page }, info) => {
@@ -236,6 +266,7 @@ test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits 
     await page.setViewportSize({ width: 390, height: 700 });
     await signIns.close(sheet);
   }
+  await signIns.end();
   expect(errors).toEqual([]);
 });
 
@@ -272,6 +303,7 @@ test('connect your computer: the command, then connected with the connector, off
   let answer: unknown = WAITING;
   await sheetAnswers(page, () => answer);
   const token = { added: true, custom: true, token: true };
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as { connectors: unknown[] };
@@ -491,6 +523,7 @@ test('onboarding: sign-in steps, Finish, then Open T3 signs this browser in (int
   await expect(group(page, '3 · GitHub · optional')).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect.poll(() => finished).toEqual(['POST']);
+  await asksAll(page);
   await page.route(/\/api\/agents\/sara\/accounts$/, async (route) => {
     const response = await route.fetch();
     const json = (await response.json()) as { onboarding: { done: boolean } };
@@ -974,6 +1007,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 }, info) => {
   const errors = await guard(page);
   // the fixture hub has no T3 to link: give each watch's chats a link
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
     const response = await route.fetch();
     const body = (await response.json()) as { watches: { link: string; checks: { link: string } }[] };
@@ -1061,6 +1095,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
+  await asksAll(page);
   await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
     route.fulfill({ json: { watches: [], connectors: [], repoHours: {}, waiting: 0 } }),
   );

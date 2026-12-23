@@ -9,7 +9,8 @@ import { NetworkHostsService } from '#agentctl/src/features/network/index.ts';
 import { BEGIN } from '#agentctl/src/features/network/utils/hostsfile.ts';
 import { SetupInitService } from '#agentctl/src/features/setup/init.service.ts';
 import type { EditResult, Group, InitResult } from '#agentctl/src/features/setup/utils/init.ts';
-import { LAUNCHER, Needs, OUT, Plan, type Failed, type TimeoutExpired } from '#agentctl/src/core/util.ts';
+import { Failed, LAUNCHER, Needs, OUT, Plan, type TimeoutExpired } from '#agentctl/src/core/util.ts';
+import { SUDO_LIMITED } from '#agentctl/src/features/privileges/index.ts';
 import { BASE, EXAMPLE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -143,6 +144,62 @@ describe('ConfigEdit', () => {
 
   test('it needs a terminal', async () => {
     expect(await failure(initWith().edit(path, { isatty: false }))).toBeInstanceOf(Needs);
+  });
+
+  describe('through sudo', () => {
+    afterEach(() => {
+      delete process.env[SUDO_LIMITED];
+    });
+
+    // `config edit` as root (sudo's own env_reset drops VISUAL and EDITOR, so the editor is nano): what the runner got
+    const editAsRoot = async (): Promise<{ ran: string[][]; error: Error | undefined }> => {
+      const fake = utilWith({ isRoot: Effect.succeed(true) });
+      const ran: string[][] = [];
+      const edited = SetupInitService.make(fake, Config.make(fake)).edit(path, {
+        editor: 'nano',
+        isatty: true,
+        runner: (cmd) =>
+          Effect.sync((): [number, string] => {
+            ran.push(cmd);
+            return [0, ''];
+          }),
+      });
+      const error = await Effect.runPromise(Effect.flip(edited).pipe(Effect.option));
+      return { ran, error: error._tag === 'Some' ? error.value : undefined };
+    };
+
+    test('a limited sudo caller gets no editor as root: they are pointed to sudoedit and apply', async () => {
+      process.env[SUDO_LIMITED] = '1';
+      const { ran, error } = await editAsRoot();
+      expect(ran).toEqual([]);
+      expect(error).toBeInstanceOf(Failed);
+      expect(error?.message).toContain(`sudoedit ${path}`);
+      expect(error?.message).toContain('sudo agentctl apply');
+    });
+
+    test('root without sudo, and a caller with full sudo (the launcher sets nothing), edit as before', async () => {
+      const { ran, error } = await editAsRoot();
+      expect(error).toBeUndefined();
+      expect(ran).toEqual([['sh', '-c', 'nano "$1"', 'editor', path]]);
+    });
+
+    test('a limited sudo caller who is not root (sudoedit runs the editor as them) is not refused', async () => {
+      process.env[SUDO_LIMITED] = '1';
+      const fake = utilWith({ isRoot: Effect.succeed(false) });
+      const ran: string[][] = [];
+      await Effect.runPromise(
+        SetupInitService.make(fake, Config.make(fake)).edit(path, {
+          editor: 'nano',
+          isatty: true,
+          runner: (cmd) =>
+            Effect.sync((): [number, string] => {
+              ran.push(cmd);
+              return [0, ''];
+            }),
+        }),
+      );
+      expect(ran.length).toBe(1);
+    });
   });
 });
 

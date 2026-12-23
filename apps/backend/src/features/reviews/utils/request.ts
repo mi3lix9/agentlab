@@ -6,7 +6,7 @@ import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import type { Origin, ReviewEntry, Source } from './shapes.ts';
-import { askers, batch, entryOfTask, going, queuedEntry, run } from './batch.ts';
+import { askers, batch, endedBatches, entryOfTask, going, queuedEntry, run } from './batch.ts';
 import { show } from './card.ts';
 import {
   describe,
@@ -17,8 +17,9 @@ import {
   type GateRequest,
   type GoingFact,
 } from './gate.ts';
-import { COMP, config, log, machine, reviewOf, save, state } from './host.ts';
+import { COMP, config, lastPublished, later, log, machine, reviewOf, save, state } from './host.ts';
 import { follow, joinBatch } from './join.ts';
+import { runningReview, stopReplaced } from './replace.ts';
 import { transition } from './lifecycle.ts';
 import { app, headOf, latest, now } from './lookup.ts';
 import { isAuthor, isPaused, resume } from './pause.ts';
@@ -83,17 +84,20 @@ async function prNow(repo: string, number: number): Promise<{ head: string; stat
   }
 }
 
-// What the PR's review is doing now, from the batch and the newest review task; `behind` when it was pushed since the
-// running one started (one more review queues behind it).
-async function goingFact(req: ReviewRequest, id: string): Promise<{ going: GoingFact; on: ReviewEntry | null }> {
+// What the PR's review is doing now, from the batch and the newest review task; `running_older` when it was pushed since
+// the running one started (`running`: that one, when the batch follows it).
+async function goingFact(
+  req: ReviewRequest,
+  id: string,
+): Promise<{ going: GoingFact; on: ReviewEntry | null; running?: ReturnType<typeof runningReview> }> {
   const on = going(id);
-  const [, t] = latest(id);
+  const [k, t] = latest(id);
   const running = t && machine.running(t) ? t : null;
   if (queuedEntry(id)) return { going: 'queued', on };
   if (running) {
     const now = await headOf(req.pr.repo, req.pr.number);
     const newer = now !== '' && now !== reviewOf(running).head;
-    return { going: newer ? 'running_older' : 'running', on };
+    return { going: newer ? 'running_older' : 'running', on, running: runningReview(k ?? '') };
   }
   return { going: req.by && on ? 'running' : 'none', on };
 }
@@ -107,6 +111,14 @@ function keyOfRequest(decision: Decision, job: string, on: ReviewEntry | null, e
   return job;
 }
 
+// A job id no entry holds: one message asking again (a stack reaching its PR) must not reuse a review's job and chat.
+function unusedJob(id: string): string {
+  const taken = new Set([batch(), ...endedBatches()].flatMap((b) => b?.prs ?? []).map((e) => e.job));
+  let free = id;
+  for (let n = 2; taken.has(free); n++) free = `${id}-${n}`;
+  return free;
+}
+
 // Ask for a review of a PR: decided by the gate, recorded, then queued, followed or turned down.
 export async function request(req: ReviewRequest): Promise<Requested> {
   const askedAt = now();
@@ -116,10 +128,10 @@ export async function request(req: ReviewRequest): Promise<Requested> {
   const by = req.by ?? null;
   const origin = req.origin ?? null;
   const item: Queued = { id, repo, number, origin };
-  const job = jobIdFor(item);
+  const job = unusedJob(jobIdFor(item));
   const asked: GateRequest = { source: req.via, by, approvedBy: req.approvedBy ?? null };
   const [earlierKey, earlier] = latest(id);
-  const rereviewOf = earlier && reviewOf(earlier).published ? earlierKey : null;
+  const [rereviewOf] = lastPublished(id);
   const base: GateFacts = {
     id,
     reviewsOn: config.reviewsOn(),
@@ -128,14 +140,22 @@ export async function request(req: ReviewRequest): Promise<Requested> {
   };
   let decision = gate(asked, base);
   let on: ReviewEntry | null = null;
+  let old: ReviewEntry | null = null; // the running review a new one replaces
   if (decision.kind !== 'refuse') {
     const facts: GateFacts = { ...base, app: await appFact(repo) };
-    const { going: fact, on: followed } = await goingFact(req, id);
+    const { going: fact, on: followed, running } = await goingFact(req, id);
     on = followed;
+    old = running?.entry ?? null;
     // what the PR is now, when nothing is going: whatever asked, a closed or merged PR is turned down here
     const pr = fact === 'none' ? await prNow(repo, number) : null;
     const reviewedAtHead = Boolean(pr && earlier && reviewOf(earlier).published === pr.head);
-    decision = gate(asked, { ...facts, going: fact, ...(pr ? { prState: pr.state } : {}), reviewedAtHead });
+    decision = gate(asked, {
+      ...facts,
+      going: fact,
+      ...(running ? { running: running.fact } : {}),
+      ...(pr ? { prState: pr.state } : {}),
+      reviewedAtHead,
+    });
     // an ask for a PR whose review runs where no batch entry follows it (its batch ended) has nothing to follow
     if (decision.kind === 'queue' && decision.mode === 'follow' && !on) {
       decision = { kind: 'refuse', why: 'already_going', text: `${id} is already being reviewed` };
@@ -179,8 +199,15 @@ export async function request(req: ReviewRequest): Promise<Requested> {
       ...(req.handover ? { handover: req.handover } : {}),
       ...(rereviewOf ? { rereview_of: rereviewOf } : {}),
     });
+    const replaces = decision.kind === 'queue' && decision.mode === 'replace' ? old : null;
+    if (replaces) {
+      replaces.replaced_by = entry.job;
+      if (replaces.by_owner) entry.by_owner = true;
+    }
     save();
     await enqueue(entry);
+    // stopped only now that the newer one is queued, so the PR is never left without a review
+    if (replaces) later(`replacing the review of ${id}`, () => stopReplaced(replaces));
   }
   return { id: job, decision, entry };
 }

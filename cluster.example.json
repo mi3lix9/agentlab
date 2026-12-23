@@ -11,6 +11,7 @@
     "mode": "cloudflare-access",
     "ingress": "cloudflared",
     "admins": ["admin@example.com"],
+    "admin_open_agents": false,
     "allow_domains": [],
     "cloudflare": {
       "team": "",
@@ -39,6 +40,8 @@
     "publish": 0,
     "t3_frontend_port": 7193,
     "t3_frontend_https_port": 0,
+    "t3_frontend_warp": false,
+    "t3_frontend_warp_legacy": false,
     "t3_frontend_version": "",
     "extra_stacks": [],
     "extra_secrets": {
@@ -50,6 +53,7 @@
   "coolify_domain": "",
   "hooks_domain": "",
   "publish_via_gate": false,
+  "access_log": false,
   "pair_domain": "",
   "short_host": "",
   "short_host_set": false,
@@ -117,6 +121,7 @@
     "total_memory": "96g",
     "host_reserve": "auto",
     "service_memory": "2g",
+    "agent_pids": 16384,
     "throttle": {
       "agent_gb": 12.0,
       "pool_gb": 96.0,
@@ -131,10 +136,17 @@
     "enabled": false,
     "runtime": "ios-27.2-24B8117-arm64"
   },
+  "t3": {
+    "connect": false
+  },
+  "gpu": {
+    "enabled": false
+  },
   "backups": {
     "enabled": true,
     "keep_days": 14,
-    "time": "03:30"
+    "time": "03:30",
+    "recipient": ""
   },
   "companions": [],
   "channels": [],
@@ -149,7 +161,9 @@
     "agent_tools_hours": 6,
     "wait_hours": 4,
     "on_busy": "defer",
-    "git_auth": "none"
+    "git_auth": "none",
+    "deps": "daily",
+    "signers_file": ""
   },
   "alerts": {
     "watchdog_log": "/mnt/c/ProgramData/agentlab/watchdog.jsonl"

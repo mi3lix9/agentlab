@@ -4,24 +4,38 @@
 // git neither tracks nor ignores, and checks out the target, writing only what differs. Where cloning can't work it
 // is a plain worktree: this only ever saves space, it never fails a command that would have worked. The git shim
 // (agent-git) sends `git worktree add` here; `git worktree remove` needs nothing special.
-import { lstatSync, readdirSync, realpathSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { rm } from '@agentlab/platform/files/fs';
+// Even a clone makes every file anew, a minute for the half million of a large node_modules. So the repository keeps a
+// copy of the main checkout's packages in a btrfs subvolume, and a worktree gets a snapshot of it at once. The copy is
+// made after the first worktree that had to clone them, and again once an install changed them (`keep`).
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { mkdir, rename, rm } from '@agentlab/platform/files/fs';
 import { writeErr } from '@agentlab/platform/io/stdio';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { ToolboxFailed } from './errors.ts';
-import { SKIP, worktreePaths, type Done, type Options } from './utils/worktree.ts';
+import { INSTALLED, KEPT, LOCKS, SKIP, worktreePaths, type Done, type Options } from './utils/worktree.ts';
 
 const defaults = (): Options => ({
   git: process.env['AGENT_REAL_GIT'] || '/usr/local/bin/git',
   clone: ['cp', '-a', '--reflink=always'],
+  subvolume: ['btrfs', '-q', 'subvolume', 'create'],
+  snapshot: ['btrfs', '-q', 'subvolume', 'snapshot'],
+  keepLater: (main) =>
+    Effect.sync(() => {
+      Bun.spawn([...process.argv.slice(0, 2), 'keep', main], {
+        stdio: ['ignore', 'ignore', 'ignore'],
+        detached: true,
+      }).unref();
+    }),
   cwd: process.cwd(),
   err: writeErr,
 });
 
 export class ToolboxWorktreeService extends Context.Service<
   ToolboxWorktreeService,
-  // `git worktree add`'s exit code, for the arguments the command was given (`add ...`)
+  // the exit code of `add <git worktree add's arguments>`, or of `keep <main checkout>`
   { readonly run: (argv: readonly string[]) => Effect.Effect<number> }
 >()('agentlab/toolbox/ToolboxWorktreeService') {
   static make(options?: Options) {
@@ -69,14 +83,82 @@ export class ToolboxWorktreeService extends Context.Service<
         );
       });
 
+    // What the installed packages of the checkout at `main` are: another value once an install changed them; undefined
+    // when it has none.
+    const packagesKey = (main: string): Effect.Effect<string | undefined> =>
+      Effect.sync(() => {
+        const packages = join(main, 'node_modules');
+        if (!statSync(packages, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+        const hash = createHash('sha256');
+        for (const path of LOCKS.map((name) => join(main, name))) {
+          if (existsSync(path)) hash.update(path).update(readFileSync(path));
+        }
+        for (const name of INSTALLED) {
+          const found = statSync(join(packages, name), { throwIfNoEntry: false });
+          hash.update(`${name} ${found?.mtimeMs ?? 'none'};`);
+        }
+        return hash.digest('hex').slice(0, 24);
+      });
+
+    const keptAt = (main: string, key: string): Effect.Effect<string, ToolboxFailed> =>
+      Effect.map(git('-C', main, 'rev-parse', '--path-format=absolute', '--git-common-dir'), (common) =>
+        join(common, KEPT, key),
+      );
+
+    // The main checkout's packages into the new worktree as a snapshot of the kept copy; false when none is kept as
+    // they are now.
+    const snapshot = (main: string, path: string): Effect.Effect<boolean, ToolboxFailed> =>
+      Effect.gen(function* snapping() {
+        const key = yield* packagesKey(main);
+        if (!key) return false;
+        const kept = yield* keptAt(main, key);
+        if (!existsSync(kept)) return false;
+        return !(yield* spawned([...opts.snapshot, kept, `${path}/node_modules`])).code;
+      });
+
+    // The copy of the main checkout's packages that later worktrees are snapshots of, made when it is not there as they
+    // are now; the older ones go. On a disk without subvolumes nothing is kept.
+    const keep = (main: string) =>
+      Effect.gen(function* keeping() {
+        const key = yield* packagesKey(main);
+        if (!key) return 0;
+        const kept = yield* keptAt(main, key);
+        const folder = dirname(kept);
+        const making = `${folder}/making`; // one at a time: whoever made this folder
+        yield* mkdir(folder, { recursive: true });
+        const since = statSync(making, { throwIfNoEntry: false })?.mtimeMs;
+        if (since !== undefined && Date.now() - since > HOUR_MS) yield* rm(making, { recursive: true, force: true });
+        if (existsSync(kept) || existsSync(making)) return 0;
+        yield* mkdir(making);
+        yield* Effect.gen(function* copying() {
+          const copy = `${making}/copy`;
+          if ((yield* spawned([...opts.subvolume, copy])).code) return;
+          if ((yield* spawned([...opts.clone, `${main}/node_modules/.`, copy])).code) return;
+          if ((yield* packagesKey(main)) !== key) return; // an install ran meanwhile
+          yield* rename(copy, kept);
+          for (const name of readdirSync(folder)) {
+            if (name !== key && name !== 'making') yield* rm(`${folder}/${name}`, { recursive: true, force: true });
+          }
+        }).pipe(Effect.ensuring(Effect.ignore(rm(making, { recursive: true, force: true }))));
+        return 0;
+      });
+
     // The main checkout's files into the new worktree (which holds only its .git link), as clones; on any failure the
     // worktree is left as git made it.
     const clone = (main: string, path: string): Effect.Effect<void, ToolboxFailed> => {
       const copied: string[] = [];
+      let slow = false; // the packages had to be cloned
       return Effect.gen(function* cloning() {
         const names = yield* Effect.sync(() => readdirSync(main).toSorted());
         for (const name of names) {
           if (SKIP.has(name)) continue;
+          if (name === 'node_modules') {
+            if (yield* snapshot(main, path)) {
+              copied.push(name);
+              continue;
+            }
+            slow = true;
+          }
           const p = yield* spawned([...opts.clone, `${main}/${name}`, `${path}/${name}`]);
           if (p.code) {
             return yield* new ToolboxFailed({
@@ -90,6 +172,7 @@ export class ToolboxWorktreeService extends Context.Service<
         yield* git('-C', path, 'read-tree', head); // what the clone holds
         yield* git('-C', path, 'update-index', '-q', '--refresh');
         yield* git('-C', path, 'clean', '-fdq'); // files the main checkout had that git neither tracks nor ignores
+        if (slow) yield* opts.keepLater(main);
       }).pipe(
         Effect.onError(() =>
           removeCopies(path, copied).pipe(Effect.andThen(Effect.ignore(git('-C', path, 'read-tree', '--empty')))),
@@ -132,6 +215,8 @@ export class ToolboxWorktreeService extends Context.Service<
 
     const run = (argv: readonly string[]) =>
       Effect.suspend(() => {
+        const main = argv[1];
+        if (argv[0] === 'keep' && main) return keep(main).pipe(Effect.orDie);
         if (argv[0] !== 'add') {
           opts.err('usage: agent-git-worktree add <git worktree add arguments>\n');
           return Effect.succeed(2);

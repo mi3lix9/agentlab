@@ -141,11 +141,14 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
               : Effect.fail(error),
           ),
         );
+        yield* client.frontendEntries(cloud);
         const tunnel = tunneled ? yield* tunnels.tunnel(cloud) : '';
         // Make before break: the new way in exists before the tunnel switches; the old way's leftovers go last.
         if (tunneled) {
-          if (priv) yield* tunnels.hostnameRoutes(cloud, tunnel);
-          else yield* tunnels.dns(cloud, tunnel);
+          if (priv) {
+            yield* tunnels.hostnameRoutes(cloud, tunnel);
+            yield* tunnels.ipRoute(cloud, tunnel);
+          } else yield* tunnels.dns(cloud, tunnel);
         }
         const cf = cfg.cloudflare;
         const found: [string, string, string][] = [
@@ -181,7 +184,10 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
         }
         if (tunneled) {
           if (priv) yield* tunnels.dropPublicDns(cloud, tunnel);
-          else yield* tunnels.dropHostnameRoutes(cloud);
+          else {
+            yield* tunnels.dropHostnameRoutes(cloud);
+            yield* tunnels.ipRoute(cloud, tunnel);
+          }
         }
         if (isAccess && isHttps && !plan.dry) yield* https.markLive(cloud, true);
         if (isAccess && !isHttps) yield* https.dropSignIn(cloud);
@@ -243,8 +249,11 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
           .pipe(Effect.catch((error) => util.warn(`Gateway rules not updated: ${error.message}`)));
         yield* Effect.gen(function* routing() {
           const tunnel = yield* tunnels.find(cloud);
-          if (tunnel) yield* tunnels.hostnameRoutes(cloud, tunnel);
-        }).pipe(Effect.catch((error) => util.warn(`hostname routes not updated: ${error.message}`)));
+          if (tunnel) {
+            yield* tunnels.hostnameRoutes(cloud, tunnel);
+            yield* tunnels.ipRoute(cloud, tunnel);
+          }
+        }).pipe(Effect.catch((error) => util.warn(`tunnel routes not updated: ${error.message}`)));
       });
 
     const identityProviders = (cfg: Cluster, fetcher?: Fetch): Effect.Effect<Json[], NetworkFailure> =>

@@ -1,6 +1,6 @@
 // The migration after the watches' columns became ms: the times a watch keeps inside its JSON (its machine's context,
 // its PR, its log, its claims', fixes' and sign-ins' contexts) become ms under the same keys, on a database as the last
-// release left it, and a second open changes nothing.
+// release left it, and a second open changes nothing. (The sign-ins' rows are in the connectors' table by the end.)
 import { afterAll, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
@@ -74,8 +74,9 @@ test('every watch keeps its times, now in ms, and nothing else changes', () => {
   ]);
   old.close();
 
+  // the sign-ins' table is the connectors' by the time the whole history has run (connector_signins)
   const counts = (db: Database) =>
-    ['watches', 'watch_claims', 'watch_hits', 'watch_signins'].map(
+    ['watches', 'watch_claims', 'watch_hits', 'connector_signins'].map(
       (t) => (db.query(`select count(*) as n from ${t}`).get() as { n: number }).n,
     );
   openDatabase(path, MIGRATIONS.accounts).close();
@@ -104,7 +105,7 @@ test('every watch keeps its times, now in ms, and nothing else changes', () => {
     verdict: 'working',
   });
   expect(json('watch_hits', 'fix_context', "id = 'w1/h'", now)).toEqual({ releasedAt: 1_800_000_000_000, why: '' });
-  expect(json('watch_signins', 'context', "server = 'errors'", now)).toEqual({ expiresAt: 1_800_003_600_000 });
+  expect(json('connector_signins', 'context', "server = 'errors'", now)).toEqual({ expiresAt: 1_800_003_600_000 });
   now.close();
 
   // opened again, nothing is converted twice (the migration is recorded as applied)

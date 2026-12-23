@@ -93,7 +93,7 @@ export class IssuesBoardReadService extends Context.Service<
 
     const counts = (board: BoardRow) =>
       Effect.gen(function* counts() {
-        const live = yield* issues.live(board.id);
+        const live = yield* issues.counted(board.id);
         const runs = yield* runsAbove.runsOf(live);
         return countsOf(yield* boards.statuses(board.id), live, runs);
       });

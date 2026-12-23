@@ -19,6 +19,7 @@ export {
   channelsFile,
   DEFAULT_DATA,
   DEFAULT_PATH,
+  filesIp,
   gateway,
   hostSocket,
   netbirdEdge,

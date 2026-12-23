@@ -58,6 +58,7 @@ export class DisplayViewerService extends Context.Service<
               display: shown,
             },
             identity: identityOf(req.headers),
+            from: headerOf(req.headers)('x-forwarded-for') ?? '',
             // the published listener's requests reach Docket's own published listener: no other one takes them as its person
             docket: options.docket.of(published),
           })),

@@ -1,14 +1,9 @@
 // A connected tool's answer read as data, with no model: the release signal's list of deploys (release.ts). Anything
 // that doesn't fit is a ReadError saying why.
+import type { Answer } from '@/features/connectors/index.ts';
 import type { Path } from './spec.ts';
 
 export class ReadError extends Error {}
-
-export interface Answer {
-  isError?: boolean | undefined;
-  content?: unknown;
-  structuredContent?: unknown;
-}
 
 export function textOf(answer: Answer): string {
   const parts = Array.isArray(answer.content) ? answer.content : [];

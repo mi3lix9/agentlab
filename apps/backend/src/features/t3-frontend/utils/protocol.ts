@@ -73,7 +73,7 @@ export function watchHeaders(identity: Identity, instance: string, challenge: st
   };
 }
 
-// The headers of a signed file: the proof covers what the desktop will serve, byte for byte.
+// The headers of a signed file: the proof covers what the desktop will serve, byte for byte, by its SHA-256.
 export function fileHeaders(
   identity: Identity,
   instance: string,
@@ -81,9 +81,9 @@ export function fileHeaders(
   url: string,
   status: number,
   type: string,
-  body: Uint8Array,
+  digest: string,
 ): Record<string, string> {
-  const proof = proofOf(challenge, instance, url, status, type, sha256Hex(body));
+  const proof = proofOf(challenge, instance, url, status, type, digest);
   return {
     [HEADER]: instance,
     [PROOF_HEADER]: signature(identity, proof),

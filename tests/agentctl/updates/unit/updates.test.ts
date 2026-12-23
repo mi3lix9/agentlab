@@ -106,9 +106,12 @@ describe('Pull', () => {
   function fakeGit(answers: Record<string, [number, string]>, heads: string[] = []) {
     const calls: string[] = [];
     const run = fakeRun((cmd): Answer => {
+      if (cmd.includes('rev-parse') && cmd.includes('--short')) {
+        calls.push('rev-parse');
+        return [0, heads.shift() ?? ''];
+      }
       const sub = cmd[3] ?? '';
       calls.push(sub);
-      if (sub === 'rev-parse' && cmd[4] === '--short') return [0, heads.shift() ?? ''];
       return answers[sub] ?? [0, ''];
     });
     return { calls, command: updatesWith({ util: { run } }).command };
@@ -120,6 +123,15 @@ describe('Pull', () => {
     const { calls, command } = fakeGit({}, ['aaa', 'bbb']);
     expect(await Effect.runPromise(pulling(command))).toEqual(['aaa', 'bbb']);
     expect(calls.at(-2)).toBe('merge');
+  });
+
+  test("the checkout's commit is read with only its own folder safe, so a caller who is not root can read it", async () => {
+    const asked: string[][] = [];
+    const { command } = updatesWith({ util: { run: fakeRun(() => [0, 'aaa\n'], asked) } });
+    expect(await Effect.runPromise(command.head)).toBe('aaa');
+    expect(asked).toEqual([
+      ['git', '-c', `safe.directory=${CHECKOUT}`, '-C', CHECKOUT, 'rev-parse', '--short', 'HEAD'],
+    ]);
   });
 
   // A clone whose origin has since committed `fixed` to render.ts, and `localChange` uncommitted in it; git runs
@@ -145,7 +157,7 @@ describe('Pull', () => {
     const host: UtilApi = utilWith();
     const run: UtilApi['run'] = (cmd, opts) =>
       host.run(
-        cmd.map((part, i) => (i === 2 && part === CHECKOUT ? clone : part)),
+        cmd.map((part) => (part === CHECKOUT ? clone : part)),
         opts,
       );
     return [updatesWith({ util: { run } }).command, clone, done];

@@ -8,6 +8,8 @@
 // run that leaves anything of its own in `git status` fails.
 // A job never fails: what went wrong in a repository is kept with it (the Sign-ins page's rows, and one count in the
 // agent's summary for the hub's Needs you), and a missing or broken program pauses every build until the setup changes.
+// A build the program aborted before publishing (the previous index keeps serving) is no failure: it is tried again after
+// DEBOUNCE_MS, and counts as one only after ABORTS_BEFORE_FAILURE in a row.
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
@@ -39,6 +41,8 @@ export const MEMORY_CEILING_MB = 6144;
 export const MEMORY_SHARE = 0.4; // of the agent's own memory limit, when that is lower
 export const WATCH_MS = 2000;
 export const OUT_OF_MEMORY = 'Ran out of memory while indexing; tries again tonight';
+export const ABORTS_BEFORE_FAILURE = 3;
+export const ABORTED = 'aborted_previous_preserved'; // the program's status for a build that changed nothing
 export const EXIT_MISSING = 127; // a program that could not be started
 export const MARK = 'AGENTLAB_CODE_INDEX_RUN'; // in the environment of every process one build starts
 // What it could write into a repository: its graph file (only with persistence, which we never ask for) and the agent
@@ -63,6 +67,9 @@ const Entry = z.preprocess(
     oom: z.union([z.number(), z.literal(true).transform(() => 2560)]).optional(),
     error: z.string().optional(), // why its last build failed: tried again once the repository changes
     version: z.string().optional(), // the program's version that failed: a new one tries every failed repository again
+    // builds in a row the program aborted before publishing (the previous index kept serving): tried again after
+    // DEBOUNCE_MS, and a failure from ABORTS_BEFORE_FAILURE on
+    aborted: z.number().optional(),
   }),
 );
 type Entry = z.infer<typeof Entry>;
@@ -202,7 +209,19 @@ export function leaked(before: ReadonlySet<string>, after: ReadonlySet<string>):
 export interface Ran {
   code: number;
   out: string; // the tail of what it printed on stderr
+  stdout?: string; // its JSON result
   oom?: boolean; // killed at its memory ceiling
+}
+
+// Whether the program said it aborted before publishing and left the previous index intact (files changed during the
+// run, or a transient discovery failure): not a failure of the repository.
+function abortedKeepingIndex(stdout: string | undefined): boolean {
+  try {
+    const result: unknown = JSON.parse(stdout ?? '');
+    return isRecord(result) && result['status'] === ABORTED;
+  } catch {
+    return false;
+  }
 }
 
 // Runs the indexer with `argv`; ends it when `cancelled` aborts.
@@ -279,6 +298,23 @@ async function build(ctx: Ctx, repo: string, cancelled: AbortSignal, runner: Run
     remember(ctx, repo, { fingerprint: now, ok: false, oom: memoryCeilingMb(), version: ver });
     return `${PROGRAM} ${ran.out}; the nightly run tries again`;
   }
+  if (ran.code !== 0 && abortedKeepingIndex(ran.stdout)) {
+    // the previous index still serves and nothing is wrong with the repository: its entry stays (with a new time, so the
+    // debounce paces the next try), and only repeated aborts count as a failure. An entry that already failed for real
+    // is not counted or hidden.
+    const count = (last?.aborted ?? 0) + 1;
+    const transient = !last || last.ok;
+    if (transient && count >= ABORTS_BEFORE_FAILURE)
+      return failed(`${PROGRAM} aborted ${count} builds in a row, the previous index is kept: ${ran.out}`);
+    remember(ctx, repo, {
+      fingerprint: '',
+      ok: false,
+      version: ver,
+      ...last,
+      ...(transient ? { aborted: count } : {}),
+    });
+    return `aborted, the previous index is kept; tries again in ${DEBOUNCE_MS / MINUTE_MS} minutes`;
+  }
   if (ran.code !== 0) return failed(`${PROGRAM} ended with ${ran.code}: ${ran.out}`);
   remember(ctx, repo, { fingerprint: now, ok: true });
   return fresh ? 'updated' : 'indexed';
@@ -301,7 +337,9 @@ export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
     const lost = last?.ok === true && !has;
     if (last && !nightly && !again && !lost) {
       if (last.oom !== undefined) continue;
-      if (p.turnEnded <= last.atMs || ctx.now() - last.atMs < DEBOUNCE_MS) continue;
+      // an aborted build is tried again after the debounce even with no new chat turn
+      const aborted = last.aborted !== undefined;
+      if ((!aborted && p.turnEnded <= last.atMs) || ctx.now() - last.atMs < DEBOUNCE_MS) continue;
     }
     const now = await fingerprint(ctx, p.repo);
     if (now === null) continue;
@@ -344,6 +382,11 @@ export interface Status {
   updated?: number; // epoch ms of the newest index, which the page shows as "updated 4 min ago"
 }
 
+// A repository whose build failed or ran out of memory; one with only aborted builds so far is still being tried.
+function notIndexedYet(entry: Entry): boolean {
+  return !entry.ok && entry.aborted === undefined;
+}
+
 // A failed repository's line: why, shortened to its first line.
 function whyNot(entry: Entry): string {
   if (entry.oom !== undefined) return OUT_OF_MEMORY;
@@ -371,7 +414,7 @@ export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status
   const why = await paused(ctx);
   if (why) return { on: true, detail: 'Indexing is paused', paused: `${capitalize(why)}. ${FIX}`, notIndexed: [] };
   const all = current(ctx).toSorted(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
-  const notIndexed = all.flatMap(([repo, s]) => (s.ok ? [] : [{ name: nameOf(repo), why: whyNot(s) }]));
+  const notIndexed = all.flatMap(([repo, s]) => (notIndexedYet(s) ? [{ name: nameOf(repo), why: whyNot(s) }] : []));
   const [job] = queue ? await queue.getActive(0, 0) : [];
   const parsed = codeIndex.schema.safeParse(job?.data);
   if (job && parsed.success) return { on: true, detail: `Indexing ${nameOf(parsed.data.repo)}`, notIndexed };
@@ -396,7 +439,7 @@ export async function health(ctx: Ctx, queue: Queue | undefined): Promise<CodeIn
   const jobs = queue ? await queue.getJobs(['active', 'waiting', 'delayed', 'prioritized']) : [];
   const states = await Promise.all(jobs.filter((j) => j.name === codeIndex.name).map((j) => j.getState()));
   const why = on(ctx) ? await paused(ctx) : '';
-  const failed = all.filter(([, s]) => !s.ok).length;
+  const failed = all.filter(([, s]) => notIndexedYet(s)).length;
   // short enough for a phone after the agent's name; paths and details are on the Sign-ins rows
   const attention = !on(ctx)
     ? null

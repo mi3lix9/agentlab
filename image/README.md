@@ -31,6 +31,19 @@ links to its bundle in the release's `bin/`. A code deploy restarts only the sup
 | `code-mode`                | 8792 (loopback) | code mode's MCP server, only while code mode is on (below)                                                                                                                                                                                                                                                                             |
 | `pool`                     | 3456 (loopback) | this agent's account pool ([TeamClaude](https://github.com/KarpelesLab/teamclaude)); started by the Accounts app once it holds an account, see below                                                                                                                                                                                   |
 | `herdr`                    |                 | terminal multiplexer                                                                                                                                                                                                                                                                                                                   |
+| `t3-connect`               |                 | keeps T3 Connect off (below): revokes the devices it had trusted and reports its state to the hub card (`agent-t3-connect`)                                                                                                                                                                                                            |
+
+T3 Connect (T3's cloud relay, which reaches an agent through a personal T3 account and skips the gate) is off. The image
+ships T3's managed policy, `t3-policy.json` as `/etc/t3code/policy.json` (root-owned, 0644, not writable by the agent
+user): `{"schemaVersion": 1, "organization": "agentlab", "limits": {"connect": false}}`, nothing else, so no other T3
+setting changes. Validate a change with `t3 policy check image/t3-policy.json` (T3 runs it too and refuses to start on a
+policy it can't read, so keep it to what the oldest T3 we run knows: `limits.connect` is there since T3 0.1.7). T3 isn't
+in the build (the entrypoint installs it), so `tests/agentctl/stacks/unit/t3-connect.test.ts` pins the file's text.
+`[t3] connect = true` in cluster.toml lets a cluster allow it: agentctl then mounts a policy that manages nothing over
+the file (`AGENTLAB_T3_CONNECT=1`), and the watch only reports. Otherwise `agent-t3-connect` revokes every device T3
+Connect had trusted (one log line with the count, no identities) and keeps `~/.config/agent/t3-connect.json`, which the
+hub's card and `agentctl doctor` warn from. The host's firewall also drops an agent's traffic to port 7844, T3 Connect's
+tunnel.
 
 Skills: `skills/companion` and `skills/watch` are installed on every start into `~/.claude/skills/` and `$CODEX_HOME/skills/` (default
 `~/.codex/skills/`), marked `.agentlab-managed`; a same-named folder without that marker is left alone.
@@ -93,6 +106,15 @@ pctx on its own unix socket (`~/.config/agent/code-mode/`, through `nc`) with al
 owner's OK. A connector that doesn't answer its handshake in 30 s is left out, named in the server's
 instructions and tried again every 5 minutes; a new connector or sign-in is picked up within 10 s. Log:
 `~/logs/code-mode.log`.
+
+Claude.ai connectors (opt-in per agent, off by default; the Sign-ins page's switch, `/api/act {action: claudeai-connectors, on}`)
+decide whether Claude Code lists the connectors of the owner's claude.ai account (Gmail, Drive, Slack, Linear and so on)
+next to the agent's own. Off sets `env.ENABLE_CLAUDEAI_MCP_SERVERS` to `"false"` in `~/.claude/settings.json`; on takes
+that value out again, and no other key of the file is touched. Each new Claude session reads the file, so no restart is
+needed. The setting is `claudeai_connectors` in `~/.config/agent/settings.json` (missing means off), and the Accounts
+app applies it at every start, so a new agent is off from its first run. A value of `ENABLE_CLAUDEAI_MCP_SERVERS` the
+owner set themselves, and a settings file that is not JSON, are left alone.
+`apps/backend/src/features/connectors/utils/claudeai.ts` owns it. Codex has no claude.ai connectors and is not touched.
 
 The code index (on in every agent; the Sign-ins page's switch, `/api/act {action: code-index, on}`, turns it off)
 adds the MCP server `codebase-memory` to Claude Code and Codex:
@@ -203,26 +225,29 @@ new TeamClaude while T3 is idle.
 
 Heavy commands (installs, builds, tests) pass through the throttle shim (`throttle/shim`, which hands the command to
 `agent-throttle-run`), which waits for the host's broker to admit them; the spool lives in
-`~/.local/state/agent-throttle/`.
+`~/.local/state/agent-throttle/`. Each finished job leaves a line in its `history.jsonl` (the newest few hundred: how
+long it waited and ran, what held it longest, whether it ran because the max wait passed), and a wait over 10 s is said
+on stderr before the command's output.
 
 ## Environment
 
-| Variable                                                                                      | Set by             | Meaning                                                                                             |
-| --------------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------- |
-| `AGENT_ID`                                                                                    | compose (required) | the agent's id                                                                                      |
-| `AGENT_OWNER`                                                                                 | compose            | the owner's email, shown on the Accounts page                                                       |
-| `AGENTLAB_DOMAIN`                                                                             | compose            | the cluster domain people reach their agent on (links, pairing)                                     |
-| `AGENTLAB_HUB_DOMAIN`                                                                         | compose            | the hub's domain (the Accounts page's `/` redirects there)                                          |
-| `AGENTLAB_ISOLATION`                                                                          | compose            | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`)                  |
-| `AGENTLAB_AUTH_MODE`                                                                          | compose            | `cloudflare-access`, `tailscale`, `netbird`, `tinyauth` or `none` (app pairing depends on it)       |
+| Variable                                                                                      | Set by             | Meaning                                                                                                            |
+| --------------------------------------------------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `AGENT_ID`                                                                                    | compose (required) | the agent's id                                                                                                     |
+| `AGENT_OWNER`                                                                                 | compose            | the owner's email, shown on the Accounts page                                                                      |
+| `AGENTLAB_DOMAIN`                                                                             | compose            | the cluster domain people reach their agent on (links, pairing)                                                    |
+| `AGENTLAB_HUB_URL`                                                                            | compose            | where people open the hub (the Accounts page's `/`, links)                                                        |
+| `AGENTLAB_ISOLATION`                                                                          | compose            | `sysbox` or `unconfined`: which Docker engine the agent gets (see `agent-dockerd`)                                 |
+| `AGENTLAB_AUTH_MODE`                                                                          | compose            | `cloudflare-access`, `tailscale`, `netbird`, `tinyauth` or `none` (app pairing depends on it)                      |
 | `AGENTLAB_SCHEME`, `AGENTLAB_AGENTS_PORT`                                                     | compose            | `https` (`http` with NetBird: plain http over the tunnel) and the port the agents' name is on, if not the scheme's |
-| `AGENTLAB_PAIR_HOST`                                                                          | compose            | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet)              |
-| `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB`                                                | compose            | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links |
-| `AGENTLAB_WAIT_NETWORK`                                                                       | compose            | Coolify only: the entrypoint waits until this is the container's only address                       |
-| `ANDROID_ENABLED`                                                                             | compose            | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK)                                |
-| `ANDROID_SYSTEM_IMAGE`                                                                        | compose            | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64`               |
-| `TZ`                                                                                          | compose            | time zone                                                                                           |
-| `DOCKER_IDLE_MINUTES`, `BROWSER_IDLE_MINUTES`, `ANDROID_IDLE_MINUTES`, `JANITOR_IDLE_MINUTES` | optional           | idle timeouts                                                                                       |
+| `AGENTLAB_PAIR_HOST`                                                                          | compose            | this agent's host for the T3 app (empty: app pairing unavailable, except on a tailnet)                             |
+| `AGENTLAB_PUBLISHED`, `AGENTLAB_PUBLISHED_HUB`                                                | compose            | one-person setups: the host ports its tools (`t3=7101,...`) and the hub are published on, for links                |
+| `AGENTLAB_WAIT_NETWORK`                                                                       | compose            | Coolify only: the entrypoint waits until this is the container's only address                                      |
+| `AGENTLAB_T3_CONNECT`                                                                         | compose            | `1` when the cluster allows T3 Connect (`[t3] connect = true`); empty: it is off                                   |
+| `ANDROID_ENABLED`                                                                             | compose            | `1` to offer the emulator (also needs `/dev/kvm` and the shared SDK)                                               |
+| `ANDROID_SYSTEM_IMAGE`                                                                        | compose            | SDK package of the phone image, default `system-images;android-35;google_apis;x86_64`                              |
+| `TZ`                                                                                          | compose            | time zone                                                                                                          |
+| `DOCKER_IDLE_MINUTES`, `BROWSER_IDLE_MINUTES`, `ANDROID_IDLE_MINUTES`, `JANITOR_IDLE_MINUTES` | optional           | idle timeouts                                                                                                      |
 
 ## Volumes and devices
 
@@ -231,6 +256,7 @@ Heavy commands (installs, builds, tests) pass through the throttle shim (`thrott
 | `/home/agent`                  | the agent's home: sign-ins, T3 chats (`~/.t3/userdata`), tools, logs, `~/.android`; `~/.config/agent/notes.md` (optional, the owner's) is added to the agent's environment notes on every start, e.g. to tell it about tools of its own |
 | `/workspace`                   | repos                                                                                                                                                                                                                                   |
 | `/home/linuxbrew`              | Homebrew                                                                                                                                                                                                                                |
+| `/etc/t3code` (read-only)      | T3's managed policy: the cluster's `<data>/rendered/t3`, over the image's own `policy.json` (T3 Connect off)                                                                                                                            |
 | `/opt/android-sdk` (read-only) | the shared Android SDK from `<data>/shared/android-sdk` (when Android is on)                                                                                                                                                            |
 | `/dev/kvm`                     | for the emulator; the agent user (uid 1000) must be able to read and write it                                                                                                                                                           |
 

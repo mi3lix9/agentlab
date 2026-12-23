@@ -15,8 +15,10 @@ import {
   field,
   isAsk,
   isOpen,
+  openAnywhere,
   parentOf,
   query,
+  startedBy,
   textOf,
   typedInT3,
   type T3,
@@ -94,7 +96,7 @@ const lastAsk = (db: T3, tid: string): Effect.Effect<string | null, T3DbError> =
     catch: dbError,
   });
 
-// The worker chats of each lead in `leads`: one scan of the chats, however many leads.
+// The worker chats of each lead in `leads`: one statement, however many leads.
 export const workersOf = (db: T3, leads: string[]): Effect.Effect<Map<string, Child[]>, T3DbError> =>
   Effect.try({
     try: () => {
@@ -106,7 +108,7 @@ export const workersOf = (db: T3, leads: string[]): Effect.Effect<Map<string, Ch
       const rows = db
         .select({ id: child.threadId, title: child.title, running, updated: child.updatedAt, parent })
         .from(child)
-        .where(leads.length === 1 ? eq(parent, leads[0] ?? '') : inArray(parent, leads))
+        .where(startedBy(child.payload, leads))
         .all();
       for (const r of rows) out.get(r.parent ?? '')?.push([r.id, r.title, r.updated, Boolean(Number(r.running))]);
       return out;
@@ -262,7 +264,7 @@ const openChatsIn = (db: T3): Effect.Effect<string[], T3DbError> =>
         .select({ thread: Run.threadId, parent: field(Thread.payload, 'lineage.parentThreadId') })
         .from(Run)
         .leftJoin(Thread, eq(Thread.threadId, Run.threadId))
-        .where(isOpen())
+        .where(openAnywhere())
         .all();
       return [...new Set(rows.flatMap((r) => [r.thread, r.parent]).filter((t): t is string => Boolean(t)))];
     },

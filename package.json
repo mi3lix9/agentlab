@@ -16,12 +16,13 @@
     "#t3-frontend/*": "./apps/t3-frontend/*",
     "#web/*": "./apps/web/*",
     "#packages/*": "./packages/*",
+    "#image/*": "./image/*",
     "#scripts/*": "./scripts/*",
     "#tests/*": "./tests/*"
   },
   "scripts": {
     "verify": "bun run typecheck && bun run typecheck:web && bun run lint && bun run lint:web && bun run format:check && bun run boundaries && bun run arch-check",
-    "typecheck": "bun check --no-script && bun check --no-script -p apps/backend && bun check --no-script -p apps/agentctl && bun check --no-script -p apps/local && bun check --no-script -p apps/t3-frontend",
+    "typecheck": "bun check --no-script && bun check --no-script -p image && bun check --no-script -p apps/backend && bun check --no-script -p apps/agentctl && bun check --no-script -p apps/local && bun check --no-script -p apps/t3-frontend",
     "typecheck:web": "cd packages/ui && bun check --no-script && cd ../../apps/web && bun check --no-script && cd ../../tests/web && bun check --no-script && cd ../ui && bun check --no-script",
     "lint": "GOMEMLIMIT=1500MiB bun --bun oxlint --disable-nested-config --type-aware --deny-warnings packages apps scripts tests",
     "lint:web": "bun --bun oxlint -c .oxlintrc.web.json --type-aware --deny-warnings packages/ui/src apps/web/src apps/web/vite.config.ts tests/web tests/ui",

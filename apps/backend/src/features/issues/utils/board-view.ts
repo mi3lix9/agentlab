@@ -4,7 +4,7 @@ import type { Counts } from '@agentlab/core/docket';
 import { RUNNING, isClosedType } from '@agentlab/core/docket-model';
 import type { StatusRow } from '@/features/boards/index.ts';
 import type { RunRow } from '@/core/utils/docket-runs.ts';
-import type { IssueRow } from './types.ts';
+import type { CountedIssue, IssueRow } from './types.ts';
 
 export const CLOSED_DAYS = 14; // a board shows the issues closed in these last days; older ones are paged
 export const CLOSED_PAGE = 50;
@@ -22,7 +22,7 @@ export function closedIds(all: { id: string; type: string }[]): Set<string> {
 }
 
 // What a board's issues count as: open, ready, working, in review and waiting on a person.
-export function countsOf(statuses: StatusRow[], live: IssueRow[], runs: Map<string, RunRow>): Counts {
+export function countsOf(statuses: StatusRow[], live: CountedIssue[], runs: Map<string, RunRow>): Counts {
   const roles = new Map(statuses.map((s) => [s.id, s]));
   const out: Counts = { open: 0, ready: 0, working: 0, review: 0, waiting: 0 };
   for (const i of live) {
@@ -32,7 +32,7 @@ export function countsOf(statuses: StatusRow[], live: IssueRow[], runs: Map<stri
     if (s?.role === 'working') out.working++;
     if (s?.role === 'review') out.review++;
     const run = runs.get(i.id);
-    if (i.start?.state === 'ask' || (run && RUNNING.includes(run.stage) && run.ask)) out.waiting++;
+    if (i.asks || (run && RUNNING.includes(run.stage) && run.ask)) out.waiting++;
   }
   return out;
 }

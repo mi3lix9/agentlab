@@ -14,7 +14,7 @@ export class RunsCurrentService extends Context.Service<
   {
     readonly runOf: (issue: IssueRow) => Effect.Effect<RunRow | undefined>;
     // runOf for many issues at once, by issue id
-    readonly runsOf: (list: IssueRow[]) => Effect.Effect<Map<string, RunRow>>;
+    readonly runsOf: (list: Pick<IssueRow, 'id' | 'board' | 'status'>[]) => Effect.Effect<Map<string, RunRow>>;
     // the line a card shows about its run, and whom it waits on (a board whose people merge by hand: a PR ready to
     // merge waits on the agent's owner, on GitHub)
     readonly waitsOn: (

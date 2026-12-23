@@ -57,11 +57,22 @@ describe('open T3 signed in, through the gate', () => {
     expect(r.cookies()).toHaveLength(1);
   });
 
-  test("an admin opening someone else's agent is switched to it but never paired", async () => {
+  test("an admin opening someone else's agent is refused by default, and nothing is minted", async () => {
     const r = await g.page('/_agentlab/t3/omar?next=/x', { user: 'admin@example.com', admin: '1', agent: 'gate' });
-    expect([r.status, r.header('location')]).toEqual([303, '/x']);
-    expect(r.cookies()).toEqual(['agentlab_view=omar; Path=/; HttpOnly; SameSite=Lax; Secure']);
+    expect([r.status, r.cookies()]).toEqual([403, []]);
     expect(g.minted).toEqual([]);
+  });
+
+  test("with auth.admin_open_agents an admin is switched to someone else's agent but never paired", async () => {
+    const open = new Harness({ adminOpen: true });
+    try {
+      const r = await open.page('/_agentlab/t3/omar?next=/x', { user: 'admin@example.com', admin: '1', agent: 'gate' });
+      expect([r.status, r.header('location')]).toEqual([303, '/x']);
+      expect(r.cookies()).toEqual(['agentlab_view=omar; Path=/; HttpOnly; SameSite=Lax; Secure']);
+      expect(open.minted).toEqual([]);
+    } finally {
+      await open.close();
+    }
   });
 
   test("someone else's agent is refused, and nothing is minted", async () => {

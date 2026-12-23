@@ -93,16 +93,21 @@ export function buildsOf(held: Record<string, Hold>, v: Versions): Record<BuildP
   >;
 }
 
-// The agent image's build arguments for those (pctx, codebase-memory-mcp and rtk-oss are pinned with their archive's checksum:
-// <version>@sha256:<hex>).
+// The agent image's build arguments for those (git, ttyd, pctx, codebase-memory-mcp and rtk-oss are pinned with their
+// archive's checksum: <version>@sha256:<hex>; an install's own git or ttyd pin from before has none until the dependency
+// upgrade adds it, and its checksum argument is empty).
 export function buildArgs(b: Record<BuildPin, string>): Record<string, string> {
+  const [git = '', gitSum = ''] = b.git.split('@sha256:');
+  const [ttyd = '', ttydSum = ''] = b.ttyd.split('@sha256:');
   const [pctx = '', pctxSum = ''] = b.pctx.split('@sha256:');
   const [cbm = '', cbmSum = ''] = b['codebase-memory-mcp'].split('@sha256:');
   const [rtk = '', rtkSum = ''] = b['rtk-oss'].split('@sha256:');
   return {
     NODE_IMAGE: b.node,
-    GIT_VERSION: b.git,
-    TTYD_VERSION: b.ttyd,
+    GIT_VERSION: git,
+    GIT_SHA256: gitSum,
+    TTYD_VERSION: ttyd,
+    TTYD_SHA256: ttydSum,
     PCTX_VERSION: pctx,
     PCTX_SHA256: pctxSum,
     CBM_VERSION: cbm,

@@ -3,6 +3,7 @@
 // never inferred from other fields.
 import { GroupView, WatchView, watchOver } from '@agentlab/core/watch';
 import { claimWaiting } from '@/features/watches/claim.machine.ts';
+import type { SigninKeeper } from '@/features/connectors/index.ts';
 import { issuesText } from '@agentlab/platform/rpc/fastify';
 import * as sheet from './batch.ts';
 import { verdictFor, watchEveryMs, type WatchDeps, type WatchJobs } from './engine.ts';
@@ -69,9 +70,12 @@ function batchView(d: store.Store, w: store.WatchRow): WatchView['batch'] {
   };
 }
 
-export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.WatchRow): Promise<WatchView> {
+export async function viewOf(
+  d: store.Store & { jobs: WatchJobs; signin: Pick<SigninKeeper, 'rows'> },
+  w: store.WatchRow,
+): Promise<WatchView> {
   const reads = new Set(w.plan.reads);
-  const signins = store.signinRows(d).filter((s) => reads.has(s.server));
+  const signins = d.signin.rows().filter((s) => reads.has(s.server));
   const checks = store.checksOf(d, w.id);
   const done = checks.filter((c) => c.state === 'done');
   const chat = checks.findLast((c) => c.thread);

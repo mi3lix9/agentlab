@@ -41,7 +41,8 @@ that never started or was lost is tried again. A secret never enters a job: the 
 
 Schedules (job schedulers in the cluster's time zone; `apply` removes the systemd timers they replaced): `janitor`
 twice a day (and at once when a disk passes 90 %), `backup` at `backups.time`,
-`update` at `updates.time` when `updates.agentlab` is `daily`, `deps-upgrade` daily. The hub lists them, runs one now,
+`update` at `updates.time` when `updates.agentlab` is `daily`, `deps-upgrade` daily unless `updates.deps` is `off`. With `updates.signers_file` set, `update` takes only a commit with an
+SSH signature by a key in that file (GPG signatures, GitHub's merge signature included, are refused). The hub lists them, runs one now,
 and retries or dismisses failed jobs through the jobs API on the same socket.
 
 `deps-upgrade` (`src/features/deps/`): every pinned npm package, Bun and the third-party pins in `versions.json` (the stacks'
@@ -51,10 +52,11 @@ pctx and rtk-oss) moved to the newest version published at least 7 days ago (Dri
 accepted overlay, and tested on this machine: when packages or Bun moved, the install (with network, a scope in
 `agentlab.slice` capped at 3 GB without swap, 30 min) and `bun run typecheck` in a sandboxed unit (no network, root as
 in CI, since the tests chown and write root-only files, but in a `/` of its own holding only the read-only system, the
-scratch copy, Bun and Valkey, with only `CAP_CHOWN`, `CAP_FOWNER` and `CAP_DAC_OVERRIDE`, a system call filter, the
-same cap, 15 min); then the tests the change can affect (the copy's own
+scratch copy, Bun and Valkey, with only `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE`, `CAP_SETUID` and `CAP_SETGID`, a
+system call filter, the same cap, 15 min); then the tests the change can affect (the copy's own
 `scripts/ci/affected.ts --deps-dirs`), one app or package per sandboxed unit (the same cap, 15 min each; a Valkey of its
-own for the queue tests). A red test runs again on the set and on the base alone before it holds anything back
+own for the queue tests, and the run's Bun package cache, filled by the installs and gone when the run ends, for the
+tests that install packages offline). The end of a failed check's output goes to the job's log, 20 lines each. A red test runs again on the set and on the base alone before it holds anything back
 (`src/features/deps/utils/attribute.ts`); red on the base too, or green again, is recorded as a flake and the set is taken. Nothing
 needs GitHub: every machine keeps itself current, and Dependabot keeps the repo current. What passes becomes
 `<data>/state/deps/overlay/` (the one before kept as `overlay.prev`) for the next `agentctl update` to deploy (rolling

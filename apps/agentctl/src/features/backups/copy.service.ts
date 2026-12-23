@@ -41,6 +41,12 @@ export interface BackupsCopy {
   queueAuth(cfg: Cluster, name: string): Effect.Effect<Auth | undefined, Failed>;
   // a snapshot of the queue `name` in its folder's dump.rdb
   snapshotQueue(cfg: Cluster, name: string, socket: string): Effect.Effect<void, Failed | TimeoutExpired>;
+  // the folder `src` as one tar streamed into `age` for `recipient`, written (0600) at `out` whole or not at all: the
+  // plaintext tar is never on disk
+  seal(src: string, out: string, recipient: string): Effect.Effect<void, Failed | TimeoutExpired>;
+  // the `members` (paths below the set's root; those the set lacks are skipped) of the encrypted set `file`, decrypted
+  // with the identity file and extracted into `dest`
+  unseal(file: string, identity: string, dest: string, members: string[]): Effect.Effect<void, Failed>;
 }
 
 export class BackupsCopyService extends Context.Service<BackupsCopyService, BackupsCopy>()(
@@ -148,6 +154,59 @@ export class BackupsCopyService extends Context.Service<BackupsCopyService, Back
         return { user: SERVICE_QUEUE_USER, password };
       });
 
+    const needAge = Effect.gen(function* checking() {
+      if (!(yield* util.which('age'))) {
+        return yield* new Failed('age is not installed (apt install age; agentctl install adds it)');
+      }
+    });
+
+    // `tar` of a message that only says a member the set lacks was not found
+    const NOT_FOUND = /^tar: .*Not found in archive$|^tar: Exiting with failure status due to previous errors$/;
+
+    const seal = (src: string, out: string, recipient: string): Effect.Effect<void, Failed | TimeoutExpired> =>
+      Effect.gen(function* sealing() {
+        yield* needAge;
+        const tmp = `${out}.tmp`;
+        const gone = Effect.sync(() => {
+          rmSync(tmp, { force: true });
+        });
+        yield* gone;
+        const script = 'set -o pipefail; umask 077; tar -C "$1" -cf - . | age -r "$2" -o "$3"';
+        yield* util.run(['bash', '-c', script, 'bash', src, recipient, tmp], { timeout: 3600 }).pipe(
+          Effect.tapError(() => gone), // no half file left behind
+          Effect.catchIf(
+            (error): error is TimeoutExpired => error instanceof TimeoutExpired,
+            () => Effect.fail(new Failed('encrypting the set hung (stopped after 1 h)')),
+          ),
+        );
+        yield* util.run(['mv', '-f', '--', tmp, out]);
+      });
+
+    const unseal = (file: string, identity: string, dest: string, members: string[]): Effect.Effect<void, Failed> =>
+      Effect.gen(function* unsealing() {
+        yield* needAge;
+        yield* Effect.sync(() => {
+          mkdirSync(dest, { recursive: true, mode: 0o700 });
+        });
+        const script = 'set -o pipefail; age -d -i "$1" "$2" | tar -x -C "$3" -f - "${@:4}"';
+        const [rc, out] = yield* util
+          .run(['bash', '-c', script, 'bash', identity, file, dest, ...members.map((m) => `./${m}`)], {
+            check: false,
+            timeout: 3600,
+          })
+          .pipe(
+            Effect.catchIf(
+              (error): error is TimeoutExpired => error instanceof TimeoutExpired,
+              () => Effect.fail(new Failed('decrypting the set hung (stopped after 1 h)')),
+            ),
+          );
+        const lines = out.split('\n').filter(Boolean);
+        if (rc && !lines.every((line) => NOT_FOUND.test(line))) {
+          const why = lines.find((line) => line.startsWith('age:')) ?? lines.at(-1) ?? `age failed (${rc})`;
+          return yield* new Failed(`could not decrypt ${file}: ${why}`);
+        }
+      });
+
     return {
       databases: (base, sub = '') => Effect.sync(() => walk(base, sub)),
       copyDb: (base, rel, dst, busyS = BUSY_S) => copyDb(base, rel, dst, busyS),
@@ -168,6 +227,8 @@ export class BackupsCopyService extends Context.Service<BackupsCopyService, Back
           folder.copyFrom('dump.rdb', dump, { uid: AGENT_UID });
         }),
       copyPrivate: privateCopy,
+      seal,
+      unseal,
       queueAuth,
       snapshotQueue: (cfg, name, socket) =>
         Effect.gen(function* snapshotting() {

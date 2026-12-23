@@ -264,10 +264,11 @@ export function planLine(plan: ReviewPlan): string {
       : plan.sized === 'fixed'
         ? 'Fixed tier'
         : `${capitalize(plan.sized)} sized it`;
+  const orchestrated = plan.mode === 'orchestrator';
   return [
     sized,
-    `${capitalize(plan.reviewer)} lead`,
-    ...(plan.advised ? [`Deep advised ${plan.advised}×`] : []),
+    `${capitalize(plan.reviewer)} lead${orchestrated ? ' (orchestrator)' : ''}`,
+    ...(plan.advised ? [`${orchestrated ? 'Top model' : 'Deep'} advised ${plan.advised}×`] : []),
     ...(plan.escalations ?? []),
   ].join(' · ');
 }

@@ -332,7 +332,8 @@ export const ReviewPlan = z.object({
   // a review stored before tiers names its models by Claude's names: each reads as its tier
   sized: z.preprocess(tierOfStored, z.enum([...TIERS, 'none', 'fixed'])), // none: no model could size it; fixed: the owner's tier
   reviewer: z.preprocess(tierOfStored, z.enum(['standard', 'deep'])),
-  advised: z.number().optional(), // questions the lead put to the deep-tier advisor
+  mode: z.literal('orchestrator').optional(), // the deep lead delegating down; absent: the ladder
+  advised: z.number().optional(), // questions the lead put to the advisor (orchestrator: the top model)
   escalations: z.array(z.string()).optional(), // each climb to deep or the top model: "lane b asked Deep: too subtle"
   lanes: z.number(),
   models: z.string(), // "lead lowest · Quick/lowest context · lanes Quick/lowest c, Standard/lowest a d · Standard/lowest verify"
@@ -544,12 +545,16 @@ export const SentMessage = z.object({
 });
 export type SentMessage = z.infer<typeof SentMessage>;
 
+// The messages a companion sent, newest first (GET /api/companions/:name/sent).
+export const SentPage = z.object({ messages: z.array(SentMessage) });
+export type SentPage = z.infer<typeof SentPage>;
+
 export const Companion = z.object({
   name: z.string(),
   app: ChatAppId.optional(), // its home app
   apps: z.array(CompanionApp),
   caseCounts: CaseCounts,
-  taskCount: z.number(), // all its tasks (`tasks` is the newest window)
+  taskCount: z.number(), // all its tasks (`tasks` is the open ones)
   display: z.string(),
   problem: z.string(),
   profile: z.string(),
@@ -559,10 +564,9 @@ export const Companion = z.object({
   since: EpochMs.nullable().optional(), // its heartbeat's start, and its last one (null before the first)
   seen: EpochMs.nullable().optional(),
   mode: z.string(),
-  tasks: z.array(Task),
-  events: z.array(Event),
-  sentThisWeek: z.array(SentMessage),
-  delivered: z.array(SentMessage).optional(),
+  tasks: z.array(Task), // working, waiting or paused, whole; the rest are pages of their own
+  events: z.array(Event), // the latest few
+  sentCount: z.number().optional(), // the messages it sent to others (SentPage lists them, with its notices to the owner)
   settings: z.array(SettingField).optional(),
   health: CompanionHealth,
   decisions: z.array(Decision).optional(), // its owner only: what waits on their yes or no

@@ -6,10 +6,10 @@ import {
   dbError,
   epochMs,
   field,
-  parentOf,
   query,
   SETTLED,
   stamp,
+  startedBy,
   typedInT3,
   type T3,
   type T3DbError,
@@ -49,7 +49,7 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
       db
         .select({ id: Thread.threadId })
         .from(Thread)
-        .where(eq(parentOf(Thread.payload), thread))
+        .where(startedBy(Thread.payload, [thread]))
         .all(),
     )).map((t) => t.id);
     const threads = [thread, ...kids];

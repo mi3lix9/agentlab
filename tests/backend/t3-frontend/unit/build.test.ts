@@ -9,10 +9,11 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { NO_BUILDS, type BuildState } from '@agentlab/core/t3-frontend';
 import { Effect, Exit } from 'effect';
 import { NOT_IN_RELEASE, T3FrontendBuildService } from '#backend/src/features/t3-frontend/index.ts';
@@ -162,6 +163,19 @@ describe('the build', () => {
     expect(await Effect.runPromise(world().frontend.wanted)).toEqual({ t3: '0.1.16', release: 'nope' });
     expect((await Effect.runPromise(world({ pin: '0.2.0' }).frontend.wanted)).t3).toBe('0.2.0');
     expect((await Effect.runPromise(world({ versions: [] }).frontend.wanted)).t3).toBe('');
+  });
+
+  test('builds the deployed release’s overlay, not that of the older release the host process started from', async () => {
+    const w = world();
+    const deployed = join(dirname(w.release), 'r2');
+    mkdirSync(join(deployed, 'apps', 't3-frontend'), { recursive: true });
+    writeFileSync(join(deployed, 'apps', 't3-frontend', 'build.ts'), '// the newer overlay');
+    const link = join(dirname(w.release), 'current');
+    symlinkSync(deployed, link);
+    const frontend = T3FrontendBuildService.make(w.fake.host, { release: w.release, currentLink: link });
+    building(w, 'ok');
+    expect(await Effect.runPromise(frontend.build(() => undefined))).toEqual({ t3: '0.1.16', release: 'r2' });
+    expect(w.fake.calls[0]?.cmd[1]).toBe(join(deployed, 'apps', 't3-frontend', 'build.ts'));
   });
 
   test('without the overlay in the release it fails saying so, and the card shows it', async () => {

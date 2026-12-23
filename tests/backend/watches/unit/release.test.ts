@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { trustOf, type Mcp, type Tool } from '#backend/src/features/watches/utils/mcp-pool.ts';
+import { trustOf, type Mcp, type Tool } from '#backend/src/features/connectors/index.ts';
 import { prLinks, prRef } from '@agentlab/core/pull-rules';
 import {
   contains,
@@ -82,8 +82,29 @@ describe('release detection', () => {
     expect((await signal({ kind: 'workflow', workflow: 'deploy.yml', branch: 'main' }))[0]?.label).toBe(
       'deploy.yml run 40',
     );
-    expect((await signal({ kind: 'github-release' })).map((d) => d.sha)).toEqual(['r']);
+    expect((await signal({ kind: 'github-release', prefix: '' })).map((d) => d.sha)).toEqual(['r']);
     expect((await signal({ kind: 'tag', prefix: 'deploy-' })).map((d) => d.sha)).toEqual(['t10', 't9']);
+  });
+
+  test('one app of several is live with its own release, wherever GitHub lists it', async () => {
+    // as GitHub answers: the server's older release first, marked latest, then the app's newer ones
+    const gh = fakeGh({
+      'releases?per_page': [
+        { tag_name: 'v3', published_at: '2027-01-15T09:00:00Z' },
+        { tag_name: 'app-v2-ios', published_at: '2027-01-15T13:43:45Z' },
+        { tag_name: 'app-v2-android', published_at: '2027-01-15T13:43:49Z' },
+      ],
+      'commits/v3': { sha: 'old' },
+      'commits/app-v2-ios': { sha: 'merge' },
+      'commits/app-v2-android': { sha: 'merge' },
+      'compare/merge...old': 'behind',
+    });
+    const seen = (prefix: string) =>
+      releaseSeen(gh, noMcp, 'acme/api', { kind: 'github-release', prefix }, 'merge', false, none);
+    const live = { kind: 'released', at: Date.parse('2027-01-15T13:43:45Z'), label: 'release app-v2-ios' };
+    expect(await seen('')).toMatchObject(live);
+    expect(await seen('app-v')).toMatchObject(live);
+    expect(await seen('v')).toMatchObject({ kind: 'waiting' });
   });
 
   test('the PR as GitHub shows it: its stages, review and checks, author, draft and head', async () => {

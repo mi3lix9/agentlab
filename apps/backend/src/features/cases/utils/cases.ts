@@ -341,7 +341,8 @@ export async function deliver(task: Task, it: Item): Promise<void> {
     it,
     'sent',
     cut ? `${cut} (the first part is in the chat; not sent again)`.slice(0, 300) : '',
-    text ? { apart: true } : {}, // the text went as messages, the files after: a failed upload lost only the files
+    // the text went as messages, the files after: a failed upload lost only the files
+    text ? { apart: true, ...(ts ? { msgs: [[there.channel, ts]], where: `to ${who(task)}` } : {}) } : {},
   );
   if (cut) await warnPartly(task, cut);
 }

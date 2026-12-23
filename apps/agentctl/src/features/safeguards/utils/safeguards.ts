@@ -22,6 +22,7 @@ export const files = {
   trimService: '/etc/systemd/system/agentlab-cache-trim.service',
   trimTimer: '/etc/systemd/system/agentlab-cache-trim.timer',
   trimLog: '/var/log/agentlab-cache-trim.log',
+  reclaim: '/sys/fs/cgroup/memory.reclaim',
   journald: '/etc/systemd/journald.conf.d/50-agentlab.conf',
   dockerDaemon: '/etc/docker/daemon.json',
   fstrimScript: '/usr/local/sbin/agentlab-fstrim',
@@ -77,7 +78,9 @@ export function script(cfg: Pick<Cluster, 'data'>): string {
     '  fi',
     '  project=$(docker inspect -f \'{{index .Config.Labels "com.docker.compose.project"}}\' "$id" 2>/dev/null)',
     '  service=$(docker inspect -f \'{{index .Config.Labels "com.docker.compose.service"}}\' "$id" 2>/dev/null)',
-    `  if [[ "$project" == ${AGENT_STACK}* && "$service" == agent && "\${streak:-0}" -lt ${AGENT_FAILED_CHECKS} ]]; then`,
+    '  # Coolify names the compose project by its uuid and keeps the stack name in coolify.resourceName',
+    '  stack=$(docker inspect -f \'{{index .Config.Labels "coolify.resourceName"}}\' "$id" 2>/dev/null)',
+    `  if [[ ("$project" == ${AGENT_STACK}* || "$stack" == ${AGENT_STACK}*) && "$service" == agent && "\${streak:-0}" -lt ${AGENT_FAILED_CHECKS} ]]; then`,
     '    echo "not restarting $name yet: an agent, unhealthy for $streak checks (last check: $reason)"',
     '    continue',
     '  fi',
@@ -142,7 +145,21 @@ export function zramSize(ram: number): string {
   return `${Math.floor(Math.min(ram / 4, ZRAM_MAX) / 2 ** 20)}M`;
 }
 
-export function zramScript(ram: number): string {
+// The memory WSL's kernel keeps free: a thirty-second of the RAM, at most 512 MiB. Every connection Windows opens into
+// WSL needs a free 512 KiB block; with the kernel's own 45 MiB a full file cache leaves none, wsl.exe times out, and the
+// Windows watchdog restarts WSL.
+export const WSL_FREE_MAX = 512 * 2 ** 20;
+
+// The reserve alone soon splits into small pieces: with these the kernel gives cache back earlier (in steps of 2% of the RAM,
+// not 0.1%) and keeps joining free pieces into large blocks in the background.
+export const WSL_WATERMARK = 200;
+export const WSL_COMPACTION = 90;
+
+export function wslFreeKb(ram: number): number {
+  return Math.floor(Math.min(ram / 32, WSL_FREE_MAX) / 1024);
+}
+
+export function zramScript(ram: number, wsl: boolean): string {
   return [
     '#!/bin/bash',
     `# agentlab: compressed RAM swap (zram, ${zramSize(ram)}) for the host, used before any disk swap. Written by`,
@@ -159,6 +176,12 @@ export function zramScript(ram: number): string {
     '  swapon -p 100 /dev/zram$n',
     'fi',
     'sysctl -q vm.swappiness=100 vm.page-cluster=0 # zram is fast: swap idle pages early, one page at a time',
+    ...(wsl
+      ? [
+          `sysctl -q vm.min_free_kbytes=${wslFreeKb(ram)} # Windows' connections into WSL each need a free 512 KiB block`,
+          `sysctl -qe vm.watermark_scale_factor=${WSL_WATERMARK} vm.compaction_proactiveness=${WSL_COMPACTION} # and keep some of that size`,
+        ]
+      : []),
     '',
   ].join('\n');
 }
@@ -182,22 +205,34 @@ export function zramService(): string {
   ].join('\n');
 }
 
-// WSL only: the Linux file cache counts as the VM's memory on Windows until it is dropped, so every 15 minutes the cache
-// above 4 GiB goes back to Windows. Each release is one line of its log, which doctor reads.
+// WSL only: the Linux file cache counts as the VM's memory on Windows until it is dropped, so every 15 minutes some
+// of the cache above 8 GiB goes back to Windows: the least used first, 3 GiB at most, since dropping it all (or squeezing it
+// below what is in use) makes every program read itself back from disk, and the agents freeze for seconds. A kernel that
+// cannot reclaim by use drops it whole. Each release is one line of its log, which doctor reads.
 export const CACHE_TRIM = 'agentlab-cache-trim';
-export const CACHE_KEEP_MB = 4096;
+export const CACHE_KEEP_MB = 8192;
+const TRIM_STEP_MB = 256;
+const TRIM_STEPS = 12;
 
 export function trimScript(): string {
   return [
     '#!/bin/bash',
-    `# agentlab: hands the file cache above ${CACHE_KEEP_MB} MB back to Windows. Written by agentctl apply; run every 15`,
+    `# agentlab: hands file cache above ${CACHE_KEEP_MB} MB back to Windows, the least used first and at most`,
+    `# ${TRIM_STEP_MB * TRIM_STEPS} MB a run (all of it on a kernel that cannot). Written by agentctl apply; run every 15`,
     `# minutes by ${CACHE_TRIM}.timer. Each release goes to ${files.trimLog} (the last 1000 are kept).`,
     `log=${files.trimLog}`,
     "cache() { free -m | awk '/^Mem:/ {print $6}'; }",
     'before=$(cache)',
     `[ "$before" -gt ${CACHE_KEEP_MB} ] || exit 0`,
-    'sync',
-    'echo 1 >/proc/sys/vm/drop_caches',
+    `reclaim() { { echo "$1 swappiness=0" >${files.reclaim}; } 2>/dev/null; } # file cache only, nothing to swap`,
+    'if reclaim 4K; then',
+    `  for _ in {1..${TRIM_STEPS}}; do`,
+    `    [ "$(cache)" -gt ${CACHE_KEEP_MB} ] && reclaim ${TRIM_STEP_MB}M || break`,
+    '  done',
+    'else',
+    '  sync',
+    '  echo 1 >/proc/sys/vm/drop_caches',
+    'fi',
     'after=$(cache)',
     'echo "$(date \'+%F %T\') cache $before MB -> $after MB: released $((before - after)) MB" >>"$log"',
     '[ "$(wc -l <"$log")" -le 2000 ] || { tail -n 1000 "$log" >"$log.new" && mv "$log.new" "$log"; }',

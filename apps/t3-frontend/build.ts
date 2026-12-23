@@ -1,13 +1,14 @@
 // Builds T3's web app with the Agentlab overlay: T3 at a tag, the overlay's files copied in, the patches applied, then
 // T3's own toolchain (pnpm, Vite+) in a pinned node image, so the host needs nothing but git and docker.
-// Usage: bun apps/t3-frontend/build.ts --tag v0.1.16 --out <dir>   (a build; prints the path and a content hash)
-//        bun apps/t3-frontend/build.ts --tag v0.1.16 --check       (only applies the patches to the tag)
+// Usage: bun apps/t3-frontend/build.ts --tag v0.1.17 --out <dir>   (a build; prints the path and a content hash)
+//        bun apps/t3-frontend/build.ts --tag v0.1.17 --check       (only applies the patches to the tag)
 // Options: --cache <dir> (default ~/.cache/agentlab/t3-frontend), --repo <url or path> (default T3's GitHub).
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
+import { parseArgs, promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 
 const HERE = import.meta.dir;
 const OVERLAY = join(HERE, 'overlay');
@@ -135,6 +136,9 @@ function buildInDocker(cache: string, work: string, tag: string): string {
     // the tag's version: without git in the image, the web app would report its manifest's
     '-e',
     `APP_VERSION=${tag.replace(/^v/, '')}`,
+    // nobody reads the source maps of this build, which are half its size
+    '-e',
+    'T3CODE_WEB_SOURCEMAP=0',
     '-e',
     `NODE_OPTIONS=--max-old-space-size=${Number.parseInt(BUILD_MEMORY, 10) * 700}`,
     '-v',
@@ -149,8 +153,30 @@ function buildInDocker(cache: string, work: string, tag: string): string {
   return dist;
 }
 
+const COMPRESSED = /\.(?:js|mjs|css|html|json|svg|wasm|webmanifest|txt)$/;
+const COMPRESS_OVER = 1024; // bytes
+const COMPRESS_AT_ONCE = 8;
+const BROTLI_QUALITY = 9; // the highest takes ten times as long for a few percent
+
+// The files as the server sends them (<file>.gz and <file>.br), made once here: the desktop reads each one at every start.
+async function compress(dir: string): Promise<void> {
+  const files = filesUnder(dir).filter((name) => COMPRESSED.test(name));
+  const one = async (name: string): Promise<void> => {
+    const path = join(dir, name);
+    const body = readFileSync(path);
+    if (body.length <= COMPRESS_OVER) return;
+    const [gz, br] = await Promise.all([
+      promisify(gzip)(body, { level: 9 }),
+      promisify(brotliCompress)(body, { params: { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY } }),
+    ]);
+    writeFileSync(`${path}.gz`, gz);
+    writeFileSync(`${path}.br`, br);
+  };
+  while (files.length) await Promise.all(files.splice(0, COMPRESS_AT_ONCE).map(one));
+}
+
 // One build at a time on the host: a lock folder with the owner's pid; a dead owner's lock is taken over.
-function withLock<T>(cache: string, body: () => T): T {
+async function withLock<T>(cache: string, body: () => Promise<T>): Promise<T> {
   const lock = join(cache, 'lock');
   mkdirSync(cache, { recursive: true });
   try {
@@ -169,13 +195,13 @@ function withLock<T>(cache: string, body: () => T): T {
   }
   writeFileSync(join(lock, 'pid'), String(process.pid));
   try {
-    return body();
+    return await body();
   } finally {
     rmSync(lock, { recursive: true, force: true });
   }
 }
 
-export function main(argv: string[]): void {
+export async function main(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -191,7 +217,7 @@ export function main(argv: string[]): void {
   const repo = values.repo;
   if (!values.check && !values.out) fail('--out <dir> is required (or --check)');
 
-  withLock(cache, () => {
+  await withLock(cache, async () => {
     if (values.check) {
       const work = checkout(cache, tag, repo);
       applyPatches(work);
@@ -208,6 +234,7 @@ export function main(argv: string[]): void {
       copyOverlay(work);
       applyPatches(work);
       const dist = buildInDocker(cache, work, tag);
+      await compress(dist);
       rmSync(built, { recursive: true, force: true });
       mkdirSync(join(cache, 'builds'), { recursive: true });
       cpSync(dist, built, { recursive: true });
@@ -223,7 +250,7 @@ export function main(argv: string[]): void {
 
 if (import.meta.main) {
   try {
-    main(process.argv.slice(2));
+    await main(process.argv.slice(2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);

@@ -4,12 +4,13 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
+import type { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { jobs, ledger, reload, save, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(async () => {
   await fresh();
-  t3Quiet();
+  spyOn(t3Quiet(), 'snapshot').mockResolvedValue({ typed: null } as t3.Snapshot); // nobody typed in T3
 });
 afterEach(() => {
   state.tasks = {};
@@ -94,6 +95,16 @@ test('unsent outbox items of the Python companion are delivered once', async () 
   expect(await outbox.migrateUnsent()).toEqual([]); // a second start: nothing again
   expect(inThread()).toHaveLength(2);
   expect(jobs.inlineRuns().map((r) => r.id)).toEqual(['deliver-C_TECH-300.1-1', 'deliver-C_TECH-300.1-4']);
+});
+
+test('with T3 not up yet at the start, a send.json waits for the first pass instead of stopping the start', async () => {
+  const b = box();
+  writeFileSync(join(b, 'send.json'), JSON.stringify([{ type: 'message', to: 'thread', text: 'Later' }]));
+  storedTasks({ 'C_TECH:300.1': pythonTask() });
+  spyOn(t3Quiet(), 'snapshot').mockRejectedValue(new Error('the agent is starting'));
+  expect(await outbox.migrateUnsent()).toEqual([]);
+  expect(existsSync(join(b, 'send.json'))).toBe(true);
+  expect(inThread()).toEqual([]);
 });
 
 test('a review.json the Python companion had moved aside is not handed over again', async () => {

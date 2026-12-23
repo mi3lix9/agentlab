@@ -47,8 +47,12 @@ export const EXPECTED: [RegExp, string][] = [
   ],
   [/\.(tasks|cases)\[\d+\]\.view: /, "each conversation's kind and phase, which the Python hub didn't have"],
   [
-    /\.companion\.[a-z]+\.(delivered|sentThisWeek)(\[\d+\])?[.:]/,
-    'Sent is the messages table, which also holds what no activity event did (reminders, the digest, notices): each message has what produced it, its exact text, files and link, where the Python hub had an activity event (kind, detail)',
+    /\.companion\.[a-z]+\.((delivered|sentThisWeek): "<missing>"|sentCount: \d+) != /,
+    'the messages sent are a page of their own (/sent); the companion page has only how many',
+  ],
+  [
+    /\.companion\.[a-z]+\.tasks: \[/,
+    'the companion page has the open tasks only, which it lists; the rest are the history (/tasks) and their own pages',
   ],
   [
     /\.(companion\.[a-z]+\.events|overview\.activity)(\[\d+\])?[.:]/,

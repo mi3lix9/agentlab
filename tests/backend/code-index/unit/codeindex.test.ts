@@ -148,13 +148,13 @@ describe('the code index switch', () => {
 
   test('the page shows the switch with its line', async () => {
     const ctx = home();
-    expect((await page(ctx, new SignIns(ctx), [])).codeIndex).toEqual({
+    expect((await page(ctx, new SignIns(ctx), [], () => 'ok')).codeIndex).toEqual({
       on: true,
       detail: 'Your T3 projects’ repositories get indexed in the background.',
       notIndexed: [],
     });
     await codeindex.turn(ctx, false);
-    expect((await page(ctx, new SignIns(ctx), [])).codeIndex.on).toBe(false);
+    expect((await page(ctx, new SignIns(ctx), [], () => 'ok')).codeIndex.on).toBe(false);
   });
 
   test('a missing program is never registered, and one left from before is removed', async () => {
@@ -166,7 +166,7 @@ describe('the code index switch', () => {
     expect(await codeindex.register(ctx, true)).toContain('is not installed');
     expect(dig(codex(ctx), 'mcp_servers', 'codebase-memory')).toBeUndefined();
     expect(ctx.sh.ran).toEqual(REMOVED);
-    const shown = (await page(ctx, new SignIns(ctx), [])).codeIndex;
+    const shown = (await page(ctx, new SignIns(ctx), [], () => 'ok')).codeIndex;
     expect(shown.detail).toBe('Indexing is paused');
     expect(shown.paused).toStartWith('The code index (codebase-memory-mcp) is not installed at ');
   });

@@ -57,10 +57,13 @@ export class UpdatesOverlayService extends Context.Service<UpdatesOverlayService
         return yield* Effect.sync(() => {
           // the commit's files as git has them, byte for byte (the lock is hashed)
           const show: Reader = (rel) => {
-            const p = Bun.spawnSync(['git', '-C', CHECKOUT, 'show', `HEAD:${rel}`], {
-              stdout: 'pipe',
-              stderr: 'ignore',
-            });
+            const p = Bun.spawnSync(
+              ['git', '-c', `safe.directory=${CHECKOUT}`, '-C', CHECKOUT, 'show', `HEAD:${rel}`],
+              {
+                stdout: 'pipe',
+                stderr: 'ignore',
+              },
+            );
             return p.success ? p.stdout.toString() : undefined;
           };
           const reader =

@@ -35,6 +35,25 @@ export type Outcome = { ok: true; verdict: Verdict } | { ok: false; check: strin
 export const key = (c: Candidate): string => `${c.kind}:${c.name}`;
 export const tail = (text: string): string => text.trim().split('\n').slice(-80).join('\n');
 
+const TAIL_LINES = 20;
+const TAIL_WIDTH = 240;
+const COLOR = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+
+// The end of a failed check's output for the job's log, without colors or blanks, each line cut short: the lines up to
+// the first failed test (Bun prints why it failed just above it, and only its name in the summary), else the last lines.
+export function outputTail(text: string): string[] {
+  const lines = text
+    .replace(COLOR, '')
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter(Boolean);
+  const failed = lines.findIndex((l) => l.startsWith('(fail) '));
+  return lines
+    .slice(0, failed === -1 ? lines.length : failed + 1)
+    .slice(-TAIL_LINES)
+    .map((l) => (l.length > TAIL_WIDTH ? `${l.slice(0, TAIL_WIDTH)}…` : l));
+}
+
 // versions.json: {images: {name: image reference}, builds: {name: version}}.
 export interface Versions {
   images: Record<string, string>;
@@ -56,6 +75,10 @@ export const SANDBOX_SCRATCH = '/run/deps-check';
 export const SANDBOX_BUN = '/run/deps-bun';
 export const SANDBOX_VALKEY = '/run/deps-valkey';
 export const SANDBOX_QUEUE = '/tmp/deps-queue.sock'; // in the unit's own /tmp
+// Bun's package cache of the run (in env.dir, gone when the run ends): the installs fill it with the network, and the
+// sandbox, which has none, installs from it (the companion template's test installs its own packages from its lock).
+export const CACHE = 'bun-cache';
+export const SANDBOX_CACHE = '/run/deps-bun-cache';
 
 // A check is a guest on the host: in the agents' pool, capped, never swapping it out, and stopped when it runs long
 // (an uncapped `bun test` once took 28 GB and froze it; tests run one app or package at a time).
@@ -87,9 +110,10 @@ const START_QUEUE =
   `--pidfile /tmp/deps-valkey.pid --daemonize yes >/dev/null && ` +
   `for _ in $(seq 50); do [ -S ${SANDBOX_QUEUE} ] && break; sleep 0.1; done; exec "$0" "$@"`;
 
-// What the tests ask of root, as CI runs them: chown and chmod files of any owner, read and write root-only ones. Each
-// is needed: without CAP_CHOWN, CAP_FOWNER or CAP_DAC_OVERRIDE a third of the folders fail.
-const SANDBOX_CAPS = 'CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE';
+// What the tests ask of root, as CI runs them: chown and chmod files of any owner, read and write root-only ones, run a
+// program as another user (setpriv --reuid). Each is needed: without CAP_CHOWN, CAP_FOWNER or CAP_DAC_OVERRIDE a third of
+// the folders fail, without CAP_SETUID and CAP_SETGID the launcher's tests of a caller who is not root.
+const SANDBOX_CAPS = 'CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_SETUID CAP_SETGID';
 
 // The only host folders a sandbox has (the rest of / is an empty folder, so nothing of the data folder, /opt, /mnt,
 // /var or /run is there): the system, read-only.
@@ -122,7 +146,7 @@ const SANDBOX_ETC = [
 
 // What else a sandbox shuts out: privileges, the kernel, other processes, devices, personalities, namespaces, system
 // calls beyond a service's, and sockets but the loopback and unix ones the tests use. (RestrictSUIDSGID stays off: the
-// file tests make setgid folders.)
+// file tests make setgid folders. @pkey: Node, which installs run for package scripts, takes a memory protection key.)
 const SANDBOX_HARDENING = [
   'NoNewPrivileges=yes',
   'ProtectKernelTunables=yes',
@@ -134,7 +158,7 @@ const SANDBOX_HARDENING = [
   'PrivateDevices=yes',
   'LockPersonality=yes',
   'RestrictNamespaces=yes',
-  'SystemCallFilter=@system-service',
+  'SystemCallFilter=@system-service @pkey',
   'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6',
 ];
 
@@ -143,7 +167,8 @@ const SANDBOX_HARDENING = [
 // Bun and Valkey, with no network, no write outside the scratch copy, only the capabilities the tests need and a
 // memory cap. Root there reads all of what it has, so the data folder, secrets, state and the Docker and systemd
 // sockets are what it must not have. `bun` (on PATH too, for the scripts that call it) and `cwd` (relative to the
-// scratch copy) as the sandbox sees them; with `valkey` (a valkey-server), a Valkey of its own for the tests that need one.
+// scratch copy) as the sandbox sees them; with `valkey` (a valkey-server), a Valkey of its own for the tests that need one,
+// with `cache` (a folder of the run's), Bun's package cache for the tests that install packages (it writes there).
 export function sandboxed(
   root: string,
   scratch: string,
@@ -151,9 +176,13 @@ export function sandboxed(
   cwd: string,
   args: readonly string[],
   valkey = '',
+  cache = '',
 ): string[] {
   const queue = valkey
     ? ['-p', `BindReadOnlyPaths=${dirname(valkey)}:${SANDBOX_VALKEY}`, '-E', `AGENTLAB_TEST_QUEUE=${SANDBOX_QUEUE}`]
+    : [];
+  const packages = cache
+    ? ['-p', `BindPaths=${cache}:${SANDBOX_CACHE}`, '-E', `BUN_INSTALL_CACHE_DIR=${SANDBOX_CACHE}`]
     : [];
   return [
     'systemd-run',
@@ -184,6 +213,7 @@ export function sandboxed(
     '-p',
     `BindReadOnlyPaths=${dirname(bun)}:${SANDBOX_BUN}`,
     ...queue,
+    ...packages,
     '-p',
     `WorkingDirectory=${join(SANDBOX_SCRATCH, cwd)}`,
     '-E',
@@ -225,8 +255,8 @@ export const PINS = 'pins.json';
 
 export const RUN = 'run.json';
 export const LOCK = 'run.lock';
-// the base, the copy under check, what passed last
-export const WORK = ['base', 'scratch', 'passing'] as const;
+// the base, the copy under check, what passed last, the packages they were installed from
+export const WORK = ['base', 'scratch', 'passing', CACHE] as const;
 // what the job left when CI decided (its git, branches' files and lease): gone once a run here starts
 export const LEFTOVERS = ['git', 'tried', 'control', 'based', 'lease.json'];
 

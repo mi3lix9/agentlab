@@ -59,8 +59,8 @@ export class SafeguardsStoragegcService extends Context.Service<SafeguardsStorag
     return {
       df: Effect.sync(() => dockerDf(sh)),
       budget: (cfg) =>
-        Effect.map(disks.stored(cfg), ([agents, at]) =>
-          measure(placesOf(publicCluster(cfg)), sh, undefined, freshStored([...agents.values()], at * 1000)),
+        Effect.map(disks.stored(cfg), ([stored, at]) =>
+          measure(placesOf(publicCluster(cfg)), sh, undefined, freshStored(stored, at * 1000)),
         ),
       measured: (cfg) => disks.budget(cfg),
       cache: (cfg, df) => Effect.sync(() => buildCache(publicCluster(cfg), df, sh)),

@@ -324,7 +324,14 @@ export function eventRow(e: {
   };
 }
 
-// A message as a line of the activity feed: its title, who it went to and what it said; a failed one says why.
+const REFUSED: [RegExp, string][] = [
+  [/channel_not_found|not_in_channel/, 'the companion isn’t in that chat'],
+  [/is_archived/, 'that chat is archived'],
+  [/rate_?limited/, 'the chat app asked it to slow down'],
+];
+const refusedWords = (why: string): string => REFUSED.find(([code]) => code.test(why))?.[1] ?? why;
+
+// A message as a line of the activity feed: its title, who it went to and what it said beyond that; a failed one says why.
 export function sentEvent(m: typeof messages.$inferSelect): EventRow {
   return {
     at: m.at,
@@ -332,7 +339,7 @@ export function sentEvent(m: typeof messages.$inferSelect): EventRow {
     title: m.title,
     task: m.task,
     to: m.to,
-    detail: (m.ok || !m.why ? m.text : `${m.why}\n${m.text}`).slice(0, 4000),
+    detail: (m.ok || !m.why ? (m.text === m.title ? '' : m.text) : refusedWords(m.why)).slice(0, 4000),
     ok: m.ok,
   };
 }

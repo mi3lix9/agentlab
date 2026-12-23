@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
 import { Effect, Exit, Scope } from 'effect';
 import { T3FrontendService, type Frontend } from '#backend/src/features/t3-frontend/index.ts';
 import * as desktop from '#tests/backend/support/t3-frontend/desktop.ts';
@@ -264,5 +265,48 @@ describe('the key', () => {
     );
     expect(Exit.isFailure(exit)).toBe(true);
     expect(JSON.stringify(exit)).toContain('bad.pem');
+  });
+});
+
+describe('a compressed file', () => {
+  const text = `console.log(${JSON.stringify('big '.repeat(2000))});`;
+  const asked = async (accept: string, path = '/assets/big.js') => {
+    const challenged = challenge();
+    const response = await fetch(origin + path, {
+      headers: { [HEADER]: challenged, 'accept-encoding': accept },
+      decompress: false,
+    });
+    return { challenged, response, wire: new Uint8Array(await response.arrayBuffer()) };
+  };
+  beforeAll(() => {
+    const path = join(root, 'builds', 'one', 'assets', 'big.js');
+    writeFileSync(path, text);
+    writeFileSync(`${path}.gz`, Bun.gzipSync(text));
+    writeFileSync(`${path}.br`, brotliCompressSync(text));
+  });
+
+  test('is sent as the asker takes it, and is the file itself once opened', async () => {
+    const plain = await asked('identity');
+    const gzip = await asked('gzip, deflate');
+    const br = await asked('gzip, deflate, br;q=1.0');
+    const encodings = [plain, gzip, br].map((a) => a.response.headers.get('content-encoding'));
+    expect(encodings).toEqual([null, 'gzip', 'br']);
+    expect(new TextDecoder().decode(plain.wire)).toBe(text);
+    expect(new TextDecoder().decode(Bun.gunzipSync(gzip.wire))).toBe(text);
+    expect(brotliDecompressSync(br.wire).toString()).toBe(text);
+    expect(gzip.wire.length).toBeLessThan(plain.wire.length / 10);
+    expect((await asked('br;q=0, gzip')).response.headers.get('content-encoding')).toBe('gzip');
+  });
+
+  test('is proved by what the desktop gets after opening it, as any file', async () => {
+    for (let i = 0; i < 2; i++) {
+      const { bytes, verified } = await signedFile('/assets/big.js'); // read, then kept
+      expect([new TextDecoder().decode(bytes), verified]).toEqual([text, true]);
+    }
+  });
+
+  test('a file without a compressed one beside it is sent as it is', async () => {
+    const { response } = await asked('gzip, br', '/assets/app.js');
+    expect(response.headers.get('content-encoding')).toBeNull();
   });
 });

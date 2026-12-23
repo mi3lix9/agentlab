@@ -73,13 +73,16 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
         Effect.mapError((error) => new BuildFailed({ why: `the build record: ${whyOf(error)}` })),
       );
 
-    const releaseName = (): string => {
+    // The deployed release, whose overlay is built: a long-running host process started from an older one (a deploy that
+    // changed no container restarts none) would otherwise build that one's patches under the current one's name.
+    const releaseDir = (): string => {
       try {
-        return basename(realpathSync(options.currentLink ?? CURRENT_RELEASE));
+        return realpathSync(options.currentLink ?? CURRENT_RELEASE);
       } catch {
-        return basename(release); // not run from a deployed release
+        return release; // not run from a deployed release
       }
     };
+    const releaseName = (): string => basename(releaseDir());
     // what T3 says it is, in an agent's userdata (server-runtime.json)
     const t3Of = (home: string): string => {
       try {
@@ -166,7 +169,8 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
           writeState({ ...before, building: null, failed: { ...key, at: Date.now(), why } }).pipe(
             Effect.andThen(Effect.fail(new BuildFailed({ why }))),
           );
-        const script = join(release, ...OVERLAY);
+        const from = releaseDir();
+        const script = join(from, ...OVERLAY);
         if (!existsSync(script)) {
           yield* writeState({ ...before, building: null, failed: { ...key, at: Date.now(), why: NOT_IN_RELEASE } });
           return yield* new OverlayMissing();
@@ -183,7 +187,7 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
             const args = [script, '--tag', tagOf(key.t3), '--out', partial, '--cache', cacheOf(data)];
             return host.run([process.execPath, ...args], {
               timeoutMs: BUILD_MS,
-              cwd: release,
+              cwd: from,
               onLine: (line) => {
                 step(line.slice(0, 200));
               },

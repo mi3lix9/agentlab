@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { guard, menuItem, settled, shots, toast } from '#tests/web/support/e2e.ts';
+import { asksAll, guard, menuItem, settled, shots, toast } from '#tests/web/support/e2e.ts';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -34,6 +34,7 @@ async function snoozes(page: Page) {
 
 /** The overview as the hub sends it, without its PR watches' asks (agents.spec has those), changed by `edit`. */
 async function overviewWith(page: Page, edit: (d: Record<string, unknown>) => void) {
+  await asksAll(page);
   await page.route(/\/api\/overview$/, async (route) => {
     const res = await route.fetch();
     const d = (await res.json()) as Record<string, unknown>;

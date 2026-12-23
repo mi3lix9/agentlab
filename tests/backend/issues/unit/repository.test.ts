@@ -141,6 +141,11 @@ describe('an issue', () => {
         yield* repo.insert(row('b', { number: 2, status: 's2' }), []);
         yield* repo.insert(row('c', { number: 3, archived: true }), []);
         expect((yield* repo.live('b1')).map((i) => i.id).sort()).toEqual(['a', 'b']);
+        const counted = (yield* repo.counted('b1')).sort((x, y) => x.id.localeCompare(y.id));
+        expect(counted).toEqual([
+          { id: 'a', board: 'b1', status: 's1', asks: false },
+          { id: 'b', board: 'b1', status: 's2', asks: false },
+        ]);
         expect((yield* repo.liveIn('b1', ['s2'])).map((i) => i.id)).toEqual(['b']);
         expect(yield* repo.ofBoard('b1')).toHaveLength(3);
         expect((yield* repo.archived('b1')).map((i) => i.id)).toEqual(['c']);

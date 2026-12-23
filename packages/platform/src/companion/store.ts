@@ -171,6 +171,7 @@ export interface SentMessage {
   why?: string | undefined;
 }
 
+const PRUNE_BATCH = 5_000; // rows one DELETE of `prune` removes
 export const MESSAGE_TEXT_MAX = 20_000; // a message is kept whole up to here (the activity feed's detail keeps 4,000)
 
 export interface StoreOptions {
@@ -293,6 +294,46 @@ export class CompanionStore {
         catch: failure('message', this.dir),
       }),
     );
+  }
+
+  // Deletes the events and messages older than `beforeMs`, except those of a task still running (working, waiting or
+  // paused), which its page and its thread read; returns how many rows went. In batches, so a first run over years of rows
+  // holds no long write lock.
+  prune(beforeMs: number): number {
+    const live = "select id from tasks where status in ('working', 'waiting', 'paused')";
+    let removed = 0;
+    for (const table of ['events', 'messages']) {
+      for (;;) {
+        const gone = edge.sync(
+          Effect.try({
+            try: () =>
+              this.client
+                .query(
+                  `delete from ${table} where id in (select id from ${table} where at_ms < ?1 and (task is null or task not in (${live})) limit ${PRUNE_BATCH})`,
+                )
+                .run(beforeMs).changes,
+            catch: failure('prune', this.dir),
+          }),
+        );
+        removed += gone;
+        if (gone < PRUNE_BATCH) break;
+      }
+    }
+    return removed;
+  }
+
+  // The outbox folders of the tasks and reviews still running (working, waiting or paused).
+  runningOutboxes(): Set<string> {
+    const rows = edge.sync(
+      Effect.try({
+        try: () =>
+          this.client
+            .query("select outbox from tasks where outbox <> '' and status in ('working', 'waiting', 'paused')")
+            .all() as { outbox: string }[],
+        catch: failure('prune', this.dir),
+      }),
+    );
+    return new Set(rows.map((r) => r.outbox));
   }
 
   // Where the latest messages of a source (with this title, when given) that went out since `sinceMs` are (newest first): a

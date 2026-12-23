@@ -9,6 +9,7 @@ hub_domain = "agents-hub.example.com" # the hub: everyone sees their own agents,
 coolify_domain = "" # optional, e.g. "agents-coolify.example.com" (admins)
 hooks_domain = "" # optional, e.g. "agents-hooks.example.com": where GitHub and Linear webhooks and agentlab-local's relay arrive; "" keeps them off
 publish_via_gate = false # true: the published port's requests pass the gate too
+access_log = false # true: the edge (Traefik) writes an access log (no cookies or auth headers) to <data>/logs/edge/access.log
 pair_domain = "" # e.g. "{id}-t3.example.com": where the T3 apps connect (Cloudflare public, or
 # private with https)
 short_host = "" # tailnet only: the short name links use in place of a MagicDNS domain (e.g.
@@ -24,7 +25,9 @@ wsl_autostart = true # on WSL: Windows tasks start the distro at boot, again whe
 [auth]
 mode = "cloudflare-access" # "cloudflare-access", "tailscale", "netbird", "tinyauth" or "none" (local testing only)
 ingress = "" # "" = the mode's default: cloudflared / tailscale / netbird / public (tinyauth) / loopback
-admins = ["admin@example.com"] # can open every agent and the hub
+admins = ["admin@example.com"] # see every agent's status and open the hub; open their own agents only
+admin_open_agents = false # true: admins may also open (terminal, files, chats) agents they don't own;
+# each open is written to the audit log (<data>/audit/*/admin-access.jsonl)
 allow_domains = [] # optional, e.g. ["example.com"]: anyone with an email there may sign in (Cloudflare
 # Access / tinyauth); only agent owners get an agent, admins only from `admins`
 hub_port = 8443 # tailscale and netbird modes: the hub's port on the machine's one name
@@ -80,6 +83,7 @@ person_size = "80G" # per-person: each owner's disk (all their agents share it);
 total_memory = "96g" # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
 # host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
 service_memory = "2g" # each agentlab service container's own ceiling (hub, gate, edge, Docket, companions, queues...): a guard against a runaway, never a reservation
+agent_pids = 16384 # each agent container's cap on processes and threads together, so a fork bomb stops there (0: no cap of ours)
 throttle_io_psi_max = 25 # heavy jobs wait while disk pressure is above this (%)
 
 [[agents]]
@@ -91,7 +95,7 @@ id = "sara"
 owner = "sara@example.com"
 memory = "16g" # optional overrides: memory, cpus, hostname, image
 # color = "teal"                   # the hub's colour for this agent: green, pink, violet, amber, sky, red, teal or indigo
-# gpu = true                       # the host's NVIDIA GPU (device nodes and driver libraries); apply again after a driver upgrade
+# gpu = true                       # this host's NVIDIA GPU for the agent's own programs (CUDA, NVENC); on Linux apply again after a driver upgrade
 
 [[agents]]
 id = "sara-mobile" # one person can own several agents; they pick on the menu
@@ -132,6 +136,10 @@ owner = "sara@example.com"
 #                                  # ports, setting it has agentctl run `tailscale serve` (tailnet only) for it and for the
 #                                  # hub's hub_port, which the desktop's page needs. Give the app the address the hub's
 #                                  # System page shows (View > Use Custom Frontend...)
+# t3_frontend_warp = true          # Cloudflare's private network with [auth.cloudflare] https = true: serve it (and the hub, for its
+#                                  # frames) to the desktop on two private addresses over the Cloudflare One client, plain http on
+#                                  # port 80 (http://10.207.0.2 is the address the System page shows). `agentctl cloudflare setup`
+#                                  # adds their routes and Access destinations. Off unless set.
 # t3_frontend_version = "0.1.16"   # build it for this T3 version (default: the newest one an agent runs)
 # extra_stacks = ["media"]         # other stacks on this host the hub should show (status, restart, logs): Compose
 #                                  # project names, or Coolify project names (all of that project's services)
@@ -153,10 +161,14 @@ system_image = "system-images;android-35;google_apis;x86_64"
 enabled = false # iOS Simulator per agent (x86sim; about 35 GB, needs an Xcode.xip: `agentctl ios install`); uses an NVIDIA, Intel or AMD GPU when there is one, else the CPU
 runtime = "ios-27.2-24B8117-arm64" # its folder under <data>/shared/ios/runtimes
 
+[gpu]
+enabled = false # true: agents' Chrome draws on this PC's graphics card (WSL 2 only), so maps and other WebGL pages don't run on the CPU
+
 [backups]
 enabled = true # nightly backups of chats and companion data; `agentctl backup run` works either way
 keep_days = 14
 time = "03:30"
+recipient = "" # an age public key (age1...): each night's set is encrypted to it, so the private key never needs to be on this host; "" = not encrypted
 
 [alerts]
 watchdog_log = "" # the freeze watchdog's events (JSON lines) whose restarts admins get pushed; on WSL agentlab's own by default
@@ -171,6 +183,10 @@ on_busy = "defer" # still busy then: "defer" (next run) or "resume" (restart it,
 git_auth = "none" # "host-agent": a private GitHub checkout (a fork) is fetched with the host agent's own GitHub sign-in,
 # so the machine keeps no deploy key or token of its own; needs [host_agent] on and signed in to GitHub (an admin does
 # that on the hub: Agents → host → Sign-ins) with read access to the repo
+deps = "daily" # "off": no new dependency upgrades are tried (the daily `deps-upgrade` job; see Staying up to date)
+signers_file = "" # an allowed-signers file (absolute path): `agentctl update` takes only a commit with an SSH signature
+# by one of its keys (git verify-commit) and refuses any other, GPG signatures and GitHub's merge button included
+# (it signs with GitHub's GPG key: merge locally with an SSH-signed commit); "" = any commit
 
 [cloudflare] # only the API token is needed (agentctl secret set cloudflare-api); its five
 # permissions are listed in skills/agentlab/references/access.md
@@ -192,6 +208,11 @@ project = "agentlab"
 # name = "helper"
 # display_name = "Helper"           # what the bot calls itself in its chat app
 # agent = "admin"
+
+[t3]
+# true: agents may use T3 Connect (T3's cloud relay). Off by default: it reaches an agent through a personal T3 account,
+# skipping the gate (your sign-in, WARP posture, per-person rules, revocation and the audit log). Takes effect at the next apply.
+connect = false
 
 [companion_policy] # each agent creates and controls its own companions
 self_service = true

@@ -16,7 +16,8 @@ import type { Stage } from '@agentlab/core/docket-model';
 import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
 import { dispatch, savedAt } from '#tests/support/accounts/world.ts';
 import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#tests/support/accounts/layers.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { MIGRATIONS } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
@@ -47,7 +48,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp, pausedUntil?: number) {
   companionKeys(ctx, { leafy: 's3cret', sage: 'sage-key' });
   if (mcp) ctx.env.t3Mcp = mcp.url;
   t3Sessions(ctx.sh);
-  const { db, close } = openDatabase(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+  const { db, close } = openMigrated(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
   stops.push(close);
   const added: unknown[] = [];
   const agentQueue = {

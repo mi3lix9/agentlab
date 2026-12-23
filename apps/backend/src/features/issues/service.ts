@@ -34,7 +34,16 @@ import { keyOf, splitKey } from './utils/history.ts';
 import { identifier } from './utils/identifier.ts';
 import type { IssueLink, Push } from './utils/linear.ts';
 import { INVERSE, liveRelation } from './utils/relations.ts';
-import type { ArchivedView, IssueRow, IssueValues, LinkRow, LinkView, RefView, RelationView } from './utils/types.ts';
+import type {
+  ArchivedView,
+  CountedIssue,
+  IssueRow,
+  IssueValues,
+  LinkRow,
+  LinkView,
+  RefView,
+  RelationView,
+} from './utils/types.ts';
 
 type Brief = ReturnType<typeof briefOf>;
 
@@ -53,6 +62,8 @@ export class IssuesService extends Context.Service<
     readonly byPart: (part: string) => Effect.Effect<IssueRow | undefined>;
     // the board's issues that are not archived, in the order they were made; those in these statuses
     readonly live: (board: string) => Effect.Effect<IssueRow[]>;
+    // the live ones as the board list counts them
+    readonly counted: (board: string) => Effect.Effect<CountedIssue[]>;
     readonly liveIn: (board: string, statuses: string[]) => Effect.Effect<IssueRow[]>;
     // all the board's issues, archived or not, in the order they were made
     readonly inBoard: (board: string) => Effect.Effect<IssueRow[]>;
@@ -290,6 +301,7 @@ export class IssuesService extends Context.Service<
       ofLinear: repo.ofLinear,
       byPart: repo.byPart,
       live: repo.live,
+      counted: repo.counted,
       inBoard: repo.inBoard,
       liveIn: repo.liveIn,
       ofBoard: repo.ofBoard,

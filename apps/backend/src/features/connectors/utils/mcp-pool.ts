@@ -1,17 +1,24 @@
 // The agent's connectors reached from code, with no model: their tools' marks (which a check chat may call: engine.ts
 // gate), a release signal's deploy list, and their sign-ins. Each through the same mcp-remote and sign-in files Claude
 // Code and Codex use (code mode's spec), so mcp-remote renews an OAuth token before it expires under its own lease,
-// shared with every chat's copy. One process per connector while the watches use it, closed when idle. A sign-in
-// mcp-remote can't renew shows as it asking for a browser sign-in on stderr: that is an AuthError, never a hang.
+// shared with every chat's copy. One process per connector while the watches or the sign-in keeper use it, closed when
+// idle. A sign-in mcp-remote can't renew shows as it asking for a browser sign-in on stderr: that is an AuthError, never
+// a hang.
 import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { Stream } from 'node:stream';
-import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/core/agent-ctx.ts';
-import type { Answer } from './read.ts';
 import { errorText } from '@agentlab/platform/utils/text';
+import { load, signedIn } from './connectors.ts';
+
+// What a tool answered.
+export interface Answer {
+  isError?: boolean | undefined;
+  content?: unknown;
+  structuredContent?: unknown;
+}
 
 export interface Spec {
   command: string[];
@@ -78,7 +85,8 @@ export class McpError extends Error {
 }
 
 export interface Mcp {
-  tools(server: string): Promise<Tool[]>;
+  // `keepMs`: the process stays open at least that long after the call, even when idle (a short-lived token's renewals)
+  tools(server: string, keepMs?: number): Promise<Tool[]>;
   call(server: string, tool: string, args: Record<string, unknown>): Promise<Answer>;
   close(): Promise<void>;
 }
@@ -88,10 +96,10 @@ const AUTH_HEADER = 'WATCH_AUTH'; // a token connector's Authorization header, h
 
 // How to reach a connector: an OAuth one only when signed in, a token one with its header; undefined when it isn't one.
 export function specOf(ctx: Ctx, server: string): Spec | 'not_signed_in' | undefined {
-  const s = connectors.load(ctx)[server];
+  const s = load(ctx)[server];
   if (!s) return undefined;
   if (s.shared) {
-    if (!connectors.signedIn(ctx, server)) return 'not_signed_in';
+    if (!signedIn(ctx, server)) return 'not_signed_in';
     return { command: [ctx.paths.mcpRemote, s.url], env: { BROWSER: 'true' } };
   }
   if (s.header) {
@@ -109,6 +117,7 @@ interface Open {
   client: Client;
   stderr: string[];
   used: number;
+  keepUntil: number; // epoch ms: not closed as idle before then
   tools?: Tool[];
 }
 
@@ -150,7 +159,7 @@ export class McpPool implements Mcp {
       if (stderr.length > 40) stderr.shift();
     });
     const client = new Client({ name: 'agentlab-watch', version: '1' });
-    const opened: Open = { client, stderr, used: Date.now() };
+    const opened: Open = { client, stderr, used: Date.now(), keepUntil: 0 };
     client.onclose = () => {
       this.open.delete(server);
     };
@@ -176,9 +185,10 @@ export class McpPool implements Mcp {
     return got;
   }
 
-  async tools(server: string): Promise<Tool[]> {
+  async tools(server: string, keepMs = 0): Promise<Tool[]> {
     const o = await this.get(server);
     o.used = Date.now();
+    o.keepUntil = Math.max(o.keepUntil, o.used + keepMs);
     const tools: Tool[] = [];
     try {
       let cursor: string | undefined;
@@ -217,7 +227,7 @@ export class McpPool implements Mcp {
     this.stopTicks ??= this.ticks(() => {
       for (const [server, got] of this.open) {
         void got
-          .then((o) => (Date.now() - o.used > TIMES.idleMs ? this.drop(server) : undefined))
+          .then((o) => (Date.now() - o.used > TIMES.idleMs && Date.now() > o.keepUntil ? this.drop(server) : undefined))
           .catch(() => undefined);
       }
     }, TIMES.idleMs);

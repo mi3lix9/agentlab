@@ -6,6 +6,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Browser } from '@/core/browser.ts';
+import { forwardedScheme } from '@/core/utils/forwarded.ts';
 import { Runner } from '@/core/runner.ts';
 import { publicUrl } from '@/features/agent-settings/index.ts';
 
@@ -37,8 +38,8 @@ export class AgentsPagesController extends Context.Service<
           run(
             Effect.sync(() => {
               const host = req.headers['x-forwarded-host'] ?? req.headers.host ?? '';
-              const proto = req.headers['x-forwarded-proto'] ?? 'https';
-              const hub = publicUrl(ctx.env, 'hub', String(host), String(proto));
+              const proto = forwardedScheme(req.headers['x-forwarded-proto']) || 'https';
+              const hub = publicUrl(ctx.env, 'hub', String(host), proto);
               if (!hub) return reply.code(404).type('text/plain').send('open this page from the hub');
               return reply.redirect(`${hub}/agents/${ctx.env.agentId}/accounts`, 302);
             }),
@@ -48,7 +49,7 @@ export class AgentsPagesController extends Context.Service<
           run(
             Effect.gen(function* browserPage() {
               const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '');
-              const proto = String(req.headers['x-forwarded-proto'] ?? 'https');
+              const proto = forwardedScheme(req.headers['x-forwarded-proto']) || 'https';
               const view = (yield* browser.up()) ? publicUrl(ctx.env, 'browser', host, proto) : '';
               if (!view) return reply.code(503).type('text/html; charset=utf-8').send(NO_BROWSER);
               const ws = `${new URL(view).pathname.replace(/^\/+|\/+$/g, '')}/websockify`.replace(/^\/+/, ''); // under the edge's prefix

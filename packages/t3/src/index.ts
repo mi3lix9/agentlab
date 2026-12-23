@@ -8,4 +8,4 @@ export * from './errors.ts';
 export { checksRoot } from './db/index.ts';
 export { type Model } from './models.ts';
 export { chooseTiers, resetTiers } from './tiers.ts';
-export { serverStarted } from './runtime.ts';
+export { environmentId, serverStarted } from './runtime.ts';

@@ -9,8 +9,12 @@ import {
   useNavigationType,
   useParams,
 } from 'react-router';
+import { Agent, Agents } from '@/features/agents';
+import { Companion, Companions } from '@/features/companions';
+import { Board as Docket } from '@/features/docket';
+import { NeedsYou } from '@/features/inbox';
 import { useDecisions } from '@/shared/api/actions';
-import { useNav, useOverview } from '@/shared/api/queries';
+import { useNav, useOverview, useReadMain } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import { HOLD } from '@/shared/utils/decision';
 import { awake, inboxRows, unreadCounts } from '@/shared/utils/inbox';
@@ -31,6 +35,7 @@ import {
 import { usePresentingSwitch } from '@/features/display';
 import { useScheme } from '@agentlab/ui/mode';
 import { useEmbedBridge } from './embed';
+import { LATER } from './pages';
 import { FeedbackBridge } from './feedback';
 import { Bars, Edges, EmbedBar, Page, Reconnecting, SideNav, Tabs, Toasts, type MoreItem } from '@agentlab/ui/chrome';
 import { BarContext } from '@agentlab/ui/Screen';
@@ -45,35 +50,6 @@ const loadPalette = () => import('./Palette').then((m) => ({ default: m.Palette 
 const loadNewIssue = () => import('@/features/docket/screens/NewIssue').then((m) => ({ default: m.NewIssue }));
 const Palette = lazy(loadPalette);
 const NewIssue = lazy(loadNewIssue);
-
-const NeedsYou = lazy(() => import('@/features/inbox/screens/NeedsYou'));
-const Agents = lazy(() => import('@/features/agents/screens/Agents'));
-const Agent = lazy(() => import('@/features/agents/screens/Agent'));
-const Accounts = lazy(() => import('@/features/sign-ins/screens/Accounts'));
-const Models = lazy(() => import('@/features/models/screens/Models'));
-const Onboarding = lazy(() => import('@/features/sign-ins/screens/Onboarding'));
-const Companions = lazy(() => import('@/features/companions/screens/Companions'));
-const Companion = lazy(() => import('@/features/companions/screens/Companion'));
-const Channels = lazy(() => import('@/features/channels/screens/Channels'));
-const Channel = lazy(() => import('@/features/channels/screens/Channel'));
-const ChannelPage = lazy(() => import('@/features/channels/screens/ChannelPage'));
-const People = lazy(() => import('@/features/channels/screens/People'));
-const Docket = lazy(() => import('@/features/docket/screens/Board'));
-const DocketSettings = lazy(() => import('@/features/docket/screens/Settings'));
-const System = lazy(() => import('@/features/stacks/screens/System'));
-const Activity = lazy(() => import('@/features/overview/screens/Activity'));
-const Manage = lazy(() => import('@/features/agents/screens/Manage'));
-const Services = lazy(() => import('@/features/stacks/screens/Services'));
-const Configs = lazy(() => import('@/features/stacks/screens/Configs'));
-const ConfigFile = lazy(() => import('@/features/stacks/screens/Configs').then((m) => ({ default: m.ConfigFile })));
-const Storage = lazy(() => import('@/features/storage/screens/Storage'));
-const Cleanup = lazy(() => import('@/features/cleanup/screens/Cleanup'));
-const Jobs = lazy(() => import('@/features/jobs/screens/Jobs'));
-const Secrets = lazy(() => import('@/features/secrets/screens/Secrets'));
-const Notifications = lazy(() => import('@/features/push/screens/Notifications'));
-const Display = lazy(() => import('@/features/display/screens/Display'));
-const Design = lazy(() => import('@/features/design/screens/Design'));
-const Missing = lazy(() => import('./Missing'));
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const LOST_MS = 90_000;
@@ -121,6 +97,7 @@ function NextMoved() {
 }
 
 export function Shell() {
+  const readMain = useReadMain();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const navQuery = useNav();
@@ -178,7 +155,8 @@ export function Shell() {
   if ((palette && !used.palette) || (issue.open && !used.issue))
     setUsed({ palette: used.palette || palette, issue: used.issue || issue.open });
   useEffect(() => {
-    const fetchRest = () => void Promise.all([loadPalette(), loadNewIssue()]);
+    const fetchRest = () =>
+      void Promise.allSettled([readMain(), loadPalette(), loadNewIssue(), ...LATER.map((p) => p.load())]);
     // Safari has no requestIdleCallback: a timer after the first paint does there
     if (typeof requestIdleCallback !== 'function') {
       const timer = setTimeout(fetchRest, 1500);
@@ -190,7 +168,7 @@ export function Shell() {
     return () => {
       cancelIdleCallback(id);
     };
-  }, []);
+  }, [readMain]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -277,36 +255,16 @@ export function Shell() {
                       <Route path="/" element={<NeedsYou />} />
                       <Route path="/agents" element={<Agents />} />
                       <Route path="/agents/:name" element={<Agent />} />
-                      <Route path="/agents/:name/accounts" element={<Accounts />} />
-                      <Route path="/agents/:name/models" element={<Models />} />
-                      <Route path="/agents/:name/onboarding" element={<Onboarding />} />
                       <Route path="/agents/:profile/:name/*" element={<CompanionMoved />} />
                       <Route path="/companions" element={<Companions />} />
-                      <Route path="/companions/:name/channels/:app" element={<Channel />} />
                       <Route path="/companions/:name/*" element={<Companion />} />
-                      <Route path="/channels" element={<Channels />} />
-                      <Route path="/channels/:id" element={<ChannelPage />} />
-                      <Route path="/people" element={<People />} />
                       <Route path="/docket" element={<Docket />} />
                       <Route path="/docket/:ref" element={<Docket />} />
-                      <Route path="/docket/:key/settings" element={<DocketSettings />} />
-                      <Route path="/docket/:key/settings/:page/*" element={<DocketSettings />} />
-                      <Route path="/system" element={<System />} />
                       <Route path="/status" element={<Moved to="/system" />} />
-                      <Route path="/activity" element={<Activity />} />
-                      <Route path="/manage" element={<Manage />} />
-                      <Route path="/services" element={<Services />} />
-                      <Route path="/config" element={<Configs />} />
-                      <Route path="/config/*" element={<ConfigFile />} />
-                      <Route path="/storage" element={<Storage />} />
-                      <Route path="/cleanup" element={<Cleanup />} />
-                      <Route path="/jobs" element={<Jobs />} />
-                      <Route path="/secrets" element={<Secrets />} />
-                      <Route path="/notifications" element={<Notifications />} />
-                      <Route path="/display" element={<Display />} />
-                      <Route path="/design" element={<Design />} />
                       <Route path="/next/*" element={<NextMoved />} />
-                      <Route path="*" element={<Missing />} />
+                      {LATER.map(({ path, Page: Later }) => (
+                        <Route key={path} path={path} element={<Later />} />
+                      ))}
                     </Routes>
                   </Suspense>
                 </Page>

@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import {
+  FEEDS,
   firstError,
+  githubReleases,
   GRACE_MS,
   parseImage,
   pick,
@@ -78,4 +80,20 @@ test("a failed check's log said in a sentence: the step that failed and its firs
   expect(firstError('install', 'exited with code 200 and printed nothing')).toBe('Install failed.');
   const tests = 'tests (apps/host) failed with the upgrade twice and passed without it.\n(fail) deps > holds [3ms]';
   expect(firstError('test', tests)).toBe('A test failed: deps > holds [3ms]');
+});
+
+test('a release asset digest is kept only in the sha256:<hex> form GitHub writes it in', async () => {
+  const good = `sha256:${'a1'.repeat(32)}`;
+  const digests = [good, "sha256:x'; touch /tmp/pwned; '", `sha256:${'a1'.repeat(31)}`, 'md5:abc', null];
+  const releases = digests.map((digest, i) => ({
+    tag_name: `v1.0.${i}`,
+    published_at: '2026-11-01T00:00:00Z',
+    prerelease: false,
+    draft: false,
+    assets: [{ name: 'tool-linux', digest }],
+  }));
+  const feeds = { ...FEEDS, fetch: () => Promise.resolve(Response.json(releases)) };
+  const got = await githubReleases(feeds, 'o/r', { asset: 'tool-linux' });
+  expect(got.map((r) => r.version)).toEqual(['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4']);
+  expect(got.map((r) => r.digest)).toEqual([good, undefined, undefined, undefined, undefined]);
 });

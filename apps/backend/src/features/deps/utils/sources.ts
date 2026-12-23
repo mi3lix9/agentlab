@@ -44,6 +44,21 @@ export const PCTX_ASSET = 'pctx-x86_64-unknown-linux-gnu.tar.gz';
 export const CBM_ASSET = 'codebase-memory-mcp-linux-amd64-portable.tar.gz';
 export const RTK_ASSET = 'rtk-oss-x86_64-unknown-linux-musl.tar.gz'; // the Apache-2.0 edition, a static build
 
+export const TTYD_ASSET = 'ttyd.x86_64';
+export const GIT_SUMS = 'https://www.kernel.org/pub/software/scm/git/sha256sums.asc'; // kernel.org's list for git's tarballs
+
+// `version` pinned with the checksum a project's published list gives `file` (`<hex>  <file>` lines, as sha256sum prints
+// them, signed in clear text or not); undefined when the list is not there or names none, so a pin never goes without one.
+async function pinned(src: Sources, version: string, listUrl: string, file: string): Promise<string | undefined> {
+  const res = await src.fetch(listUrl, { headers: { 'user-agent': 'agentlab-updates' } });
+  if (!res.ok) return undefined;
+  for (const line of (await res.text()).split('\n')) {
+    const listed = /^([0-9a-f]{64})\s+\*?(\S+)\s*$/.exec(line);
+    if (listed?.[2] === file) return `${version}@sha256:${listed[1]}`;
+  }
+  return undefined;
+}
+
 // The newest version of an npm package past `current` and older than the grace period, or undefined.
 export async function npmCandidate(
   src: Sources,
@@ -92,8 +107,8 @@ export async function imageCandidate(
   return undefined;
 }
 
-// The newest version of one of the agent image's build pins past `current` (pctx and codebase-memory-mcp with their
-// archive's checksum; rtk-oss too).
+// The newest version of one of the agent image's build pins past `current`, with its archive's checksum (git, ttyd, pctx,
+// codebase-memory-mcp, rtk-oss). A git or ttyd pin from before checksums has its own version offered again with one.
 export async function buildCandidate(
   src: Sources,
   name: string,
@@ -101,8 +116,17 @@ export async function buildCandidate(
   now = Date.now(),
 ): Promise<string | undefined> {
   if (name === 'node') return imageCandidate(src, 'node', current, now);
-  if (name === 'git') return (await githubTag(src, 'git/git', current, now))?.version;
-  if (name === 'ttyd') return pick(await githubReleases(src, 'tsl0922/ttyd'), current, now)?.version;
+  if (name === 'git') {
+    const [version = '', sum = ''] = current.split('@sha256:');
+    const next = (await githubTag(src, 'git/git', version, now))?.version ?? (sum ? undefined : version);
+    return next ? pinned(src, next, GIT_SUMS, `git-${next}.tar.xz`) : undefined;
+  }
+  if (name === 'ttyd') {
+    const [version = '', sum = ''] = current.split('@sha256:');
+    const next = pick(await githubReleases(src, 'tsl0922/ttyd'), version, now)?.version ?? (sum ? undefined : version);
+    const sums = `https://github.com/tsl0922/ttyd/releases/download/${next}/SHA256SUMS`;
+    return next ? pinned(src, next, sums, TTYD_ASSET) : undefined;
+  }
   if (name === 'simbox') return githubHead(src, 'anshpay/simbox', current, now);
   if (name === 'x86sim') {
     const got = pick(await githubReleases(src, 'x86sim/x86sim'), current.replace(/^v/, ''), now);

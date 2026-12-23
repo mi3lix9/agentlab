@@ -10,4 +10,4 @@ export const CodeIndexLayer = Layer.mergeAll(CodeIndexService.layer, CodeIndexJo
 export { codeIndex, CODE_INDEX, codeIndexNightly, CodeIndexJobs } from './jobs.ts';
 export { CodeIndexService } from './service.ts';
 export * as codeindex from './utils/codeindex.ts';
-export { clearIndexQueue, due, enqueue, health, runIndex, scheduleNightly, status } from './utils/job.ts';
+export { clearIndexQueue, due, enqueue, health, projects, runIndex, scheduleNightly, status } from './utils/job.ts';

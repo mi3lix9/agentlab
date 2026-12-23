@@ -301,10 +301,17 @@ export function sending(
     ' failed (the upload) or withheld (the message never went).' +
     ` When ${owner} asks to approve a reply to someone first, send it with "approve": true: it waits for ${owner}'s` +
     " Send as is, Change it or Don't reply, in the thread and in Needs you, and nothing goes until they choose." +
+    `\nWhen ${owner} writes to you in T3 itself, not through ${config.NAME}, answer them there in your last words: a` +
+    ' question ("find out why", "check this") is for them, never a reason to post, whatever the turns before it' +
+    ' did. Send, post, edit or delete something others read only when that message tells you to, and add "asked":' +
+    ' "<their exact words that say so>" to the item: it goes at once. Without them it waits for their yes in their' +
+    ' private chat, and the receipt says so.' +
     '\nWrite messages the way people talk there:' +
     ` short, clear, friendly. ${RULE} It is ${today}` +
     ' now.' +
     more +
+    `\n- {"type": "delete", "id": "<the message's id in receipts.json>"}: takes back a message you sent, wherever it` +
+    ` went, with its files, when ${owner} asks. Never say you can't delete one.` +
     '\n- {"type": "review", "prs": ["<pull request or stack links>"]}: when someone asks for pull requests to be' +
     ` reviewed (only links, or "review these"), hand them to ${config.NAME}'s PR review instead of reviewing them here:` +
     ' each gets its own full review (a stack: its PRs one at a time, from the bottom), and whoever asked follows' +

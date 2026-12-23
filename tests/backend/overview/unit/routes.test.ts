@@ -249,6 +249,7 @@ describe('routes', () => {
     ]);
     expect(await titles('sara@example.com')).toEqual([]);
     t.up.down.add('admin'); // an agent that doesn't answer: Home goes on without its watches
+    t.hub.agents.forget('admin'); // its last answer is too old to show
     expect(await titles('admin@example.com')).toEqual([]);
   });
 

@@ -66,7 +66,7 @@ function wordKeys(word: Word): string[] {
   const keys = [`f:${word.fold}`];
   if (word.canon) keys.push(`c:${word.canon}`);
   if (word.skeleton.length >= 2) keys.push(`s:${word.skeleton}`);
-  return keys;
+  return word.bare ? [...keys, ...wordKeys(word.bare)] : keys;
 }
 
 class Groups {

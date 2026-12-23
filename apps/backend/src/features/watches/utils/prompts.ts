@@ -69,12 +69,19 @@ export function explorePrompt(o: {
   const listed = o.connectors.length
     ? o.connectors.map((c) => `- ${c.name}${c.what ? `: ${c.what}` : ''}`).join('\n')
     : '- (none connected)';
+  const shapes = `{"kind": "github-deployment", "environment": "production"}, {"kind": "workflow",
+"workflow": "deploy.yml", "branch": "main"}, {"kind": "github-release", "prefix": ""}, {"kind": "tag", "prefix": "v"}, or a connected
+read-only tool that lists deploys: {"kind": "mcp", "server", "tool", "args", "rows": [...], "sha": [...], "at": [...]}.
+A repository that ships several apps has releases of each: name the signal of the app this PR changes, with the "prefix"
+its release tags start with, so another app's release never counts as this one's.`;
   const live = o.config
-    ? `It knows the PR is live when ${signalWords(o.config.release)}.`
+    ? o.config.release.kind === 'mcp'
+      ? `It knows the PR is live when ${signalWords(o.config.release)}.`
+      : `It knows the PR is live when ${signalWords(o.config.release)}: what an earlier watch of this repository used. Check
+that this is how the app this PR changes ships. Only when it is not, name the right one as "release" in the hand-over:
+${shapes}`
     : `Find how this repository's production deploys show (its CI and deploy files, what is connected) and propose it as
-"release" in the hand-over: {"kind": "github-deployment", "environment": "production"}, {"kind": "workflow",
-"workflow": "deploy.yml", "branch": "main"}, {"kind": "github-release"}, {"kind": "tag", "prefix": "v"}, or a connected
-read-only tool that lists deploys: {"kind": "mcp", "server", "tool", "args", "rows": [...], "sha": [...], "at": [...]}.`;
+"release" in the hand-over: ${shapes}`;
   const notes = o.config?.learned
     ? `\nNotes from earlier watches of this repository:\n${quoted(o.config.learned)}\n`
     : '';
@@ -362,7 +369,12 @@ export function chatText(s: string, max = 80): string {
     .replace(/(?<=[\p{L}\p{N}])\.(?=\p{L})/gu, '·')
     .replace(/\s+/g, ' ')
     .trim();
-  return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
+  return plain.length > max
+    ? `${plain
+        .slice(0, max)
+        .replace(/\s+\S*$/, '')
+        .slice(0, max - 1)}…`
+    : plain;
 }
 
 // A call's arguments for a chat app: one line of code, without what could mention, link or close the code span.
@@ -372,9 +384,9 @@ export function chatCode(args: unknown, max = 160): string {
 }
 
 const hitWords = (h: ChatHit) => (h.claim ? `"${chatText(h.claim)}" isn’t working` : 'something new broke');
-const linked = (h: ChatHit) => (h.link ? ` ${h.link}` : '');
+const linked = (h: ChatHit) =>
+  h.link ? ` [See the evidence](${h.link.replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))})` : '';
 // what a chat app never carries (a model's words, an error's text, a claim's details) is on the watch's card
-const onHub = (hub: string) => (hub ? ` Details on the hub: ${hub}` : ' Details on the hub.');
 
 // What a watch's plan asks the owner to allow, for its confirm: a release tool not marked read-only with its exact
 // arguments (the read tools of the connectors its checks read are allowed by the watch itself, and named for the owner
@@ -469,51 +481,80 @@ export function extendWhy(
     .join('; ');
 }
 
+const LISTED = 3; // claims a notice lists
+
+// The same for a chat: one claim by its name, several as a count and a list under it.
+export function extendTold(
+  unsure: string[],
+  pending: { number: number; state: FixState | null }[],
+  noTraffic: string[],
+): { why: string; list: string } {
+  const claims = [...unsure, ...noTraffic];
+  if (claims.length < 2) return { why: extendWhy(unsure, pending, noTraffic), list: '' };
+  const count = (n: number) => `${n} claim${n === 1 ? '' : 's'}`;
+  const waits = extendWhy([], pending);
+  const why = [
+    unsure.length ? `still unsure about ${count(unsure.length)}` : '',
+    noTraffic.length ? `waiting for traffic on ${count(noTraffic.length)}` : '',
+    waits,
+  ];
+  const mixed = unsure.length > 0 && noTraffic.length > 0;
+  const lines = claims
+    .slice(0, LISTED)
+    .map((text, i) => `- ${chatText(text, 70)}${mixed && i < unsure.length ? ' (still unsure)' : ''}`);
+  if (claims.length > LISTED) lines.push(`- and ${claims.length - LISTED} more`);
+  return { why: why.filter(Boolean).join('; '), list: `\n${lines.join('\n')}` };
+}
+
 // The notices, each short, with links where there are some.
 export const say = {
   started: (w: WatchRow, hours: number) =>
-    `Watching ${pr(w)} to production, then ${hours} h of checks that it does what it says. Reading it now. ${w.url}`,
+    `Watching ${pr(w)} to production, then ${hours} h of checks that it does what it says. Reading it now.`,
+  startedAuthor: (w: WatchRow, hours: number) =>
+    `Watching your pull request ${pr(w)} to production, then ${hours} h of checks that it does what it says. I'll tell you here how it goes.`,
   again: (w: WatchRow) => `Already watching ${pr(w)}. ${w.url}`,
   startedBatch: (numbers: number[], hours: number) =>
     `Watching ${joined(numbers)} to production together, then ${hours} h of checks that each does what it says. Reading them now.`,
-  confirmBatch: (o: Parameters<typeof confirmBatchWords>[0], hub: string) => `${confirmBatchWords(o)}${onHub(hub)}`,
-  armed: (w: WatchRow, usable: number, dropped: number, hub: string) =>
-    dropped ? `${pr(w)}: ${plural(usable, 'claim')} to check, ${dropped} a check can’t follow.${onHub(hub)}` : '',
-  confirm: (w: WatchRow, hub: string) => `${confirmWords(w, w.plan.reads, w.asks, w.plan.tools ?? {})}${onHub(hub)}`,
+  confirmBatch: (o: Parameters<typeof confirmBatchWords>[0]) => confirmBatchWords(o),
+  armed: (w: WatchRow, usable: number, dropped: number) =>
+    dropped
+      ? `${pr(w)}: ${plural(usable, 'claim')} to check, ${dropped} a check can’t follow.`
+      : `${pr(w)} is read: ${plural(usable, 'claim')} to check once it's in production.`,
+  landed: (w: WatchRow) => `${pr(w)} is merged. Waiting for it to reach production.`,
+  confirm: (w: WatchRow) => confirmWords(w, w.plan.reads, w.asks, w.plan.tools ?? {}),
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
-  extended: (w: WatchRow, why: string, hours: number, until: number) =>
-    `${pr(w)}: ${why}, watching ${hours} h longer (until ${clock(until)}).`,
+  extended: (w: WatchRow, { why, list }: { why: string; list: string }, hours: number, until: number) =>
+    `${pr(w)}: ${why}. Watching ${hours} h longer, until ${clock(until)}.${list}`,
   noSignal: (w: WatchRow) =>
     `I can't see production for ${w.repo}. Connect a log or error tool, or tell me how you check it (the hub's watch card takes your answer).`,
   signin: (w: WatchRow, server: string) => `${pr(w)} is paused: sign in to ${server} again on the hub's Accounts page.`,
   connect: (w: WatchRow, server: string) => `${pr(w)} needs ${server} connected: add it on the hub's Accounts page.`,
-  error: (w: WatchRow, hub: string) => `${pr(w)}'s watch stopped on an error. Retry it from the hub.${onHub(hub)}`,
+  error: (w: WatchRow) => `${pr(w)}'s watch stopped on an error. Retry it from the hub.`,
   confirmed: (w: WatchRow, claim: string) => `${pr(w)} "${chatText(claim)}": confirmed.`,
-  looked: (w: WatchRow, claim: string, hub: string) => `${pr(w)} "${chatText(claim)}": looked into it.${onHub(hub)}`,
+  looked: (w: WatchRow, claim: string) => `${pr(w)} "${chatText(claim)}": looked into it.`,
   severe: (w: WatchRow, h: ChatHit) => `${pr(w)} in production: ${hitWords(h)}. Looking into it.${linked(h)}`,
   reported: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}.${linked(h)}`,
   ours: (w: WatchRow, h: ChatHit) => `${pr(w)} caused it: ${hitWords(h)}. Drafting a fix.${linked(h)}`,
-  notOurs: (w: WatchRow, h: ChatHit, hub: string) =>
-    `${pr(w)}: ${hitWords(h)}, but not because of this PR.${onHub(hub)}${linked(h)}`,
+  notOurs: (w: WatchRow, h: ChatHit) => `${pr(w)}: ${hitWords(h)}, but not because of this PR.${linked(h)}`,
   fixReady: (w: WatchRow, h: ChatHit, fixUrl: string, review: string, by = '') =>
     `${by ? `${chatText(by, 40)}'s fix` : 'Fix'} for ${pr(w)} is ready: ${fixUrl} (${review}). It fixes: ${h.claim ? `"${chatText(h.claim)}"` : 'what broke'}. Merge it?`,
   adopting: (w: WatchRow, by: string, fixUrl: string) =>
     `${chatText(by, 40)} already opened a fix for ${pr(w)}: ${fixUrl}. Reviewing it instead of drafting another; nothing is posted on it.`,
   adoptedMerged: (w: WatchRow, by: string, fixUrl: string) =>
     `${chatText(by, 40)}'s fix for ${pr(w)} is already merged: ${fixUrl}. Following it to production.`,
-  adoptedChanges: (w: WatchRow, by: string, fixUrl: string, hub: string) =>
-    `The review of ${chatText(by, 40)}'s fix for ${pr(w)} asks for changes: ${fixUrl}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub.${onHub(hub)}`,
+  adoptedChanges: (w: WatchRow, by: string, fixUrl: string) =>
+    `The review of ${chatText(by, 40)}'s fix for ${pr(w)} asks for changes: ${fixUrl}. Nothing was posted on it; the findings are on the hub, and you can still merge it on GitHub.`,
   adoptedLive: (w: WatchRow, fixUrl: string) =>
     `The fix for ${pr(w)}, ${fixUrl}, is in production. The checks look for its issue to stop.`,
   adoptedConfirmed: (w: WatchRow, fixUrl: string) =>
     `The issue ${pr(w)} caused stopped after ${fixUrl} reached production: the fix works.`,
-  fixFailed: (w: WatchRow, hub: string) => `Couldn't draft a fix for ${pr(w)}.${onHub(hub)}`,
+  fixFailed: (w: WatchRow) => `Couldn't draft a fix for ${pr(w)}.`,
   merged: (w: WatchRow, fixUrl: string) => `Merged the fix for ${pr(w)}: ${fixUrl}`,
-  mergeFailed: (w: WatchRow, changed: boolean, hub: string, adopted = false) =>
+  mergeFailed: (w: WatchRow, changed: boolean, adopted = false) =>
     changed
       ? `Didn't merge the fix for ${pr(w)}: it changed since it was reviewed. ${adopted ? 'Reviewing the new commit.' : 'Merge it on GitHub if you still want it.'}`
-      : `Couldn't merge the fix for ${pr(w)}.${onHub(hub)}`,
+      : `Couldn't merge the fix for ${pr(w)}.`,
   rolledBack: (w: WatchRow, label: string) =>
     `${pr(w)} was rolled back (${label}). Paused until it's back in production.`,
   expired: (w: WatchRow, why: string) => `Stopped watching ${pr(w)}: ${why}.`,
@@ -551,14 +592,13 @@ export function summaryText(o: Summary): string {
 }
 
 // The same for a chat app: each claim's state only (its why can quote a log), what broke as outcomes only (a check's
-// titles come from logs), and a link to the rest.
-export function chatSummary(o: Summary, hub: string): string {
+// titles come from logs); the rest is on the hub.
+export function chatSummary(o: Summary): string {
   const claims = o.claims.map((c) => `"${chatText(c.text)}": ${CLAIM_WORDS[c.state]}`);
   const broke = o.broke.length
     ? `${plural(o.broke.length, 'new issue')} (${o.broke.map((b) => b.outcome).join('; ')})`
     : quiet(o);
-  const more = o.claims.some((c) => c.detail) || o.broke.length ? onHub(hub) : '';
-  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, broke].join('; ')}.${more}`;
+  return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, broke].join('; ')}.`;
 }
 
 const quiet = (o: Summary) => `no new issues in ${o.hours} h after release`;

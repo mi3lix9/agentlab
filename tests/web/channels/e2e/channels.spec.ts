@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, settled } from '#tests/web/support/e2e.ts';
+import { asksAll, group, guard, settled } from '#tests/web/support/e2e.ts';
 
 // Channels: a person's chat-app accounts, each with the companions that answer on it. The channels service answers
 // from a fixture here (route-mocked): listing, adding, renaming, moving and attaching.
@@ -98,6 +98,7 @@ const channelsPage = (mine: object[]) => ({
 /** The channels service, answering from `mine`; what the page asks it to do lands in the returned list. */
 async function channels(page: Page, mine: object[] = MINE) {
   const asked: { path: string; body: Record<string, unknown> }[] = [];
+  await asksAll(page);
   await page.route(/\/api\/channels(\/[\w-]+\/[\w-]+)?$/, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (route.request().method() === 'GET') return route.fulfill({ json: channelsPage(mine) });

@@ -163,7 +163,17 @@ export class FakeCloudflare {
       this.profiles = this.profiles.map((p) => (p['policy_id'] === pid ? { ...p, include: body } : p));
       return body;
     }
-    if (path.endsWith('/teamnet/routes')) return copy(this.ipRoutes);
+    if (path.endsWith('/teamnet/routes')) {
+      if (method === 'POST') {
+        this.ipRoutes.push({ ...b, id: `ip${this.ipRoutes.length + 1}` });
+        return this.ipRoutes.at(-1);
+      }
+      return copy(this.ipRoutes);
+    }
+    if (path.includes('/teamnet/routes/') && method === 'DELETE') {
+      this.ipRoutes = this.ipRoutes.filter((r) => r['id'] !== lastPart(path));
+      return {};
+    }
     if (path.endsWith('/devices/settings')) {
       if (method === 'PATCH') Object.assign(this.settings, b);
       return this.settings;

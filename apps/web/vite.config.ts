@@ -59,13 +59,14 @@ export default defineConfig({
     target: TARGETS,
     cssTarget: TARGETS,
     // React and Query in chunks of their own: they change less often than the app, so a release re-downloads only the
-    // app. The kit splits by use, so the new hub's first page loads only the parts it shows.
+    // app. What two or more pages share is one chunk, so a page opens with one round of a few files.
     rolldownOptions: {
       output: {
         codeSplitting: {
           groups: [
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/ },
             { name: 'query', test: /node_modules[\\/]@tanstack[\\/]/ },
+            { name: 'shared', minShareCount: 2 },
           ],
         },
       },

@@ -3,7 +3,7 @@
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { HubNotFound, route, type Route } from '@/features/display/index.ts';
-import { ownSecret, secret, secrets } from './utils/page.ts';
+import { noteRead, ownSecret, secret, secrets } from './utils/page.ts';
 
 export class SecretsController extends Context.Service<SecretsController, { readonly routes: readonly Route[] }>()(
   'agentlab/secrets/SecretsController',
@@ -13,11 +13,14 @@ export class SecretsController extends Context.Service<SecretsController, { read
         route('GET', '/api/secrets', 'page.secrets', (v) => secrets(v)),
         route('GET', '/api/secrets/value', 'page.secrets', (v, _m, q) => {
           const name = ownSecret(v, str(q['name']));
-          try {
-            return { value: v.services.secrets.value(name) };
-          } catch {
-            throw new HubNotFound({ message: 'not found' });
-          }
+          return Effect.gen(function* reading() {
+            const value = yield* Effect.try({
+              try: () => v.services.secrets.value(name),
+              catch: () => new HubNotFound({ message: 'not found' }),
+            });
+            yield* noteRead(v, name);
+            return { value };
+          });
         }),
         route('GET', '/api/secrets/versions', 'page.secrets', (v, _m, q) => ({
           versions: v.services.secrets.versions(ownSecret(v, str(q['name']))),

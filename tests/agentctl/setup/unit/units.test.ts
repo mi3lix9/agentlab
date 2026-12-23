@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Plan } from '#agentctl/src/core/util.ts';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun } from '#tests/agentctl/support/layers.ts';
 import { setupWith } from '#tests/agentctl/support/setup.ts';
@@ -94,6 +94,20 @@ describe('the unit steps of an apply', () => {
     state.enabled = true;
     await seen.units(cfg, true);
     expect(seen.steps()).toBe(7); // a dry run asks the units step alone, as it did
+  });
+
+  test('a unit that did not stay up is the warning, with its name', async () => {
+    const cfg = cluster();
+    const run = fakeRun((cmd) =>
+      cmd[0] === 'bash' && cmd[1]?.endsWith('70-units.sh')
+        ? [1, 'changed: agentlab-throttle.service\nFAILED: agentlab-throttle.service did not stay up (journalctl -u x)']
+        : [0, ''],
+    );
+    const { install, util } = setupWith({ util: { run }, target: target() });
+    await Effect.runPromise(install.units(cfg, `${tmp}/cluster.toml`, new Plan(false, util)));
+    expect(OUT.warnings).toEqual([
+      'host units not updated (FAILED: agentlab-throttle.service did not stay up (journalctl -u x)): run agentctl install --only units',
+    ]);
   });
 
   test('a step that failed is not recorded as done', async () => {

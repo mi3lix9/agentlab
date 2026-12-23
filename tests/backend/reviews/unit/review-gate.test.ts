@@ -143,6 +143,42 @@ const TABLE: Row[] = [
     facts: facts({ going: 'running_older' }),
     decision: { kind: 'queue', mode: 'behind' },
   },
+  {
+    name: 'going at an older head, still being read: replaced',
+    request: OWNER_CHAT,
+    facts: facts({ going: 'running_older', running: { state: 'reviewing', published: false } }),
+    decision: { kind: 'queue', mode: 'replace' },
+  },
+  {
+    name: 'going at an older head, still being read: a colleague replaces it too',
+    request: COLLEAGUE,
+    facts: facts({ going: 'running_older', running: { state: 'reviewing', published: false } }),
+    decision: { kind: 'queue', mode: 'replace' },
+  },
+  ...(['limit', 'sign_in', 'slot'] as const).map((why): Row => ({
+    name: `going at an older head, paused (${why}): replaced`,
+    request: OWNER_CHAT,
+    facts: facts({ going: 'running_older', running: { state: 'waiting', why, published: false } }),
+    decision: { kind: 'queue', mode: 'replace' },
+  })),
+  {
+    name: "going at an older head, waiting for the owner's answer: queued behind",
+    request: OWNER_CHAT,
+    facts: facts({ going: 'running_older', running: { state: 'waiting', why: 'owner_answer', published: false } }),
+    decision: { kind: 'queue', mode: 'behind' },
+  },
+  ...(['handed', 'publishing', 'asked'] as const).map((state): Row => ({
+    name: `going at an older head, ${state}: queued behind`,
+    request: OWNER_CHAT,
+    facts: facts({ going: 'running_older', running: { state, published: false } }),
+    decision: { kind: 'queue', mode: 'behind' },
+  })),
+  {
+    name: 'going at an older head, already posted at its head: queued behind',
+    request: OWNER_CHAT,
+    facts: facts({ going: 'running_older', running: { state: 'reviewing', published: true } }),
+    decision: { kind: 'queue', mode: 'behind' },
+  },
   // the head
   {
     name: 'same head: a docket hand-over keeps the earlier review',
@@ -322,6 +358,10 @@ describe('the gate table', () => {
     expect(describeDecision(GO)).toEqual(['Queued', 'taken in turn']);
     expect(describeDecision({ kind: 'queue', mode: 'follow' })).toEqual(['Queued', 'follows the review already going']);
     expect(describeDecision({ kind: 'queue', mode: 'behind' })).toEqual(['Queued', 'behind the running one']);
+    expect(describeDecision({ kind: 'queue', mode: 'replace' })).toEqual([
+      'Queued',
+      'in place of the running one, which reads older commits',
+    ]);
     expect(describeDecision({ kind: 'hold', why: 'slot', retryMs: 1 })).toEqual(['Held', 'waiting for a free slot']);
     expect(describeDecision({ kind: 'hold', why: 'limit', retryMs: 1, until: 0 })[0]).toBe('Held');
   });

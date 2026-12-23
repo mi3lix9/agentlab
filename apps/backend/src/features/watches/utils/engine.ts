@@ -10,15 +10,14 @@
 // declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
 import { basename, join } from 'node:path';
-import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
-import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
+import type { ActInput, Called, Evidence, NoticeButton, NoticeTone, Verdict } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
-import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Chats } from '../../chats/index.ts';
 import { pulls, records, viewed } from '@/features/github/index.ts';
@@ -31,13 +30,24 @@ import type { Pending, WatchChats } from './chats.ts';
 import { settleCheckChat, settleOverWatch, startWatchChat } from './check-chats.ts';
 import { claimChecked, claimWaiting, freshClaim, restoreClaim } from '@/features/watches/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
-import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
+import {
+  connectors,
+  isReadTool,
+  McpError,
+  readTools,
+  signinUsable,
+  specOf,
+  trustOf,
+  type Mcp,
+  type SigninKeeper,
+  type SigninState,
+  type Tool,
+} from '@/features/connectors/index.ts';
 import { onlyProduction, skippedWords } from './production.ts';
 import { briefs } from '@/features/briefs/index.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import type { Adopted } from '../fix.machine.ts';
-import { signinUsable, type SigninState } from '@/features/watches/signin.machine.ts';
 import {
   AdoptReview,
   checkSchema,
@@ -69,8 +79,6 @@ export const CAPS = {
   fixMs: 45 * MINUTE_MS,
   reviewMs: 20 * MINUTE_MS,
 };
-export const REFRESH_AHEAD_MS = 10 * MINUTE_MS; // a sign-in this close to expiry is renewed
-export const REFRESH_STUCK_MS = 10 * MINUTE_MS; // a renewal not back after this long lapsed (a crash mid-way)
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
 export const CHECK_CHAT_MS = DAY_MS;
@@ -96,7 +104,6 @@ export type JobName =
   | 'watch-merge'
   | 'watch-end'
   | 'watch-investigate'
-  | 'watch-signin'
   | 'watch-signin-follow';
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
@@ -117,6 +124,7 @@ export interface WatchDeps extends store.Store {
   chats: Chats;
   t3: WatchChats;
   mcp: Mcp;
+  signin: SigninKeeper; // the connectors' sign-ins: it renews them, the watches read its state and are told its changes
   gh: Gh;
   jobs: WatchJobs;
   workspace: Workspace;
@@ -147,9 +155,9 @@ function why(error: unknown): string {
   return errorText(error).slice(0, 500);
 }
 
-// The agent's watch cards on the hub, which chat notices point at for what they never carry; '' with no hub domain.
+// The agent's watch cards on the hub, which chat notices point at for what they never carry; '' when its address is unknown.
 export function hubOf(ctx: Ctx): string {
-  return ctx.env.hubDomain ? `${ctx.env.scheme}://${ctx.env.hubDomain}/agents/${ctx.env.agentId}#watches` : '';
+  return ctx.env.hubUrl ? `${ctx.env.hubUrl}/agents/${ctx.env.agentId}#watches` : '';
 }
 
 function must(d: store.Store, id: string): store.WatchRow {
@@ -215,7 +223,11 @@ export async function startMany(d: WatchDeps, input: StartManyIn) {
           lead.hours,
         )
       : prompts.say.started(must(d, lead.id), lead.hours);
-  store.notify(d, lead.id, 'started', words);
+  // the owner reads one line for them all; each PR's author hears of their own
+  for (const s of fresh)
+    store.notify(d, s.id, 'started', s === lead ? words : '', [], {
+      author: prompts.say.startedAuthor(must(d, s.id), s.hours),
+    });
   return { batch, started, left };
 }
 
@@ -240,6 +252,7 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
     repo: ref.repo,
     number: ref.number,
     title: pr.title,
+    author: pr.author,
     url: pr.url,
     pr: stagesOf(pr),
     called: input.called ?? null,
@@ -253,7 +266,10 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
   });
   store.log(d, id, input.by || 'the owner', `started a ${hours} h watch`);
   if (pr.state === 'MERGED') store.move(d, id, { type: 'merged', sha: pr.mergeSha });
-  if (!inBatch) store.notify(d, id, 'started', prompts.say.started(must(d, id), hours));
+  if (!inBatch) {
+    const w = must(d, id);
+    store.notify(d, id, 'started', prompts.say.started(w, hours), [], { author: prompts.say.startedAuthor(w, hours) });
+  }
   await d.jobs.add('watch-explore', { watchId: id }, { id: `explore-${id}-0` });
   await schedule(d, id);
   return { id, ...ref, hours, again: false };
@@ -487,7 +503,7 @@ export async function explore(
         type: 'failed',
         detail: `Could not start the exploration chat: ${told.error}`,
       });
-      store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), hubOf(d.ctx)));
+      store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id)));
       askBatch(d, must(d, w.id));
       return;
     }
@@ -520,18 +536,15 @@ function askBatch(d: WatchDeps, w: store.WatchRow): void {
     for (const [server, names] of Object.entries(p.tools ?? {})) {
       tools[server] = [...new Set([...(tools[server] ?? []), ...names])].sort();
     }
-  const words = prompts.say.confirmBatch(
-    {
-      numbers: s.pending.map((m) => m.number),
-      reads: sheet.unionOf(plans),
-      tools,
-      asks: plans.flatMap((p) => p.asks),
-      left: s.left.flatMap((l) =>
-        l.watch.context.need ? [{ number: l.watch.number, kind: l.watch.context.need.kind }] : [],
-      ),
-    },
-    hubOf(d.ctx),
-  );
+  const words = prompts.say.confirmBatch({
+    numbers: s.pending.map((m) => m.number),
+    reads: sheet.unionOf(plans),
+    tools,
+    asks: plans.flatMap((p) => p.asks),
+    left: s.left.flatMap((l) =>
+      l.watch.context.need ? [{ number: l.watch.number, kind: l.watch.context.need.kind }] : [],
+    ),
+  });
   store.notify(d, lead.id, 'needs', words, [
     { action: 'confirm', label: 'Allow', hit: '', seen: s.seen },
     { action: 'stop', label: 'Stop all', hit: 'all', seen: '' },
@@ -574,7 +587,7 @@ async function handOver(
         ? 'the exploration ran past 15 minutes and was stopped'
         : `the exploration ended without handing over its claims: ${got.why}`;
     store.move(d, id, { type: 'failed', detail });
-    store.notify(d, id, 'needs', prompts.say.error(must(d, id), hubOf(d.ctx)));
+    store.notify(d, id, 'needs', prompts.say.error(must(d, id)));
     return;
   }
   const parsed = Handover.safeParse(got);
@@ -593,9 +606,12 @@ async function handOver(
   }
   const h = parsed.data;
   const w = must(d, id);
-  // the signal that worked for this repository stays; the exploration proposes one only when there is none
-  const config: RepoConfig | null =
-    w.config ?? (h.release ? { release: h.release, hours: w.context.hours, learned: '', production: [] } : null);
+  // the signal that worked for this repository stays, but for GitHub's own the exploration may name the one of this
+  // PR's app; a connected tool's, which the owner approved, is never swapped nor swapped in
+  const own = w.config?.release;
+  const release = own && (own.kind === 'mcp' || h.release?.kind === 'mcp') ? own : (h.release ?? own);
+  const known = w.config ?? { hours: w.context.hours, learned: '', production: [] };
+  const config: RepoConfig | null = release ? { ...known, release } : null;
   // how production is named: this exploration's word, else what the repository's earlier watches learned
   const production = h.production.length ? h.production : (config?.production ?? []);
   store.patchWatch(d, id, {
@@ -792,8 +808,8 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const after = must(d, w.id);
   if (!confirm && after.config) store.keepConfig(d, w.repo, after.config, 'its last watch');
   const state = store.move(d, w.id, { type: 'validated', confirm });
-  const notFollowed = prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx));
-  if (notFollowed) store.notify(d, w.id, 'started', notFollowed);
+  if (state !== 'needs_you' || dropped.size)
+    store.notify(d, w.id, 'started', prompts.say.armed(after, followed.length, dropped.size));
   if (state === 'needs_you') askConfirmOf(d, must(d, w.id));
   await afterMove(d, w.id);
 }
@@ -808,7 +824,7 @@ function askConfirmOf(d: store.Store, w: store.WatchRow): void {
 // The confirm's card: the connectors its checks read with their read tools by name and the exact calls it asks for, and
 // an Allow whose value carries their hash, so it approves only those.
 function askConfirm(d: store.Store, w: store.WatchRow): void {
-  store.notify(d, w.id, 'needs', prompts.say.confirm(w, hubOf(d.ctx)), [
+  store.notify(d, w.id, 'needs', prompts.say.confirm(w), [
     {
       action: 'confirm',
       label: 'Allow',
@@ -831,13 +847,15 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   store.patchWatch(d, w.id, {
     pr: stagesOf(pr),
     ...(pr.title && pr.title !== w.title ? { title: pr.title } : {}),
+    ...(pr.author ? { author: pr.author } : {}),
   });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
     return;
   }
-  if (pr.state === 'MERGED' && !w.context.merged) store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha });
+  const landed =
+    pr.state === 'MERGED' && !w.context.merged && Boolean(store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha }));
   const now = must(d, w.id);
   const settled = settledConfig(now);
   if (now.context.merged && settled) {
@@ -869,6 +887,8 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   }
   await followFixes(d, w.id);
   const after = must(d, w.id);
+  if (landed && !after.context.releasedAt)
+    store.notify(d, w.id, 'released', prompts.say.landed(after), [], { tone: 'wait' });
   if (!after.context.releasedAt && d.ctx.now() - after.created > AGE_MS && store.moveIf(d, w.id, { type: 'aged' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
   }
@@ -983,23 +1003,10 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   await d.jobs.every(releaseKey, releaseEvery * MINUTE_MS, 'watch-release', { watchId: id });
   if (checking(w)) await d.jobs.every(checkKey, watchEveryMs(d, w), 'watch-check', { watchId: id });
   else await d.jobs.unschedule(checkKey);
-  await scheduleSignins(d);
 }
 
 const checking = (w: store.WatchRow) =>
   CHECKING.has(w.state) && w.context.releasedAt > 0 && !w.context.windowOver && !w.context.rollbackAt;
-
-// Each connector a running watch reads has its sign-in looked at every 5 minutes; one no watch reads any more, not.
-async function scheduleSignins(d: WatchDeps): Promise<void> {
-  const used = new Set(
-    store
-      .allWatches(d, 200)
-      .filter((w) => !watchOver(w.state))
-      .flatMap((w) => w.plan.reads),
-  );
-  for (const server of used) await d.jobs.every(`signin-${server}`, 5 * 60_000, 'watch-signin', { server });
-  for (const row of store.signinRows(d)) if (!used.has(row.server)) await d.jobs.unschedule(`signin-${row.server}`);
-}
 
 // --- the checks ------------------------------------------------------------------------------------------------------
 
@@ -1392,7 +1399,7 @@ async function missed(d: WatchDeps, id: string, detail: string): Promise<void> {
   if (last.length === MISSED_MAX && last.every((r) => r.state === 'missed')) {
     const why = `the last ${MISSED_MAX} checks didn’t come back: ${detail}`;
     if (store.moveIf(d, id, { type: 'failed', detail: why }))
-      store.notify(d, id, 'needs', prompts.say.error(must(d, id), hubOf(d.ctx)));
+      store.notify(d, id, 'needs', prompts.say.error(must(d, id)));
   }
   await schedule(d, id);
 }
@@ -1436,7 +1443,7 @@ async function judged(
       at: now,
     });
     if (state === 'confirmed' && c.state !== 'confirmed')
-      store.notify(d, id, 'claim', prompts.say.confirmed(must(d, id), c.spec.text));
+      store.notify(d, id, 'claim', prompts.say.confirmed(must(d, id), c.spec.text), [], { tone: 'good' });
     if (state !== 'failing' || c.state === 'failing') continue;
     const hit = `${id}/claim/${c.spec.id}`;
     const added = d.repo.addHit({
@@ -1482,12 +1489,12 @@ async function judged(
   }
   // a connector the check says it couldn't reach is looked at here, never taken on its word
   for (const x of out.blocked) {
-    if (!w.plan.reads.includes(x.server) || !signinUsable(await checkSignin(d, x.server))) continue;
+    if (!w.plan.reads.includes(x.server) || !signinUsable(await d.signin.check(x.server))) continue;
     try {
       await d.mcp.tools(x.server);
       store.log(d, id, 'agentlab', `a check said it couldn’t reach ${x.server}, but it answers`);
     } catch (error) {
-      if (error instanceof McpError && error.kind === 'auth') await signinFailed(d, x.server, error.message);
+      if (error instanceof McpError && error.kind === 'auth') await d.signin.refused(x.server, error.message);
       else store.log(d, id, 'agentlab', `${x.server} didn’t answer: ${why(error)}`);
     }
   }
@@ -1549,7 +1556,7 @@ function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: 
     if (!hits.filter((h) => h.id === hit.id || h.fixContext?.coveredBy === hit.id).every(gone)) continue;
     store.moveFixRow(d, hit.id, { type: 'confirmed' });
     store.log(d, id, 'agentlab', `the issue stopped after ${c.pr.url} reached production`);
-    store.notify(d, id, 'fix', prompts.say.adoptedConfirmed(must(d, id), c.pr.url));
+    store.notify(d, id, 'fix', prompts.say.adoptedConfirmed(must(d, id), c.pr.url), [], { tone: 'good' });
   }
 }
 
@@ -1690,7 +1697,7 @@ async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, 
     if (t.verdict === 'noise') {
       store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
     } else if (t.verdict === 'not_ours') {
-      store.notify(d, w.id, 'hit', prompts.say.notOurs(w, words, hubOf(d.ctx)));
+      store.notify(d, w.id, 'hit', prompts.say.notOurs(w, words));
     } else {
       // held on the owner meanwhile: its fix job is added once they answer
       store.notify(d, w.id, 'hit', prompts.say.ours(w, words));
@@ -1714,7 +1721,7 @@ function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: str
   if (hit && store.fixCan(hit, { type: 'failed', why: detail }))
     store.moveFixRow(d, hitId, { type: 'failed', why: detail });
   store.fixOver(d, w.id);
-  store.notify(d, w.id, 'fix', prompts.say.fixFailed(w, hubOf(d.ctx)));
+  store.notify(d, w.id, 'fix', prompts.say.fixFailed(w), [], { tone: 'warn' });
 }
 
 // The owner's GitHub login, as the agent's own sign-in shows it.
@@ -1991,12 +1998,7 @@ function offer(d: store.Store, watchId: string, hitId: string): void {
   const c = hit?.fixContext;
   if (hit?.fixState !== 'reviewed' || !c?.pr) return;
   if (store.moveFixRow(d, hit.id, { type: 'offered' }) === 'changes_asked')
-    store.notify(
-      d,
-      watchId,
-      'fix',
-      prompts.say.adoptedChanges(must(d, watchId), c.adopted?.by ?? '', c.pr.url, hubOf(d.ctx)),
-    );
+    store.notify(d, watchId, 'fix', prompts.say.adoptedChanges(must(d, watchId), c.adopted?.by ?? '', c.pr.url));
   else fixCard(d, must(d, watchId), hit.id);
 }
 
@@ -2093,7 +2095,7 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
   }
   store.moveFixRow(d, hit.id, { type: 'merged' });
   store.fixOver(d, w.id);
-  store.notify(d, w.id, 'fix', prompts.say.merged(w, prLink(pr)));
+  store.notify(d, w.id, 'fix', prompts.say.merged(w, prLink(pr)), [], { tone: 'good' });
   await schedule(d, w.id);
 }
 
@@ -2113,7 +2115,7 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
         { action: 'decline', label: 'Not now', hit: hitId, seen: '' },
       ];
   const adopted = Boolean(hit?.fixContext?.adopted);
-  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed, hubOf(d.ctx), adopted), buttons);
+  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed, adopted), buttons, { tone: 'warn' });
 }
 
 // --- the end ---------------------------------------------------------------------------------------------------------
@@ -2191,16 +2193,15 @@ async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const pending = adopted.flatMap((h) =>
     h.fixContext?.pr ? [{ number: h.fixContext.pr.number, state: h.fixState }] : [],
   );
-  const why = prompts.extendWhy(
-    unsure.map((c) => c.spec.text),
-    pending,
-    waiting.map((c) => c.spec.text),
-  );
+  const about = [unsure.map((c) => c.spec.text), pending, waiting.map((c) => c.spec.text)] as const;
+  const why = prompts.extendWhy(...about);
   // told in chat once for the claims waiting on traffic, not at every 6 h look
   const toldTraffic = w.log.some((e) => e.what.includes('waiting for traffic'));
   if (!(await extendTo(d, w, to, 'agentlab', `extended it by ${hours} h: ${why}`))) return false;
   if (unsure.length || adopted.length || !toldTraffic)
-    store.notify(d, w.id, 'released', prompts.say.extended(w, why, hours, to));
+    store.notify(d, w.id, 'released', prompts.say.extended(w, prompts.extendTold(...about), hours, to), [], {
+      tone: 'wait',
+    });
   return true;
 }
 
@@ -2255,7 +2256,7 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
   const w = must(d, id);
   const facts = summaryFacts(d, w);
   store.patchWatch(d, id, { summary: prompts.summaryText(facts) });
-  store.notify(d, id, 'summary', prompts.chatSummary(facts, hubOf(d.ctx)));
+  store.notify(d, id, 'summary', prompts.chatSummary(facts), [], { tone: SUMMARY_TONE[facts.verdict] });
   const looks = store
     .claimsOf(d, id)
     .filter(
@@ -2275,6 +2276,8 @@ export function verdictFor(d: store.Store, w: store.WatchRow) {
     brokeBy(hits.map((h) => ({ ...h, fixed: store.fixHolder(hits, h).fixState === 'confirmed' }))),
   );
 }
+
+const SUMMARY_TONE = { verified: 'good', partly: 'warn', failed: 'bad' } as const satisfies Record<Verdict, NoticeTone>;
 
 // What the end's summary says, for the hub (with each claim's why) and for a chat app (without).
 export function summaryFacts(d: store.Store, w: store.WatchRow): prompts.Summary {
@@ -2363,7 +2366,7 @@ export async function investigate(
     store.log(d, w.id, 'the agent', `the look into a claim did not come back: ${whyOf(got, 'it did not match')}`);
   const now = store.claimsOf(d, w.id).find((c) => c.id === claim.id);
   if (now) store.moveClaimRow(d, now, { type: 'report', text });
-  if (parsed.success) store.notify(d, w.id, 'claim', prompts.say.looked(w, claim.spec.text, hubOf(d.ctx)));
+  if (parsed.success) store.notify(d, w.id, 'claim', prompts.say.looked(w, claim.spec.text), [], { tone: 'look' });
 }
 
 // --- a job out of tries ------------------------------------------------------------------------------------------------
@@ -2402,7 +2405,7 @@ export async function jobFailed(
     case 'watch-explore':
     case 'watch-validate':
       if (store.moveIf(d, w.id, { type: 'failed', detail }))
-        store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), hubOf(d.ctx)));
+        store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id)));
       break;
     case 'watch-check': {
       const checkId = typeof data['checkId'] === 'string' ? data['checkId'] : '';
@@ -2430,22 +2433,8 @@ export async function jobFailed(
 
 // --- connector sign-ins ----------------------------------------------------------------------------------------------
 
-// The access token's expiry from mcp-remote's sign-in file, epoch ms; 0 for a connector without one. The file's
-// `expires_at` is epoch seconds or ms and its `expires_in` seconds: converted here, once.
-export function expiryOf(d: store.Store, server: string): number {
-  const { ctx } = d;
-  const s = connectors.load(ctx)[server];
-  if (!s?.shared) return 0;
-  const file = connectors.tokenFiles(ctx, s.url).find((f) => f.endsWith('_tokens.json'));
-  if (!file) return 0;
-  const got = readJsonLoose(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
-  if (typeof got?.expires_at === 'number') return got.expires_at > 1e12 ? got.expires_at : got.expires_at * SECOND_MS;
-  if (typeof got?.expires_in === 'number') return d.files.mtimeMs(file) + got.expires_in * SECOND_MS;
-  return 0;
-}
-
-// Watches held on this connector's sign-in, or freed by it.
-async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
+// Watches held on a connector's sign-in, or freed by it: what the sign-in keeper tells them when its state changes.
+export async function spreadSignin(d: WatchDeps, server: string, state: SigninState, detail: string): Promise<void> {
   for (const w of store.allWatches(d, 200)) {
     if (watchOver(w.state) || !w.plan.reads.includes(server)) continue;
     if (state === 'needs_signin' && store.moveIf(d, w.id, { type: 'signin_lost', server, detail })) {
@@ -2457,63 +2446,6 @@ async function spreadSignin(d: WatchDeps, server: string, state: SigninState, de
       await retryStep(d, w.id);
     }
   }
-}
-
-async function signinFailed(d: WatchDeps, server: string, detail: string): Promise<void> {
-  const snap = store.signinOf(d, server);
-  if (!snap.can({ type: 'auth_failed', why: detail })) return;
-  store.moveSigninRow(d, server, { type: 'auth_failed', why: detail });
-  await spreadSignin(d, server, 'needs_signin', detail);
-}
-
-// Whether the connector answers now (a token connector's only sign-in check: it has no expiry).
-async function answers(d: WatchDeps, server: string): Promise<boolean> {
-  try {
-    await d.mcp.tools(server);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// The connector's sign-in looked at, renewed through mcp-remote when it nears expiry; its state. Two checks of one
-// connector can run at once: a move its machine no longer takes is skipped, never thrown.
-export async function checkSignin(d: WatchDeps, server: string): Promise<SigninState> {
-  const before = store.signinOf(d, server).value;
-  const spec = specOf(d.ctx, server);
-  const connected = spec !== undefined && spec !== 'not_signed_in';
-  const now = d.ctx.now();
-  let state = before;
-  const go = (e: Parameters<typeof store.moveSigninRow>[2]): boolean => {
-    if (!store.signinOf(d, server).can(e)) return false;
-    state = store.moveSigninRow(d, server, e);
-    return true;
-  };
-  if (!connected) {
-    if (before !== 'not_connected') go({ type: 'disconnected' });
-  } else {
-    const exp = expiryOf(d, server);
-    const updated = store.signinRows(d).find((r) => r.server === server)?.updated ?? now;
-    if (before === 'not_connected') go({ type: 'connected', expiresAt: exp });
-    else if (before === 'needs_signin' && (exp > now || (exp === 0 && (await answers(d, server)))))
-      go({ type: 'signed_in', expiresAt: exp });
-    else if (before === 'refreshing' && now - updated > REFRESH_STUCK_MS) go({ type: 'lapsed' });
-    if ((state === 'ok' || state === 'expired') && exp && exp - now < REFRESH_AHEAD_MS && go({ type: 'due' })) {
-      try {
-        await d.mcp.tools(server); // mcp-remote renews the token under its lease on the way
-        go({ type: 'refreshed', expiresAt: expiryOf(d, server) });
-      } catch (error) {
-        if (error instanceof McpError && error.kind === 'auth') go({ type: 'auth_failed', why: error.message });
-        else go({ type: 'refresh_failed', why: why(error), pastExpiry: exp <= now });
-      }
-    }
-  }
-  if (state !== before) await spreadSignin(d, server, state, `${server}: ${state.replace('_', ' ')}`);
-  return state;
-}
-
-export async function signin(d: WatchDeps, data: { server: string }): Promise<void> {
-  await checkSignin(d, data.server);
 }
 
 // Each connector login that starts is followed to its end by a job of its own (a follower still running stays the one).
@@ -2534,7 +2466,7 @@ const FOLLOW_EVERY_MS = 2000;
 const TOKEN_AFTER_MS = 1000; // the clock of a token file against the login's start
 
 // A connector's login followed to its end: when mcp-remote writes the new token, the connector is registered with Claude
-// and Codex and its sign-in checked right away (watches held on it resume), instead of at the next 5-minute check. It
+// and Codex and its sign-in checked right away (watches held on it resume), instead of at the keeper's next check. It
 // stops when the login's session is gone (cancelled) or after FOLLOW_MS.
 export async function signinFollow(
   d: WatchDeps,
@@ -2550,7 +2482,7 @@ export async function signinFollow(
     const token = connectors.tokenFiles(ctx, stored.url).find((f) => f.endsWith('_tokens.json'));
     if (token && d.files.mtimeMs(token) >= data.since - TOKEN_AFTER_MS) {
       await connectors.finishLogin(ctx, data.server);
-      await checkSignin(d, data.server);
+      await d.signin.check(data.server);
       return;
     }
     if (!(await ctx.logins.sessions.active(flow))) return;

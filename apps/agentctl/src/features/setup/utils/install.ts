@@ -39,8 +39,10 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_SYSTEM_IMAGE: cfg.android.system_image,
     AGENTLAB_IOS: cfg.ios.enabled ? '1' : '',
     AGENTLAB_IOS_RUNTIME: cfg.ios.runtime,
+    ...(cfg.backups.recipient ? { AGENTLAB_BACKUP_AGE: '1' } : {}), // only then: the units' key stays the same without
     AGENTLAB_MEMORY_MAX: String(total),
-    AGENTLAB_MEMORY_HIGH: String(Math.max(total - 2 * 2 ** 30, Math.floor(total * 0.9))),
+    AGENTLAB_MEMORY_SWAP: String(Math.floor(total / 6)),
+    AGENTLAB_MEMORY_HIGH: String(Math.floor(total * 0.98)), // further below, a runaway crawls there and is never killed
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',
     AGENTLAB_SERVE_EXTRA: render
       .tailnetServes(cfg)

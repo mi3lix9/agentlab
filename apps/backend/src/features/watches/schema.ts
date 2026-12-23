@@ -1,5 +1,5 @@
-// The watches' tables in runs.db (the agent's Accounts app keeps them): a PR watch and its claims, checks, hits, notices, the
-// connectors' sign-ins it saw and what the owner allowed (each allowed call and read with its signed approval).
+// The watches' tables in runs.db (the agent's Accounts app keeps them): a PR watch and its claims, checks, hits, notices
+// and what the owner allowed (each allowed call and read with its signed approval).
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import {
@@ -8,8 +8,9 @@ import {
   Evidence,
   FIX_STATES,
   NOTICE_KINDS,
+  NOTICE_TONES,
+  NoticeAuthor,
   NoticeButton,
-  SIGNIN_STATES,
   WATCH_STATES,
   WatchLog,
   WatchView,
@@ -17,12 +18,11 @@ import {
 import { z } from 'zod';
 import { ClaimContext } from './claim.machine.ts';
 import { FixContext } from './fix.machine.ts';
-import { SigninContext } from './signin.machine.ts';
 import { Ask, CheckOut, Claim, Plan, ReadTools, RepoConfig, Shown } from './utils/spec.ts';
 import { WatchContext } from './watch.machine.ts';
 
-// A PR watch: the PR and its way to production so far, where it was asked from (its notices go there; null: nowhere,
-// the hub and its T3 chat show it), its machine's state and context (watch.machine.ts), its T3 chat, the release
+// A PR watch: the PR and its way to production so far, where it was asked from (its notices go there; null: T3 or
+// the hub, and they go to the owner's own chat), its machine's state and context (watch.machine.ts), its T3 chat, the release
 // signal it runs with, and who did what.
 export const watches = sqliteTable(
   'watches',
@@ -31,6 +31,7 @@ export const watches = sqliteTable(
     repo: text('repo').notNull(),
     number: integer('number').notNull(),
     title: text('title').notNull().default(''),
+    author: text('author').notNull().default(''), // the PR's author's GitHub login, who hears how it goes
     url: text('url').notNull().default(''),
     pr: jsonColumn('pr', WatchView.shape.pr).notNull().default({ openedAt: 0, mergedAt: 0, review: '', checks: '' }),
     called: jsonColumn('called', Called.nullable()), // null: started in T3 or on the hub
@@ -136,14 +137,6 @@ export const watchHits = sqliteTable(
   (t) => [index('watch_hits_watch').on(t.watchId), index('watch_hits_fix').on(t.fixState)],
 );
 
-// A connector's sign-in as the watches see it (signin.machine.ts).
-export const watchSignins = sqliteTable('watch_signins', {
-  server: text('server').primaryKey(),
-  state: text('state', { enum: SIGNIN_STATES }).notNull(),
-  context: jsonColumn('context', SigninContext).notNull(),
-  updated: integer('updated_ms').notNull(),
-});
-
 // What worked for a repository's last watch, kept for the next ones: its release signal and the exploration's notes.
 export const watchRepos = sqliteTable('watch_repos', {
   repo: text('repo').primaryKey(),
@@ -182,7 +175,7 @@ export const watchApprovals = sqliteTable('watch_approvals', {
   at: integer('at_ms').notNull(),
 });
 
-// A message for the owner, carried by the companion that was called (or the owner's routing when none): text only,
+// A message for the owner, carried by the companion that was called (or any of theirs, when none was): text only,
 // never raw log lines or event payloads; buttons the owner presses come back as the watch's actions.
 export const watchNotices = sqliteTable(
   'watch_notices',
@@ -192,8 +185,10 @@ export const watchNotices = sqliteTable(
       .notNull()
       .references(() => watches.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: NOTICE_KINDS }).notNull(),
+    tone: text('tone', { enum: NOTICE_TONES }).notNull().default('watch'),
     text: text('text').notNull(),
     called: jsonColumn('called', Called.nullable()),
+    author: jsonColumn('author', NoticeAuthor.nullable()),
     buttons: jsonColumn('buttons', z.array(NoticeButton)).notNull().default([]),
     created: integer('created_ms').notNull(),
     taken: integer('taken_ms'), // the companion posted it

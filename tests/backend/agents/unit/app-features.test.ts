@@ -56,6 +56,7 @@ describe('the agent-settings, sign-ins, connectors and code-index services', () 
   test('code mode and the code index start from their settings', async () => {
     const { app } = agent();
     expect(await Effect.runPromise(app.connectors.codeMode.on)).toBe(false);
+    expect(await Effect.runPromise(app.connectors.claudeaiConnectors.on)).toBe(false);
     expect(await Effect.runPromise(app.connectors.added)).toEqual([]);
     expect(await Effect.runPromise(app.codeIndex.on)).toBe(true);
     expect((await Effect.runPromise(app.codeIndex.status)).on).toBe(true);

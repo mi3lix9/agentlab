@@ -14,9 +14,10 @@ afterEach(async () => {
   for (const w of worlds.splice(0)) await w.close();
 });
 
-async function world(bot = true): Promise<World> {
+async function world(bot = true, reviews: World['reviews'] = 'orchestrator'): Promise<World> {
   const w = await World.open();
   w.bot = bot;
+  w.reviews = reviews;
   worlds.push(w);
   return w;
 }
@@ -243,7 +244,7 @@ describe("the agent's own review chat on the ladder", () => {
   }
 
   test('the quick tier sizes it, the standard tier leads on its effort, and the run says who sized, led and advised', async () => {
-    const w = await world(false);
+    const w = await world(false, 'ladder');
     w.rungs = { quick: SURE };
     const chat = await review(w);
     expect(w.asks).toEqual(['quick']);
@@ -261,7 +262,7 @@ describe("the agent's own review chat on the ladder", () => {
   const topMentions = (message: string) => message.split('claude-fable-5-2').length - 1;
 
   test('a PR with no signal has no deep lane, and the top model is named only as advice a deep child can ask for', async () => {
-    const w = await world(false);
+    const w = await world(false, 'ladder');
     w.rungs = { quick: SURE };
     const chat = await review(w);
     expect(chat.message).not.toContain('- lane b: target.model "claude-opus-5-5"');
@@ -272,7 +273,7 @@ describe("the agent's own review chat on the ladder", () => {
   });
 
   test('a guarded PR stays on the standard tier: the lanes, the verify and the lead, no deep lane', async () => {
-    const w = await world(false);
+    const w = await world(false, 'ladder');
     w.rungs = { quick: SURE };
     w.github.prFiles = [
       { filename: 'src/auth/session.ts', status: 'modified', additions: 5, deletions: 2, patch: '@@' },
@@ -289,7 +290,7 @@ describe("the agent's own review chat on the ladder", () => {
   });
 
   test('a climb the lead reports is recorded on the plan and shown in the run', async () => {
-    const w = await world(false);
+    const w = await world(false, 'ladder');
     w.rungs = { quick: SURE };
     const top = { to: 'top' as const, by: 'deep lane b', reason: 'a race across three services' };
     await review(w, [ESCALATION, top]);
@@ -300,7 +301,7 @@ describe("the agent's own review chat on the ladder", () => {
   });
 
   test('when every rung fails, the standard tier leads with every lane and no deep lane', async () => {
-    const w = await world(false);
+    const w = await world(false, 'ladder');
     const chat = await review(w);
     expect(w.asks).toEqual(['quick', 'standard']);
     expect(chat.model).toEqual({ model: 'standard', effort: 'default' });
@@ -309,6 +310,33 @@ describe("the agent's own review chat on the ladder", () => {
     expect(topMentions(chat.message)).toBe(1);
     expect(w.facts()?.reviewPlan).toMatchObject({ sized: 'none' });
     expect(w.facts()?.reviewPlan?.deepWhy).toBeUndefined();
+  });
+
+  test('by default the review is orchestrated: the deep tier leads, its lanes are on the standard tier, f included', async () => {
+    const w = await world(false);
+    w.rungs = { quick: SURE };
+    const chat = await review(w);
+    expect(w.asks).toEqual(['quick']);
+    expect(chat.model).toEqual({ model: 'deep', effort: 'default' });
+    expect(chat.message).toContain('as the orchestrator of this review');
+    expect(chat.message).toContain('- lane f: target.model "claude-sonnet-5-5"');
+    expect(chat.message).toContain('\nf. Code quality and organisation');
+    expect(chat.message).not.toContain('- the advisor');
+    expect(chat.message).toContain('"advised": <the number of questions you put to the top model, 0 or 1>');
+    expect(topMentions(chat.message)).toBe(1);
+    expect(w.facts()?.reviewPlan).toMatchObject({ mode: 'orchestrator', sized: 'quick', advised: 2 });
+    const details = w.link.got.map((r) => r.detail);
+    expect(details.some((x) => x.startsWith('Quick sized it · Deep lead (orchestrator)'))).toBe(true);
+  });
+
+  test('an orchestrated review no rung could size still has every lane under the deep lead', async () => {
+    const w = await world(false);
+    const chat = await review(w);
+    expect(w.asks).toEqual(['quick', 'standard']);
+    expect(chat.model).toEqual({ model: 'deep', effort: 'default' });
+    expect(chat.message).toContain('no model could size it');
+    expect(w.facts()?.reviewPlan).toMatchObject({ mode: 'orchestrator', sized: 'none' });
+    expect(w.facts()?.reviewPlan?.lanes.map((l) => l.id)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
   });
 
   test('an agent whose T3 reports no models gets the plain brief on its default model', async () => {

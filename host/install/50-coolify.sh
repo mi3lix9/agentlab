@@ -11,9 +11,12 @@ if ! docker inspect coolify >/dev/null 2>&1; then
   install -m 600 /dev/null "${login}"
   printf 'email: %s\npassword: %s\n' "${AGENTLAB_ADMIN_EMAIL}" "${password}" > "${login}"
   echo "installing Coolify with its official installer (cdn.coollabs.io/coolify/install.sh)"
-  if ! curl -fsSL https://cdn.coollabs.io/coolify/install.sh |
-    env ROOT_USERNAME=admin ROOT_USER_EMAIL="${AGENTLAB_ADMIN_EMAIL}" ROOT_USER_PASSWORD="${password}" bash \
-      > /tmp/coolify-install.log 2>&1; then
+  # Coolify publishes no checksum for it: it is downloaded whole before anything runs, never piped into a shell
+  work=$(mktemp -d)
+  trap 'rm -rf "${work}"' EXIT
+  if ! curl -fsSL -o "${work}/install.sh" https://cdn.coollabs.io/coolify/install.sh > /tmp/coolify-install.log 2>&1 ||
+    ! env ROOT_USERNAME=admin ROOT_USER_EMAIL="${AGENTLAB_ADMIN_EMAIL}" ROOT_USER_PASSWORD="${password}" \
+      bash "${work}/install.sh" > /tmp/coolify-install.log 2>&1; then
     tail -20 /tmp/coolify-install.log
     exit 1
   fi

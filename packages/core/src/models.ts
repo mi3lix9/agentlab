@@ -53,14 +53,17 @@ export const ModelSettings = z.object({
       triage: z.enum(TIERS).default('quick'), // classify, sort, short checks
       leafy: z.enum(TIERS).default('standard'), // the companions' tasks
       docket: z.enum(TIERS).default('standard'), // Docket runs
-      reviews: z.enum(['ladder', ...TIERS]).default('ladder'),
+      // orchestrator: the deep tier leads and delegates down; ladder: sized on the cheap ladder, the standard tier leads
+      reviews: z.enum(['orchestrator', 'ladder', ...TIERS]).default('orchestrator'),
     })
     .prefault({}),
+  // 2 once saved with orchestrator as the reviews default; a file without it was written when 'ladder' was the default
+  version: z.literal(2).optional(),
   // a model (and effort level) pinned to a tier, by provider instance
   pins: z.record(z.string(), z.partialRecord(z.enum(TIERS), Pin)).default({}),
 });
 export type ModelSettings = z.infer<typeof ModelSettings>;
-export const DEFAULT_SETTINGS: ModelSettings = ModelSettings.parse({});
+export const DEFAULT_SETTINGS: ModelSettings = ModelSettings.parse({ version: 2 });
 
 // The effort level a relative effort means for a model; the tier's own (its pinned level, else the model's default)
 // when none is asked for.

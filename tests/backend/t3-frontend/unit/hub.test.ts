@@ -43,6 +43,27 @@ describe('who may frame the hub', () => {
   });
 });
 
+describe('what every answer tells the browser', () => {
+  test('another site gets this one’s origin and no path', async () => {
+    for (const path of ['/', '/api/nav', '/assets/missing.js']) {
+      expect([path, (await get(t, path)).headers['referrer-policy']]).toEqual([
+        path,
+        'strict-origin-when-cross-origin',
+      ]);
+    }
+  });
+
+  test('HSTS only where the browser came in over https', async () => {
+    const secure = await get(t, '/', { 'x-forwarded-proto': 'https' });
+    expect(secure.headers['strict-transport-security']).toBe('max-age=15552000');
+    const listed = await get(t, '/', { 'x-forwarded-proto': 'HTTPS, http' });
+    expect(listed.headers['strict-transport-security']).toBe('max-age=15552000');
+    for (const proto of [{ 'x-forwarded-proto': 'http' }, {}]) {
+      expect((await get(t, '/', proto)).headers['strict-transport-security']).toBeUndefined();
+    }
+  });
+});
+
 describe('reading the hub from the desktop’s origin', () => {
   test('a readable answer allows it, without credentials and for reading only', async () => {
     for (const path of ['/api/overview', '/api/nav', '/api/t3/thread?thread=x']) {

@@ -19,7 +19,8 @@ import { MentionHost } from '#backend/src/features/mentions/utils/host.ts';
 import { fromOwner, handoff, MAX_CHATS } from '#backend/src/features/mentions/utils/run.ts';
 import type { Mention, MentionHostApi } from '#backend/src/features/mentions/utils/types.ts';
 import { Stopping } from '#backend/src/core/stopping.ts';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { openMigrated } from '#tests/support/migrated.ts';
 import { Effect, Layer } from 'effect';
 import { stopAll, testCtx, until, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 
@@ -53,7 +54,7 @@ class World implements Chats {
 
   constructor() {
     this.ctx = testCtx();
-    const { db, close } = openDatabase(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
+    const { db, close } = openMigrated(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
     closers.push(() => stopAll(this.stopping, this.jobs, close));
     this.owners = Effect.runSync(
       ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(db))),

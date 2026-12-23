@@ -8,8 +8,8 @@ import { NetworkGateService, type NetworkGate } from './gate.service.ts';
 import { NetworkHttpsService, type NetworkHttps } from './https.service.ts';
 import { named, type Cloud } from './utils/cloud.ts';
 import { deniedNeeds } from './utils/denied.ts';
-import { destinations, hasPort443, obj, objs, rules, s, same } from './utils/json.ts';
-import { people, pairHosts, signedInHosts } from './utils/names.ts';
+import { destinations, destinationText, hasPort443, obj, objs, rules, s, same } from './utils/json.ts';
+import { frontendCidrs, FRONTEND_PORT, people, pairHosts, signedInHosts } from './utils/names.ts';
 import { APP_READ_ONLY, PERMISSIONS } from './utils/permissions.ts';
 import { loginMethods } from './utils/reauth.ts';
 import type { NetworkFailure } from './utils/types.ts';
@@ -158,9 +158,12 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
           yield* gate.move(cloud, facts, { ...facts, port_443: hasPort443(body) });
         }
         if (!found) {
+          const addresses = objs(body['destinations'])
+            .filter((d) => d['cidr'])
+            .map((d) => `add destination ${s(d['cidr'])} port ${s(d['port_range'])}`);
           const made = yield* api.write(
             cloud,
-            `create Access application ${name}: ${hosts.join(', ')}`,
+            `create Access application ${name}: ${hosts.join(', ')}${addresses.length ? ` (${addresses.join('; ')})` : ''}`,
             'POST',
             `/accounts/${cloud.account}/access/apps`,
             body,
@@ -177,9 +180,14 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
           !same(haveIdps, [...idps].sort()) ||
           Boolean(found['allow_authenticate_via_warp']) !== warp
         ) {
+          const [had, now] = [destinations(found), destinations(body)];
+          const moved = [
+            ...now.filter((d) => !had.includes(d)).map((d) => `add destination ${destinationText(d)}`),
+            ...had.filter((d) => !now.includes(d)).map((d) => `remove destination ${destinationText(d)}`),
+          ];
           yield* api.write(
             cloud,
-            `update Access application ${name}: ${hosts.join(', ')}`,
+            `update Access application ${name}: ${hosts.join(', ')}${moved.length ? ` (${moved.join('; ')})` : ''}`,
             'PUT',
             `/accounts/${cloud.account}/access/apps/${s(found['id'])}`,
             body,
@@ -208,6 +216,10 @@ export class NetworkAccessService extends Context.Service<NetworkAccessService, 
           );
           if (ports.includes('443')) {
             dests.push(...pairHosts(cfg).map((h) => ({ type: 'private', hostname: h, port_range: '443' })));
+          }
+          // the T3 desktop's frontend and hub, given to it as IPs: plain http on port 80, where Access adds its token
+          for (const cidr of frontendCidrs(cfg)) {
+            dests.push({ type: 'private', cidr, port_range: String(FRONTEND_PORT) });
           }
         }
         const aud = yield* app(cloud, '', signedInHosts(cfg), policyId, idps, priv, dests);

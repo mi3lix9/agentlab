@@ -1,7 +1,7 @@
 // The watches' rows in runs.db and the machines they keep: every change of state goes through a machine's move (a move
 // it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
 import { partsOf } from '@agentlab/platform/auth/approval';
-import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
+import { TONE_OF, type NoticeButton, type NoticeKind, type NoticeTone } from '@agentlab/core/watch';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { WatchFiles } from '@/features/watches/folder.service.ts';
 import type { CheckRow, ClaimRow, HitRow, WatchRow, WatchStore } from '@/features/watches/repository.ts';
@@ -15,13 +15,6 @@ import {
   type FixEvent,
   type FixState,
 } from '@/features/watches/fix.machine.ts';
-import {
-  freshSignin,
-  moveSignin,
-  restoreSignin,
-  type SigninEvent,
-  type SigninState,
-} from '@/features/watches/signin.machine.ts';
 import {
   askKey,
   batchSeen,
@@ -219,30 +212,33 @@ export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
   return (by && hits.find((h) => h.id === by)) || hit;
 }
 
-export function signinOf(s: Store, server: string) {
-  const row = s.repo.signin(server);
-  return row ? restoreSignin(row.state, row.context) : freshSignin();
-}
+// What the PR's author hears too: how it goes, never what waits on the owner or a fix of theirs to merge.
+const FOR_AUTHOR: ReadonlySet<NoticeKind> = new Set(['started', 'released', 'severe', 'claim', 'hit', 'summary']);
 
-export function moveSigninRow(s: Store, server: string, event: SigninEvent): SigninState {
-  const next = moveSignin(signinOf(s, server), event);
-  const state = next.value;
-  const values = { server, state, context: next.context, updated: s.ctx.now() };
-  s.repo.saveSignin(values);
-  return state;
-}
-
-export function signinRows(s: Store) {
-  return s.repo.signins();
-}
-
-// A notice for the chat the watch was asked from (its companion carries it). A watch started in T3 or on the hub posts
-// to no chat app: its card on the hub (and Needs you) and its T3 chat show it.
-export function notify(s: Store, watchId: string, kind: NoticeKind, text: string, buttons: NoticeButton[] = []): void {
+// A notice for the chat the watch was asked from, or the owner's own when that was T3 or the hub (a companion carries it),
+// and for the PR's author in theirs (`author`: in other words).
+export function notify(
+  s: Store,
+  watchId: string,
+  kind: NoticeKind,
+  text: string,
+  buttons: NoticeButton[] = [],
+  more: { author?: string; tone?: NoticeTone } = {},
+): void {
   const row = watchRow(s, watchId);
-  if (!row?.called) return;
+  if (!row) return;
   const id = `${watchId}-${kind}-${s.ctx.now()}-${crypto.randomUUID().slice(0, 8)}`;
-  s.repo.addNotice({ id, watchId, kind, text, called: row.called, buttons, created: s.ctx.now() });
+  s.repo.addNotice({
+    id,
+    watchId,
+    kind,
+    tone: more.tone ?? TONE_OF[kind],
+    text,
+    called: row.called,
+    author: row.author && FOR_AUTHOR.has(kind) ? { login: row.author, text: more.author ?? text } : null,
+    buttons,
+    created: s.ctx.now(),
+  });
 }
 
 export function waitingNotices(s: Store) {

@@ -41,6 +41,18 @@ export const Publish = z.strictObject({
 });
 export type Publish = z.infer<typeof Publish>;
 
+// The code findings a review posted while its QA still ran, on `head`: what the full hand-over leaves out when it is
+// posted, and how each earlier thread it settled stands now (null: closed).
+export const Early = z.strictObject({
+  head: z.string(),
+  url: z.string(),
+  summary: z.string(),
+  comments: z.number().int(),
+  findings: z.array(z.strictObject({ path: z.string(), title: z.string() })),
+  threads: z.record(z.string(), z.enum(['blocking', 'non-blocking']).nullable()),
+});
+export type Early = z.infer<typeof Early>;
+
 // How a review was asked for: in chat (a message or a thread's reply), on the hub, as a Docket hand-over, or by the agent's
 // own review item.
 export const SOURCES = ['chat', 'hub', 'docket', 'agent'] as const;
@@ -68,6 +80,7 @@ export const Review = z.strictObject({
   via: Source.optional(),
   rereview_of: z.string().optional(), // the task key of the earlier review of this PR that this one asks again
   handover: z.string().optional(), // the Docket hand-over it answers
+  early: Early.optional(), // its code findings, posted while QA still ran
   handed: z.number().optional(), // when its review.json was handed over (epoch ms)
   publish: Publish.optional(),
   refused: z.number().optional(), // the newest review-guard refusal in its chat recorded in the trace (epoch ms)
@@ -136,6 +149,7 @@ export const ReviewEntry = z.preprocess(
     counts: Counts.optional(),
     nudged: z.boolean().optional(),
     job: z.string().optional(),
+    replaced_by: z.string().optional(), // the job of the newer review this one is stopped for
   }),
 );
 export type ReviewEntry = z.infer<typeof ReviewEntry>;

@@ -27,6 +27,21 @@ export function isT3Path(uri: string | undefined): boolean {
   return !(path === '/_agentlab' || path.startsWith('/_agentlab/'));
 }
 
+const TOOL_PATH = /^\/_agentlab\/(terminal|browser|files)(\/|$)/;
+
+// A page of another site calling an agent's terminal, browser view or files: those tools take no sign-in of their own,
+// and where the network says who you are (Tailscale, NetBird) the visitor's browser would carry it to them. A browser
+// always names its page in Origin on a WebSocket or a write; a script without one is not a page of another site.
+export function crossSiteTool(h: Headers): boolean {
+  const origin = h.origin?.trim();
+  if (!origin || !TOOL_PATH.test(splitUri(h['x-forwarded-uri']).path)) return false;
+  try {
+    return new URL(origin).host.toLowerCase() !== (h['x-forwarded-host'] ?? '').trim().toLowerCase();
+  } catch {
+    return true; // "null" and anything that is not an origin
+  }
+}
+
 function hasControlOrBackslash(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);

@@ -28,7 +28,7 @@ export async function nudges(v: View, agentId: string): Promise<Json> {
   const { agents, t3 } = v.services;
   const out = await agents.get(agentId, 'nudges', {});
   t3.keepCancelled(agentId, cancelledRuns(out.nudges));
-  await t3.fresh(agentId); // the chat links name the agent's T3 environment
+  await t3.ready([agentId]); // the chat links name the agent's T3 environment
   return { nudges: out.nudges.map((n) => ({ ...n, link: t3.threadLink(agentId, n.thread) })) };
 }
 
@@ -84,7 +84,7 @@ export async function companionsOf(v: View, id: string): Promise<AgentCompanions
 // its T3 chat and its check chat.
 export async function watchesOf(v: View, id: string): Promise<Json> {
   const { agents, t3 } = v.services;
-  const [r] = await Promise.all([agents.watches(id), t3.fresh(id)]);
+  const [r] = await Promise.all([agents.watches(id), t3.ready([id])]);
   const link = (thread: string) => (thread ? t3.threadLink(id, thread) : '');
   return {
     ...r,

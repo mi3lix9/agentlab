@@ -555,4 +555,10 @@ describe('schedules', () => {
     });
     expect([off.backup.pattern, off.update.pattern]).toEqual([undefined, undefined]);
   });
+
+  test('the dependency upgrade runs daily unless [updates] deps is "off"', () => {
+    const cfg = fakeHost().cfg;
+    expect(plans({ ...cfg, updates: { ...cfg.updates, deps: 'daily' } })['deps-upgrade'].pattern).toBe('15 5 * * *');
+    expect(plans({ ...cfg, updates: { ...cfg.updates, deps: 'off' } })['deps-upgrade'].pattern).toBeUndefined();
+  });
 });

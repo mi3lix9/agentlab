@@ -1,6 +1,7 @@
 // The host's side: disk usage and the budget. The round's fill alerts (and the cleanup a full disk starts), the
 // per-folder breakdown and the budget's measure, each run in a unit of its own by the watcher (usage.json).
 import { existsSync } from 'node:fs';
+import { availableParallelism, loadavg } from 'node:os';
 import { basename } from 'node:path';
 import type { Use } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
@@ -10,7 +11,7 @@ import { Context, Effect, Layer } from 'effect';
 import { agentsOf, HostContext } from '@/core/host-context.ts';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
-import { BUDGET_EVERY_MS, SCAN_DEPTH, SCAN_EVERY_MS, SCAN_MIN_BYTES } from '@/core/utils/host-settings.ts';
+import { BUDGET_EVERY_MS, SCAN_DEPTH, SCAN_MIN_BYTES } from '@/core/utils/host-settings.ts';
 import { StorageDisksService } from './disks.service.ts';
 import { StorageStoredService } from './stored.service.ts';
 import {
@@ -20,6 +21,7 @@ import {
   lastBudget,
   measureBudget,
   saveUsage,
+  scanDue,
   startBudget,
   startScan,
   usageOf,
@@ -102,7 +104,8 @@ export class StorageApplierService extends Context.Service<StorageApplierService
         const scanned = scan?.stored ? scan.at : 0; // an older scan measured file sizes
         // a run that failed waits its turn too: started again at once, one that can't finish would never stop
         const tried = Math.max(scanned, state.scanTried ?? 0);
-        if (now() - tried > SCAN_EVERY_MS || cleanedSince(host, tried)) {
+        const server = { load: loadavg()[0] ?? 0, cores: availableParallelism() };
+        if (scanDue({ age: now() - tried, cleaned: cleanedSince(host, tried) }, server)) {
           state.scanTried = now();
           yield* Effect.promise(() => startScan(host));
         }

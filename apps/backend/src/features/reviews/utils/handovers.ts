@@ -10,7 +10,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '@/features/reviews/jobs.ts';
 import type { HandBack } from '@agentlab/core/bridge';
 import type { z } from 'zod';
-import { queued } from './batch.ts';
+import { entryOfTask, queued } from './batch.ts';
 import { jobs, log, machine, reviewOf, tasks } from './host.ts';
 import { unqueue } from './join.ts';
 import { latest } from './lookup.ts';
@@ -107,6 +107,11 @@ export async function follow(item: HandoverData, asked: string): Promise<boolean
   const [k, task] = latest(pr);
   if (!task || queued(pr) || machine.running(task) || task.start < asked) return false;
   const r = reviewOf(task);
+  // the newer review is no longer queued and left no task: it never ran, and nobody stopped this one by hand
+  if (!r.published && entryOfTask(k)?.replaced_by) {
+    await answer(k, { id: item.id, state: 'refused', problem: 'the newer review that replaced it did not run' });
+    return true;
+  }
   if (!r.published && machine.outcome(task) === 'stopped') {
     await answer(k, { id: item.id, state: 'withdrawn', problem: 'the owner stopped the review' });
     return true;

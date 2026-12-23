@@ -223,6 +223,78 @@ describe('indexing a repository', () => {
     expect(await job.due(ctx)).toEqual([{ repo, why: 'first' }]);
   });
 
+  test('a build the program aborted before publishing keeps the previous index and is tried again, never shown as failed', async () => {
+    const { ctx, repo } = setup();
+    t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock) }]);
+    await job.runIndex(ctx, { repo, why: 'first' }, never, fake(ctx, []));
+    const built = job.indexed(ctx)[repo];
+    const aborts: job.Runner = () =>
+      Promise.resolve({
+        code: 1,
+        out: '',
+        stdout: JSON.stringify({ project: 'shop', status: job.ABORTED, hint: 'Indexing aborted before publication' }),
+      });
+    const abort = () => job.runIndex(ctx, { repo, why: 'changed' }, never, aborts);
+    writeFileSync(join(repo, 'app.ts'), 'export const a = 2;\n');
+    ctx.clock += job.DEBOUNCE_MS + MINUTE_MS;
+    expect(await abort()).toStartWith('aborted, the previous index is kept');
+    expect(job.indexed(ctx)[repo]).toMatchObject({ fingerprint: built?.fingerprint, ok: true, aborted: 1 });
+    expect((await job.health(ctx, undefined)).attention).toBeNull();
+    expect((await job.status(ctx, undefined)).notIndexed).toEqual([]);
+    // tried again after the debounce, with no new chat turn; not before
+    expect(await job.due(ctx)).toEqual([]);
+    ctx.clock += job.DEBOUNCE_MS;
+    expect(await job.due(ctx)).toEqual([{ repo, why: 'changed' }]);
+    expect(await abort()).toStartWith('aborted');
+    expect(job.indexed(ctx)[repo]?.aborted).toBe(2);
+    // the third in a row is a failure like any other, kept at the state it left
+    expect(await abort()).toStartWith(
+      `failed: codebase-memory-mcp aborted ${job.ABORTS_BEFORE_FAILURE} builds in a row`,
+    );
+    expect(job.indexed(ctx)[repo]).toMatchObject({ ok: false });
+    expect(job.indexed(ctx)[repo]).not.toHaveProperty('aborted');
+    expect((await job.status(ctx, undefined)).notIndexed).toHaveLength(1);
+    // a later run that works clears it
+    expect(await job.runIndex(ctx, { repo, why: 'changed' }, never, fake(ctx, []))).toBe('updated');
+    expect(job.indexed(ctx)[repo]).toMatchObject({ ok: true });
+  });
+
+  test('a first build the program aborted is not shown as failed, and is tried again after the debounce', async () => {
+    const { ctx, repo } = setup();
+    t3(ctx, [{ id: 'p1', root: repo }]);
+    const aborts: job.Runner = () => Promise.resolve({ code: 1, out: '', stdout: `{"status":"${job.ABORTED}"}` });
+    expect(await job.runIndex(ctx, { repo, why: 'first' }, never, aborts)).toStartWith('aborted');
+    expect((await job.status(ctx, undefined)).notIndexed).toEqual([]);
+    expect((await job.health(ctx, undefined)).attention).toBeNull();
+    expect(await job.due(ctx)).toEqual([]);
+    ctx.clock += job.DEBOUNCE_MS;
+    expect(await job.due(ctx)).toEqual([{ repo, why: 'first' }]);
+  });
+
+  test('another non-zero exit, or one whose output is no abort, is still a failure', async () => {
+    const { ctx, repo } = setup();
+    const ends =
+      (stdout: string): job.Runner =>
+      () =>
+        Promise.resolve({ code: 1, out: 'boom', stdout });
+    expect(await job.runIndex(ctx, { repo, why: 'first' }, never, ends('{"status":"error"}'))).toBe(
+      'failed: codebase-memory-mcp ended with 1: boom',
+    );
+    expect(await job.runIndex(ctx, { repo, why: 'first' }, never, ends('not json'))).toStartWith('failed: ');
+    expect(job.indexed(ctx)[repo]?.aborted).toBeUndefined();
+  });
+
+  test('the runner hands back what the program printed as its result', async () => {
+    const runner = CodeIndexJobs.make(Effect.runPromise).spawnRunner(
+      ['bash', '-c', `echo '{"status":"${job.ABORTED}"}'; echo oops >&2; exit 1`],
+      () => ({ limitMs: 10_000, memoryMb: 2560 }),
+    );
+    const ran = await runner([], never);
+    expect(ran.code).toBe(1);
+    expect(ran.stdout).toBe(`{"status":"${job.ABORTED}"}\n`);
+    expect(ran.out).toBe('oops');
+  });
+
   test('a program that does not start pauses every build, with one line, until the setup changes', async () => {
     const { ctx, repo } = setup();
     t3(ctx, [{ id: 'p1', root: repo }]);

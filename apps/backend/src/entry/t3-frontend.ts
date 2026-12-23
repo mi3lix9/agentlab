@@ -2,7 +2,7 @@
 // whose `current` names the build, T3_FRONTEND_KEY the private key (made on first start), T3_FRONTEND_PORT the port,
 // T3_FRONTEND_HUB the hub address its reads are made on and T3_FRONTEND_HUB_IDENTITY (forward | none) whose footing they
 // are made on (agentctl's render sets both from the access method; without them the reads are not answered).
-import { hubUrls } from '@agentlab/platform/cluster';
+import { t3FrontendHub } from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
 import { Effect, Layer } from 'effect';
 import { realpathSync } from 'node:fs';
@@ -39,7 +39,7 @@ export const main = Effect.gen(function* frontendProgram() {
   const frontend = yield* T3FrontendService.make({
     root: process.env['T3_FRONTEND_BUILDS'] || '/build',
     keyFile: process.env['T3_FRONTEND_KEY'] || '/secrets/key.pem',
-    hub: () => hubUrls(config.cluster()).full,
+    hub: () => t3FrontendHub(config.cluster()),
     version: () => releaseName(process.env['T3_FRONTEND_RELEASE'] || DEFAULT_RELEASE),
     hubRead: hubReadOf(process.env),
   });

@@ -115,6 +115,9 @@ export function upcoming(t: number, now = Date.now()): string {
 export const dateLabel = (t: number) =>
   new Date(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
+/** A time's day, "Dec 3" in the reader's locale. */
+export const monthDay = (t: number) => MONTH_DAY.format(at(t));
+
 /** A day without a time (YYYY-MM-DD, a due date) as "Dec 5" in the reader's locale. */
 export function dayMonth(day: string): string {
   const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
